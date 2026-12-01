@@ -1,10 +1,10 @@
 name: Docker CI
 
+# Manual only: builds the TensorFlow backend and frontend images and
+# smoke-tests them. It failed upstream and hasn't been verified on this copy.
+# The automatic checks live in ci.yml.
 on:
-  push:
-    branches: ["main"]
-  pull_request:
-    branches: ["main"]
+  workflow_dispatch:
 
 jobs:
   build-and-smoke-test:

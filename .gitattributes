@@ -1,9 +1,17 @@
-* text=auto
+# Normalise text to LF in the repository; Windows scripts check out as CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
 
-# Model files
-
-# Large binary files
-
-# Archives
-
-# Model files are small and stored as normal git blobs (no LFS).
+# Binary files: never diff or convert
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.mp4 binary
+*.h5 binary
+*.zip binary
+*.docx binary

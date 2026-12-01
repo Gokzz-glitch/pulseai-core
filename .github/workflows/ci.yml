@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dsp:
+    name: DSP robustness and backend compile check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install signal-processing dependencies
+        run: pip install numpy==1.26.4 scipy==1.13.1 "pandas<3" matplotlib
+      - name: Compile check
+        run: python -m compileall -q backend scripts
+      - name: Robustness suite (must be 100%)
+        run: |
+          python test_robustness_artifacts.py | tee robustness.log
+          grep -q "Pass Rate: 100.0%" robustness.log

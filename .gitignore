@@ -60,3 +60,6 @@ mit-bih-arrhythmia-database-1.0.0/
 # Generated plots and logs
 test_results/*.png
 *.log
+# ...except the deployed model, which is a normal git file
+!hctg_net_model.h5
+!backend/hctg_net_model.h5
