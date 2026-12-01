@@ -54,3 +54,9 @@ test_results/*bak*
 
 # Model files - track with Git LFS (see .gitattributes)
 *.h5
+
+# Dataset is downloaded by scripts/fetch_mitdb.py, never committed
+mit-bih-arrhythmia-database-1.0.0/
+# Generated plots and logs
+test_results/*.png
+*.log
