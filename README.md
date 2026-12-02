@@ -172,8 +172,15 @@ This repository is a clean copy of `Gokzz-glitch/PULSEAI`. Commit history is kep
 ```bash
 pip install numpy==1.26.4 scipy==1.13.1 "pandas<3" matplotlib
 python test_robustness_artifacts.py      # 5 checks, must report 100%
-python test_10cases_age_variety.py       # synthetic and unseeded: 60-90% per run
+python test_10cases_age_variety.py       # seeded (default 42): 70% (7/10) on every run; cases 4, 8, 10 fail
+PULSEAI_TEST_SEED=7 python test_10cases_age_variety.py   # try another seed (7 gives 60%)
 ```
+
+Both scripts seed their synthetic signals and print the seed they used. The
+default is 42; set `PULSEAI_TEST_SEED` to any non-negative integer to change it
+(in PowerShell: `$env:PULSEAI_TEST_SEED = 7`). Each case draws from its own
+generator derived from the seed and the case number, so a case's result does
+not depend on which cases run before it.
 
 GitHub Actions runs the robustness suite and a compile check on every push.
 The TensorFlow/Firebase/MQTT backend needs Python 3.10 and credentials and

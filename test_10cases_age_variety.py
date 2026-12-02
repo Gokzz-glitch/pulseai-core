@@ -14,6 +14,11 @@ Test Cases:
 8. Elderly (65-75): Premature ventricular contractions (PVC)
 9. Very Elderly (80+): Normal sinus rhythm (slow HR)
 10. Very Elderly (80+): AFib with rapid ventricular response
+
+The synthetic signals are seeded, so results are reproducible. The default
+seed is 42; set the PULSEAI_TEST_SEED environment variable to use another one.
+Each case draws from its own generator derived from (seed, case_id), so a
+case's signal does not depend on which cases run before it.
 """
 
 import os
@@ -33,6 +38,33 @@ from typing import Dict, List, Tuple
 print("=" * 70)
 print("PulseAI: 10-Case Age-Variety Test Suite")
 print("=" * 70)
+
+DEFAULT_SEED = 42
+SEED_ENV_VAR = "PULSEAI_TEST_SEED"
+
+
+def resolve_seed() -> Tuple[int, str]:
+    """Return (seed, source): PULSEAI_TEST_SEED if set, otherwise DEFAULT_SEED."""
+    raw = os.environ.get(SEED_ENV_VAR, "").strip()
+    if not raw:
+        return DEFAULT_SEED, f"default; set {SEED_ENV_VAR} to change"
+    try:
+        seed = int(raw)
+    except ValueError:
+        seed = -1
+    if seed < 0:
+        print(f"[ERR] {SEED_ENV_VAR} must be a non-negative integer, got {raw!r}")
+        sys.exit(2)
+    return seed, f"from {SEED_ENV_VAR}"
+
+
+SEED, _seed_source = resolve_seed()
+print(f"[OK] Random seed: {SEED} ({_seed_source})")
+
+
+def case_rng(case_id: int) -> np.random.Generator:
+    """Independent generator for one case, derived from (SEED, case_id)."""
+    return np.random.default_rng([SEED, case_id])
 
 # Find project root
 project_root = Path(__file__).parent
@@ -57,8 +89,8 @@ except ImportError as e:
 # PART 2: ECG Signal Generation (Age & Condition Based)
 # ============================================================================
 
-def generate_ecg_normal_rhythm(duration_sec: float = 5.0, heart_rate: int = 70, 
-                               base_amplitude: float = 50.0) -> np.ndarray:
+def generate_ecg_normal_rhythm(rng: np.random.Generator, duration_sec: float = 5.0,
+                               heart_rate: int = 70, base_amplitude: float = 50.0) -> np.ndarray:
     """Generate a synthetic normal sinus rhythm ECG signal."""
     samples = int(duration_sec * FS)
     t = np.arange(samples) / FS
@@ -73,13 +105,14 @@ def generate_ecg_normal_rhythm(duration_sec: float = 5.0, heart_rate: int = 70,
     )
     
     # Add physiological noise
-    noise = np.random.normal(0, 1.5, samples)
+    noise = rng.normal(0, 1.5, samples)
     signal += noise
     
     return signal.astype(np.float32)
 
 
-def generate_ecg_afib_pattern(duration_sec: float = 5.0, base_amplitude: float = 50.0) -> np.ndarray:
+def generate_ecg_afib_pattern(rng: np.random.Generator, duration_sec: float = 5.0,
+                              base_amplitude: float = 50.0) -> np.ndarray:
     """Generate AFib-like signal with irregular RR intervals."""
     samples = int(duration_sec * FS)
     t = np.arange(samples) / FS
@@ -89,7 +122,7 @@ def generate_ecg_afib_pattern(duration_sec: float = 5.0, base_amplitude: float =
     beat_times = []
     current_time = 0
     while current_time < duration_sec:
-        interval = np.random.uniform(0.4, 0.8)  # Irregular RR intervals
+        interval = rng.uniform(0.4, 0.8)  # Irregular RR intervals
         beat_times.append(current_time)
         current_time += interval
     
@@ -102,21 +135,22 @@ def generate_ecg_afib_pattern(duration_sec: float = 5.0, base_amplitude: float =
             signal[beat_idx:qrs_end] += 20 * np.sin(np.pi * np.arange(qrs_end - beat_idx) / (qrs_end - beat_idx))
     
     # Add high-frequency noise characteristic of AFib
-    noise = np.random.normal(0, 3.0, samples)
+    noise = rng.normal(0, 3.0, samples)
     signal += noise
-    
+
     return signal.astype(np.float32)
 
 
-def generate_ecg_pvc_pattern(duration_sec: float = 5.0, base_amplitude: float = 50.0) -> np.ndarray:
+def generate_ecg_pvc_pattern(rng: np.random.Generator, duration_sec: float = 5.0,
+                             base_amplitude: float = 50.0) -> np.ndarray:
     """Generate signal with Premature Ventricular Contractions (PVC)."""
-    signal = generate_ecg_normal_rhythm(duration_sec, heart_rate=65, base_amplitude=base_amplitude)
-    
+    signal = generate_ecg_normal_rhythm(rng, duration_sec, heart_rate=65, base_amplitude=base_amplitude)
+
     # Inject 2-3 premature beats
-    num_pvcs = np.random.randint(2, 4)
+    num_pvcs = rng.integers(2, 4)
     samples = len(signal)
     for _ in range(num_pvcs):
-        pvc_idx = np.random.randint(int(0.5 * FS), int((duration_sec - 0.5) * FS))
+        pvc_idx = rng.integers(int(0.5 * FS), int((duration_sec - 0.5) * FS))
         pvc_duration = int(0.15 * FS)
         pvc_end = min(pvc_idx + pvc_duration, samples)
         # Make PVC more prominent
@@ -138,7 +172,7 @@ TEST_CASES = [
         "condition": "Normal Sinus Rhythm",
         "expected_classification": "Normal Sinus Rhythm",
         "heart_rate": 72,
-        "generator": lambda: generate_ecg_normal_rhythm(5.0, 72, 48),
+        "generator": lambda rng: generate_ecg_normal_rhythm(rng, 5.0, 72, 48),
     },
     {
         "case_id": 2,
@@ -148,7 +182,7 @@ TEST_CASES = [
         "condition": "Normal Sinus Rhythm",
         "expected_classification": "Normal Sinus Rhythm",
         "heart_rate": 95,
-        "generator": lambda: generate_ecg_normal_rhythm(5.0, 95, 52),
+        "generator": lambda rng: generate_ecg_normal_rhythm(rng, 5.0, 95, 52),
     },
     {
         "case_id": 3,
@@ -158,7 +192,7 @@ TEST_CASES = [
         "condition": "Normal Sinus Rhythm (elevated HR)",
         "expected_classification": "Normal Sinus Rhythm",
         "heart_rate": 110,
-        "generator": lambda: generate_ecg_normal_rhythm(5.0, 110, 54),
+        "generator": lambda rng: generate_ecg_normal_rhythm(rng, 5.0, 110, 54),
     },
     {
         "case_id": 4,
@@ -168,7 +202,7 @@ TEST_CASES = [
         "condition": "Atrial Fibrillation Risk",
         "expected_classification": "Atrial Fibrillation (AFib)",
         "heart_rate": None,
-        "generator": lambda: generate_ecg_afib_pattern(5.0, 50),
+        "generator": lambda rng: generate_ecg_afib_pattern(rng, 5.0, 50),
     },
     {
         "case_id": 5,
@@ -178,7 +212,7 @@ TEST_CASES = [
         "condition": "Normal Sinus Rhythm",
         "expected_classification": "Normal Sinus Rhythm",
         "heart_rate": 68,
-        "generator": lambda: generate_ecg_normal_rhythm(5.0, 68, 50),
+        "generator": lambda rng: generate_ecg_normal_rhythm(rng, 5.0, 68, 50),
     },
     {
         "case_id": 6,
@@ -188,7 +222,7 @@ TEST_CASES = [
         "condition": "Possible AFib",
         "expected_classification": "Atrial Fibrillation (AFib)",
         "heart_rate": None,
-        "generator": lambda: generate_ecg_afib_pattern(5.0, 48),
+        "generator": lambda rng: generate_ecg_afib_pattern(rng, 5.0, 48),
     },
     {
         "case_id": 7,
@@ -198,7 +232,7 @@ TEST_CASES = [
         "condition": "Normal Sinus Rhythm",
         "expected_classification": "Normal Sinus Rhythm",
         "heart_rate": 62,
-        "generator": lambda: generate_ecg_normal_rhythm(5.0, 62, 52),
+        "generator": lambda rng: generate_ecg_normal_rhythm(rng, 5.0, 62, 52),
     },
     {
         "case_id": 8,
@@ -208,7 +242,7 @@ TEST_CASES = [
         "condition": "Premature Ventricular Contractions",
         "expected_classification": "Other Arrhythmia",
         "heart_rate": 65,
-        "generator": lambda: generate_ecg_pvc_pattern(5.0, 50),
+        "generator": lambda rng: generate_ecg_pvc_pattern(rng, 5.0, 50),
     },
     {
         "case_id": 9,
@@ -218,7 +252,7 @@ TEST_CASES = [
         "condition": "Normal Sinus Rhythm (slow)",
         "expected_classification": "Normal Sinus Rhythm",
         "heart_rate": 55,
-        "generator": lambda: generate_ecg_normal_rhythm(5.0, 55, 50),
+        "generator": lambda rng: generate_ecg_normal_rhythm(rng, 5.0, 55, 50),
     },
     {
         "case_id": 10,
@@ -228,7 +262,7 @@ TEST_CASES = [
         "condition": "AFib with Rapid Ventricular Response",
         "expected_classification": "Atrial Fibrillation (AFib)",
         "heart_rate": None,
-        "generator": lambda: generate_ecg_afib_pattern(5.0, 48),
+        "generator": lambda rng: generate_ecg_afib_pattern(rng, 5.0, 48),
     },
 ]
 
@@ -242,8 +276,8 @@ def run_test(test_case: Dict) -> Dict:
     print(f"  Condition: {test_case['condition']}")
     print(f"  Expected: {test_case['expected_classification']}")
     
-    # Generate synthetic ECG signal
-    raw_signal = test_case['generator']()
+    # Generate synthetic ECG signal from this case's own seeded generator
+    raw_signal = test_case['generator'](case_rng(test_case['case_id']))
     
     # Process ECG (same as backend pipeline)
     cleaned = process_ecg(raw_signal.tolist())
@@ -314,7 +348,8 @@ print("TEST RESULTS SUMMARY")
 print("=" * 70)
 
 df = pd.DataFrame(results)
-print(f"\nTotal Tests: {len(results)}")
+print(f"\nRandom Seed: {SEED}")
+print(f"Total Tests: {len(results)}")
 print(f"Passed: {df['match'].sum()}")
 print(f"Failed: {(~df['match']).sum()}")
 print(f"Accuracy: {df['match'].mean():.1%}")
@@ -366,6 +401,7 @@ with open(json_path, 'w') as f:
     json.dump({
         "test_suite": "10-Case Age Variety Test",
         "timestamp": datetime.now().isoformat(),
+        "seed": SEED,
         "total_tests": len(results),
         "accuracy": float(df['match'].mean()),
         "results": results,
