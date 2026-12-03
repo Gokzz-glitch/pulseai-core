@@ -42,6 +42,8 @@ interface PredictionPayload {
   type: string;
   classification?: string;
   confidence?: number;
+  confidence_source?: string;      // "model_output" | "rule" | "remote_unverified"
+  confidence_calibrated?: boolean; // always false today: no calibration study
   heart_rate_bpm?: number;
   rr_cv?: number;
   signal_quality?: string;
@@ -441,8 +443,13 @@ function App() {
     }
   }, [diagnostic]);
 
-  const modelLabel    = lastPrediction?.model_used || 'PulseAI TransMixer-AF';
+  const modelLabel    = lastPrediction?.model_used || 'PulseAI engine';
   const confidence    = lastPrediction?.confidence;
+  const scoreSource   = lastPrediction?.confidence_source;
+  const scoreSourceLabel =
+    scoreSource === 'model_output' ? 'MODEL' :
+    scoreSource === 'rule' ? 'RULE' :
+    scoreSource === 'remote_unverified' ? 'REMOTE' : '—';
   const heartRate     = lastPrediction?.heart_rate_bpm;
   const rrCV          = lastPrediction?.rr_cv;
   const signalQuality = lastPrediction?.signal_quality || 'good';
@@ -511,16 +518,16 @@ function App() {
               <p>
                 By proceeding, you grant explicit consent to collect and process your biometric ECG telemetry in real time.
                 <br /><br />
-                <strong>Privacy Guarantee:</strong> Via Asynchronous Federated Learning, your raw ECG signal never leaves your device. Only anonymous model gradient updates are transmitted — <strong>your data stays yours.</strong>
+                <strong>Where your data goes:</strong> ECG samples are sent to the PulseAI backend you run (localhost by default). If the operator sets COLAB_INFERENCE_URL or Firebase credentials, windows or results also go to those services. There is no federated learning in this build.
               </p>
             </div>
 
             <div className="consent-features">
               {[
-                { icon: <Cpu />, title: 'HCTG-Net AI', text: 'Hybrid CNN-Transformer deep learning' },
+                { icon: <Cpu />, title: 'HCTG-Net', text: 'Small 1-D CNN (abnormal-beat flag) plus signal rules' },
                 { icon: <Zap />, title: 'Multi-Source', text: 'Bluetooth, Serial, Wi-Fi & Remote' },
-                { icon: <Activity />, title: 'FHIR R4', text: 'ABDM compatible diagnostic reports' },
-                { icon: <Shield />, title: 'Federated', text: 'On-device privacy-preserving AI' },
+                { icon: <Activity />, title: 'FHIR R4', text: 'Preliminary DiagnosticReport, not ABDM-validated' },
+                { icon: <Shield />, title: 'Local-first', text: 'Inference on your own backend; cloud only if configured' },
               ].map((f, i) => (
                 <motion.div 
                   key={f.title} 
@@ -547,7 +554,7 @@ function App() {
               ✓ &nbsp;I Provide Explicit Consent — Start Monitoring
             </motion.button>
             <p className="consent-disclaimer">
-              This platform complies with DPDP Act 2023 · ABDM NDHM Guidelines · ISO 27001
+              Research prototype. Not a medical device. Not audited or certified under DPDP Act 2023, ABDM or ISO 27001.
             </p>
           </motion.div>
         </div>
@@ -632,9 +639,9 @@ function App() {
               <div className="patient-card" style={{ padding: 0, border: 'none', background: 'none', margin: 0 }}>
                 <div className="patient-avatar">RK</div>
                 <div className="patient-info">
-                  <div className="patient-name">Rajesh Kumar, 58 yrs</div>
+                  <div className="patient-name">Demo patient (fictional), 58 yrs</div>
                   <div className="patient-meta">Male · Type 2 Diabetic · Hypertension</div>
-                  <div className="patient-abha">ABHA: 14-4321-7865-1234 · Session: PLS-{now.getDate()}-001</div>
+                  <div className="patient-abha">ABHA: not linked (demo) · Session: PLS-{now.getDate()}-001</div>
                 </div>
                 <div className="risk-tier">
                   <span className="risk-label">Risk Tier</span>
@@ -681,11 +688,11 @@ function App() {
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                         <Zap size={18} color="var(--rose)" />
-                        <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--rose)', letterSpacing: '0.05em' }}>XAI Grad-CAM</span>
+                        <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--rose)', letterSpacing: '0.05em' }}>Rule-based saliency window</span>
                       </div>
                       <div style={{ fontSize: '0.75rem', color: '#e2e8f0', lineHeight: '1.6' }}>
                         <strong style={{ color: 'white' }}>Feature Focus:</strong> {(lastPrediction.explainability_map as any).feature_focus} <br/>
-                        <strong style={{ color: 'white' }}>Activation:</strong> {Math.round(((lastPrediction.explainability_map as any).intensity_score || 0) * 100)}%
+                        <strong style={{ color: 'white' }}>Intensity:</strong> {Math.round(((lastPrediction.explainability_map as any).intensity_score || 0) * 100)}%
                       </div>
                       <div style={{ marginTop: '8px', width: '100%', height: '4px', background: 'rgba(255,255,255,0.1)', borderRadius: '2px', overflow: 'hidden' }}>
                         <motion.div 
@@ -729,15 +736,15 @@ function App() {
 
               <div className="stat-cards">
                 <div className="stat-card cyan">
-                  <div className="stat-label">AI Confidence</div>
+                  <div className="stat-label">Score (uncalibrated)</div>
                   <div className="stat-value cyan">
                     {typeof confidence === 'number' ? `${(confidence * 100).toFixed(1)}` : '—'}<span className="stat-unit">%</span>
                   </div>
                 </div>
                 <div className="stat-card violet">
-                  <div className="stat-label">Health Index</div>
-                  <div className="stat-value violet">
-                    {typeof confidence === 'number' ? `${isAnomaly ? (100 - confidence * 100).toFixed(1) : (confidence * 100).toFixed(1)}` : '—'}<span className="stat-unit">/100</span>
+                  <div className="stat-label">Score source</div>
+                  <div className="stat-value violet" style={{ fontSize: '0.9rem' }} title="RULE = hand-set value from signal heuristics; MODEL = CNN sigmoid output; neither is a calibrated probability">
+                    {scoreSourceLabel}
                   </div>
                 </div>
                 <div className="stat-card emerald">
@@ -776,13 +783,9 @@ function App() {
                     </div>
                     <p className="status-label-alert">⚠️ Anomaly Detected</p>
                     <div className="class-name">{diagnostic.conclusion}</div>
-                    <motion.button 
-                      className="notify-btn"
-                      whileHover={{ scale: 1.05, backgroundColor: 'var(--rose)' }}
-                      whileTap={{ scale: 0.95 }}
-                    >
-                      🏥 Push to ABHA
-                    </motion.button>
+                    <button className="notify-btn" disabled title="ABHA integration is not implemented">
+                      ABHA push: not implemented
+                    </button>
                   </motion.div>
                 ) : (
                   <motion.div 

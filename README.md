@@ -1,192 +1,138 @@
-# PulseAI Production Deployment
+# PulseAI
 
-Production-ready Docker deployment for PulseAI backend and frontend, pinned to Python 3.10.11.
+Single-lead ECG rhythm triage: an ESP32 + AD8232 front end (or a simulator) streams
+samples to a FastAPI backend, which filters them, flags windows that look like atrial
+fibrillation or another irregular rhythm, and pushes results and a preliminary FHIR R4
+DiagnosticReport to a React dashboard over a WebSocket.
 
-## Production Verification Report
-Validated in this workspace:
-- Docker version: 29.2.1
-- Docker Compose version: v5.1.0
-- Backend health: status=ok on http://127.0.0.1:8000/health
-- Frontend health: HTTP 200 on http://127.0.0.1:8080
+## Status (read before quoting a number)
 
-Verified containers:
-- pulseai-backend: healthy
-- pulseai-frontend: running
+**Research prototype. Not a medical device, not clinically validated, not certified.**
 
-## What Was Added
-- Dockerized backend with Python 3.10.11 base image.
-- Dockerized frontend with Vite build + Nginx runtime.
-- Production Docker Compose file.
-- GitHub Actions workflow for Docker build + smoke test.
-- Windows one-command production startup script.
-- Screenshot placeholders for deployment documentation.
+| Measurement | Result | Source |
+|---|---|---|
+| CNN alone, 10 held-out MIT-BIH records (100–109), 14,000 windows | AUC 0.355 (below chance); at the best threshold (0.69, picked on these same records): recall 20.0%, specificity 87.3%, F1 0.18, balanced accuracy 53.6% | `test_results/training_mitbih_realtime_report.json` | <!-- claims-ok -->
+| CNN on its training records, same run | accuracy 95.5%, AUC 0.985 | same file: this is fit, not performance | <!-- claims-ok -->
+| Full pipeline, 288 windows from the first 24 MIT-BIH records, arrhythmia vs normal | accuracy 65.3%, sensitivity 39.2%, specificity 70.9%, precision 22.5% (TP 20, FN 31, FP 69, TN 168) | `test_results/global_benchmark_report.json`, 29 Mar 2026 |
+| Same script, earlier run | accuracy 69.8%, sensitivity 37.0%, specificity 80.0% | `docs/medical_grade_evaluation_report_2026-03-28.md` (that run's JSON was overwritten) |
+| Strict scenario evaluation | critical pass rate 33.3%; 6 critical failures, including VF, STEMI and complete heart block | `test_results/medical_grade_full_eval_20260329_191758.json` |
+| 10 synthetic cases, seed 42 | 70% (7/10) | `python test_10cases_age_variety.py` |
+| Robustness suite (noise, wander, mains hum, leads-off) | 5/5 | `python test_robustness_artifacts.py` (CI) |
+| Inference latency per window | p50 64 ms, p95 81 ms (480 windows; machine not recorded) | `test_results/latency_benchmark_report.json` |
 
-## Project Structure
-- backend/Dockerfile
-- frontend/Dockerfile
-- frontend/nginx.conf
-- docker-compose.prod.yml
-- .github/workflows/docker-ci.yml
-- scripts/start-prod.ps1
-- .env.example
-- docs/screenshots/backend-health.svg
-- docs/screenshots/docker-containers.svg
-- docs/screenshots/github-actions.svg
+Read these as: the CNN does not generalise to patients it has not seen, and the full
+pipeline misses most arrhythmia windows while raising many false flags. 14 of the 24
+benchmark records were training records (training used every MIT-BIH record except
+100–109), so the 65.3% is optimistic.
 
-## Prerequisites
-- Docker Desktop installed and running.
-- Port 8000 and 8080 available.
+Older copies of this repo claimed ">85% accuracy". <!-- claims-ok -->
+The only numbers that high are training-set fit and 10-case synthetic runs re-scored
+after repeated threshold tuning on those same 10 cases.
 
-## 1. Configure Environment
-Copy env template and set values:
+## What the model actually is
 
-```powershell
-Copy-Item .env.example .env
-```
+- `hctg_net_model.h5` is a small Keras 1-D CNN: about 36k parameters (Conv1D, three
+  separable-conv blocks, global average pooling, dense layers) with **one sigmoid
+  output: "this 2 s window contains a non-normal beat"** (any MIT-BIH beat symbol
+  outside N, L, R, e, j, /; see `scripts/train_realtime_mitbih_model.py`). It has no
+  attention or transformer layers, despite the name.
+- **Known defect, not fixed here:** `backend/ml_model.py` reports a positive from that
+  output as "Atrial Fibrillation (AFib)". Most positives are PVCs or other ectopic beats,
+  not AF. Fixing the label changes which calls pass the safety gates, so it needs a
+  measured re-run (TensorFlow plus MIT-BIH) and is left for its own change. FHIR reports
+  no longer attach an AF SNOMED code.
+- Everything else is rules in `backend/ml_model.py`: heart rate, RR variability, a
+  "subtle anomaly" score, consensus gates and safety floors. "Other Arrhythmia" and the
+  review classes come only from these rules.
+- When TensorFlow is missing (as in CI) the backend runs the rules alone.
 
-Optional:
-- Set COLAB_INFERENCE_URL to route inference to Colab endpoint.
-- Keep it empty to use local backend inference path.
+## Scores are not probabilities
 
-## 2. Build and Run (Production)
+Every prediction carries `confidence`, `confidence_source` and `confidence_calibrated`:
 
-```powershell
+- `rule`: a hand-set constant or formula from the heuristics (for example 0.72 for a
+  poor-signal window). Not a probability.
+- `model_output`: the CNN's sigmoid output. Not calibrated: no reliability curve or
+  expected calibration error has been measured.
+- `remote_unverified`: returned by the optional `COLAB_INFERENCE_URL` endpoint.
+- `confidence_calibrated` is always `false` today.
+
+The dashboard labels the number "Score (uncalibrated)" and shows its source. FHIR
+reports are `status: "preliminary"` and carry `confidence-calibrated: false` and
+`confidence-source` extensions. The "saliency window" is a rule-based segment, not
+Grad-CAM. Conclusions are sent as text, with no SNOMED code.
+
+## What it does not do
+
+- No federated learning: raw ECG goes to the backend you run, and to Colab or Firebase
+  only if you configure them.
+- No ABDM or ABHA integration. The "ABHA push" button is disabled.
+- No DPDP, ABDM, ISO 27001 or medical-device certification or audit.
+- `faculty_demo.html` is a scripted walkthrough: its results are preset in the browser
+  and it never calls the model. `demo2.html` and `vanilla_demo.html` call the backend.
+
+## Run it
+
+Backend and dashboard with Docker (Python 3.10.11 image, Vite build served by Nginx):
+
+```bash
+cp .env.example .env            # optional: COLAB_INFERENCE_URL, API key
 docker compose -f docker-compose.prod.yml up --build -d
-```
-
-Windows one-command option:
-
-```powershell
-./scripts/start-prod.ps1
-```
-
-Verify:
-
-```powershell
-docker compose -f docker-compose.prod.yml ps
-curl http://localhost:8000/health
-```
-
-App URLs:
-- Frontend: http://localhost:8080
-- Backend API: http://localhost:8000
-
-## 3. Stop Stack
-
-```powershell
+curl http://localhost:8000/health   # backend
+# dashboard: http://localhost:8080
 docker compose -f docker-compose.prod.yml down
 ```
 
-## 4. GitHub Actions (Docker CI)
-Workflow file:
-- .github/workflows/docker-ci.yml
-
-Pipeline validates:
-- Backend Docker build
-- Frontend Docker build
-- Backend health endpoint smoke test
-
-## Screenshots
-Deployment screenshots currently use placeholders in SVG format:
-
-![Backend Health](docs/screenshots/backend-health.svg)
-![Docker Containers](docs/screenshots/docker-containers.svg)
-![GitHub Actions](docs/screenshots/github-actions.svg)
-
-Replace these with real screenshots from your machine and GitHub Actions run:
-- docs/screenshots/backend-health.png
-- docs/screenshots/docker-containers.png
-- docs/screenshots/github-actions.png
-
-Then update README image links if needed.
-
-## Push to GitHub
-
-```powershell
-git add .
-git commit -m "Add production Docker deployment with Python 3.10.11 and CI"
-git push origin main
-```
-
-## Notes
-- Backend currently supports local mode and Colab bridge mode via COLAB_INFERENCE_URL.
-
-## SDG Impact Coverage
-
-PulseAI now includes an SDG alignment workflow to track impact claims with evidence artifacts.
-
-Primary mapped goals:
-- SDG-3 (Good Health and Well-Being)
-- SDG-9 (Industry, Innovation and Infrastructure)
-- SDG-10 (Reduced Inequalities)
-- SDG-12 (Responsible Consumption and Production)
-- SDG-16 (Peace, Justice and Strong Institutions)
-- SDG-17 (Partnerships for the Goals)
-
-Generate SDG impact reports:
-
-```powershell
-python scripts/sdg_impact_report.py
-```
-
-Generated outputs:
-- test_results/sdg_impact_report.json
-- docs/sdg_impact_report.md
-- docs/sdg_coverage_framework.md
-
-## Troubleshooting
-
-If Docker works in Docker Desktop but not in terminal:
-
-1. Add this path to your system PATH:
-
-```text
-C:\Program Files\Docker\Docker\resources\bin
-```
-
-2. Restart VS Code and open a fresh terminal.
-
-3. Verify:
-
-```powershell
-docker --version
-docker compose version
-```
-
-If compose says `.env` file is missing:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-## Clean copy notes
-
-This repository is a clean copy of `Gokzz-glitch/PULSEAI`. Commit history is kept; the MIT-BIH dataset, generated result plots, logs, an unused retrained model (its LFS object was missing) and a duplicate PDF were removed from every commit. The original repository is unchanged.
-
-- **Dataset:** run `python scripts/fetch_mitdb.py` to download MIT-BIH from PhysioNet into `mit-bih-arrhythmia-database-1.0.0/`. Needed by the benchmark scripts, not by `test_robustness_artifacts.py` or `test_10cases_age_variety.py`, which generate synthetic signals.
-- **Model:** `hctg_net_model.h5` (2.5 MB) is stored as a normal git file. Git LFS is no longer used.
-- `test_results/` keeps the JSON/HTML/CSV reports; the PNG plots are regenerated by the scripts, so the HTML report shows no images until you re-run them.
+Windows: `./scripts/start-prod.ps1` does the same. The backend needs Python 3.10 for
+TensorFlow. `vanilla_demo.html` is a zero-dependency page that connects to the backend
+WebSocket. `MASTER.md` covers the repository layout and ESP32 wiring.
 
 ## Tests and CI
 
 ```bash
 pip install numpy==1.26.4 scipy==1.13.1 "pandas<3" matplotlib
 python test_robustness_artifacts.py      # 5 checks, must report 100%
-python test_10cases_age_variety.py       # seeded (default 42): 70% (7/10) on every run; cases 4, 8, 10 fail
-PULSEAI_TEST_SEED=7 python test_10cases_age_variety.py   # try another seed (7 gives 60%)
+python test_10cases_age_variety.py       # seeded (default 42): 70% (7/10); cases 4, 8, 10 fail
+PULSEAI_TEST_SEED=7 python test_10cases_age_variety.py   # another seed (7 gives 60%)
+python test_confidence_labels.py         # every score carries its source; FHIR stays preliminary
+python scripts/check_claims.py           # fails on unsupported accuracy or compliance claims
 ```
 
-Both scripts seed their synthetic signals and print the seed they used. The
-default is 42; set `PULSEAI_TEST_SEED` to any non-negative integer to change it
-(in PowerShell: `$env:PULSEAI_TEST_SEED = 7`). Each case draws from its own
-generator derived from the seed and the case number, so a case's result does
-not depend on which cases run before it.
+Both test scripts seed their synthetic signals and print the seed. Each case draws from
+its own generator derived from the seed and the case number.
 
-GitHub Actions runs the robustness suite and a compile check on every push.
-The TensorFlow/Firebase/MQTT backend needs Python 3.10 and credentials and
-isn't covered by CI; the Docker workflow runs only when triggered manually.
+GitHub Actions runs a compile check, the claims check, the confidence-label test and
+the robustness suite on every push. That runs the rules-only path: the TensorFlow/Firebase/MQTT backend needs Python
+3.10 and credentials and is not covered. `docker-ci.yml` runs only when triggered by hand.
+
+MIT-BIH benchmarks need the dataset: `python scripts/fetch_mitdb.py` downloads it from
+PhysioNet into `mit-bih-arrhythmia-database-1.0.0/`.
+
+## Next step to a defensible number
+
+Decide what the model is for, label it honestly, then evaluate on patients it never
+saw. For AF: train and test on PhysioNet/CinC 2017 (single-lead AF, 8,528 recordings)
+with a split by recording and the threshold fixed before testing; for "abnormal beat":
+use MIT-BIH with the standard inter-patient split (DS1/DS2). Report sensitivity,
+specificity, F1 and a reliability curve before any accuracy claim goes back into a
+README or a slide.
+
+## Clean copy notes
+
+This repository is a clean copy of `Gokzz-glitch/PULSEAI`. Commit history is kept; the
+MIT-BIH dataset, generated plots, logs, an unused retrained model (its LFS object was
+missing) and a duplicate PDF were removed from every commit. The original repository is
+unchanged.
+
+- `hctg_net_model.h5` (2.5 MB) is a normal git file; Git LFS is no longer used.
+  `backend/hctg_net_model.h5` is an identical copy.
+- `test_results/` keeps the JSON/HTML/CSV reports; the PNG plots are regenerated by the
+  scripts, so the HTML report shows no images until you re-run them.
+- `docs/` holds earlier plans and evaluation reports. The "clinical grade" and "medical <!-- claims-ok -->
+  grade" titles there name the gates being tested against; every one of those reports
+  records a FAIL.
+- `python scripts/sdg_impact_report.py` regenerates the SDG alignment notes in `docs/`.
 
 ## Licence
 
 Proprietary, all rights reserved. See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md).
-

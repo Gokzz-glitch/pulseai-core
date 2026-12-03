@@ -247,7 +247,7 @@ body::before {
     <div class="badge-row">
       <span class="badge b-blue">HCTG-Net DL Model</span>
       <span class="badge b-purple">MIT-BIH Dataset</span>
-      <span class="badge b-green">&gt;85% Accuracy</span>
+      <span class="badge b-green">Research prototype</span>
       <span class="badge b-blue">FHIR R4 Reports</span>
     </div>
     <div class="be-bar">
@@ -1165,7 +1165,7 @@ function displayResult(m,r){
   const pct=Math.round(r.confidence*100);
   document.getElementById('conf-fill2').style.width=pct+'%';
   document.getElementById('conf-fill2').style.background = ''; // reset to default
-  document.getElementById('conf-pct2').textContent='Confidence: '+pct+'%';
+  document.getElementById('conf-pct2').textContent='Score (uncalibrated, '+(r.confidence_source||'unknown')+'): '+pct+'%';
   // Metrics
   document.getElementById('m-hr2').textContent=Math.round(r.heart_rate_bpm)+' bpm';
   document.getElementById('m-rv2').textContent=r.rr_cv.toFixed(3);
@@ -1233,7 +1233,7 @@ async function checkBackend(){
     const r=await fetch('http://127.0.0.1:8000/health',{signal:AbortSignal.timeout(2000)});
     if(r.ok){
       backendLive=true;
-      syncBeDots('live','Backend LIVE — HCTG-Net loaded');
+      syncBeDots('live','Backend LIVE');
       return true;
     }
   }catch{}

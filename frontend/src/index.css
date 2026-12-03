@@ -866,7 +866,7 @@ body {
   width: 100%;
 }
 
-/* ─── Grad-CAM box ───────────────────────── */
+/* ─── Saliency window box ────────────────── */
 .gradcam-box {
   width: 100%;
   background: rgba(0,0,0,0.4);

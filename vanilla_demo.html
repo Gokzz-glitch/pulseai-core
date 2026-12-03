@@ -160,7 +160,7 @@
                 
                 document.getElementById('classification').innerText = classText || "Normal Sinus";
                 document.getElementById('classification').className = "report-val " + (isArrhythmia ? "danger" : "success");
-                document.getElementById('confidence').innerText = "Confidence: " + conf + " | Model: " + (data.prediction.model_used || "Unknown");
+                document.getElementById('confidence').innerText = "Score (uncalibrated, " + (data.prediction.confidence_source || "unknown") + "): " + conf + " | Model: " + (data.prediction.model_used || "Unknown");
                 
                 chart.data.datasets[0].borderColor = isArrhythmia ? '#f85149' : '#3fb950';
 

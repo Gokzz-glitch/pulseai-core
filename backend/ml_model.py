@@ -98,7 +98,11 @@ class ArrhythmiaEngine:
         return result
 
     def _attach_uncertainty(self, out: Dict) -> Dict:
-        """Attach calibrated uncertainty metadata used by clinical review flow."""
+        """Attach uncertainty metadata used by the review flow.
+
+        The score is a rule (max of 1 - confidence and normalised entropy), not a
+        calibrated probability: no calibration study has been run on this engine.
+        """
         result = dict(out)
         conf = float(result.get("confidence", 0.0) or 0.0)
         probs = result.get("probabilities") if isinstance(result.get("probabilities"), dict) else {}
@@ -438,6 +442,8 @@ class ArrhythmiaEngine:
                 "is_arrhythmia": False,
                 "classification": "No Signal",
                 "confidence": 0.51,
+                "confidence_source": "rule",
+                "confidence_calibrated": False,
                 "probabilities": {"normal": 0.34, "afib": 0.33, "other": 0.33},
                 "heart_rate_bpm": None,
                 "rr_cv": None,
@@ -449,7 +455,13 @@ class ArrhythmiaEngine:
             }
 
         heuristic_res = self._infer_heuristic(signal_window)
+        # Heuristic "confidence" values are hand-set constants and formulas, not
+        # probabilities. Mark where every score comes from so the API, UI and FHIR
+        # report never present a rule constant as model confidence.
+        heuristic_res["confidence_source"] = "rule"
         keras_res = self._infer_with_keras(signal_window)
+        if keras_res is not None:
+            keras_res["confidence_source"] = "model_output"
 
         if keras_res is None:
             res = heuristic_res
@@ -521,6 +533,7 @@ class ArrhythmiaEngine:
                     res["classification"] = "Other Arrhythmia"
                     res["confidence"] = float(np.round(max(float(res.get("confidence", 0.0)), 0.70), 3))
                     res["probabilities"] = {"normal": 0.15, "afib": 0.25, "other": 0.60}
+                    res["confidence_source"] = "rule"
                     res["model_used"] = f"{self.model_version}+safety-floor"
 
             # Guardrail: for non-critical labels, require either heuristic support,
@@ -569,6 +582,7 @@ class ArrhythmiaEngine:
             res["classification"] = "Other Arrhythmia"
             res["confidence"] = float(np.round(max(float(res.get("confidence", 0.0)), 0.70), 3))
             res["probabilities"] = {"normal": 0.18, "afib": 0.24, "other": 0.58}
+            res["confidence_source"] = "rule"
             res["model_used"] = f"{self.model_version}+subtle-safety-escalation"
 
         # If no hard arrhythmia but subtle score is high, raise a review class for early detection.
@@ -578,6 +592,7 @@ class ArrhythmiaEngine:
             res["classification"] = "Subtle Rhythm Irregularity (Review)"
             res["confidence"] = float(np.round(max(float(res.get("confidence", 0.0)), 0.58), 3))
             res["probabilities"] = {"normal": 0.42, "afib": 0.22, "other": 0.36}
+            res["confidence_source"] = "rule"
             if res.get("explainability_map") is None:
                 res["explainability_map"] = {
                     "start_ms": 0,
@@ -589,6 +604,10 @@ class ArrhythmiaEngine:
         res = self._apply_decision_policy(res)
         res = self._attach_uncertainty(res)
         res = self._attach_ood_signal_flag(res, signal_window)
+        res.setdefault("confidence_source", "rule")
+        # Neither source is calibrated: softmax outputs have not been checked
+        # against observed frequencies (no reliability curve / ECE on held-out data).
+        res["confidence_calibrated"] = False
         return res
 
     def status(self) -> Dict:

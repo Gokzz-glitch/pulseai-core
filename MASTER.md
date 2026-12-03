@@ -3,7 +3,9 @@
 
 Welcome to the PulseAI repository. This document serves as the absolute source of truth for understanding, cloning, and running the PulseAI platform in **under 5 minutes**.
 
-PulseAI is a real-time ECG monitoring platform that ingests raw telemetry (from ESP32 or simulated sources), filters it (0.5Hz / 50Hz notch), and passes it through an incredibly fast, highly accurate (>85%) Deep Learning model (**HCTG-Net**) to detect Arrhythmias and generate FHIR Diagnostic Reports in real time.
+PulseAI is a real-time ECG monitoring platform that ingests raw telemetry (from ESP32 or simulated sources), filters it (0.5Hz / 50Hz notch), and passes it through a small 1-D CNN (**HCTG-Net**, one sigmoid output: any non-normal beat in the window, or not) combined with signal-heuristic rules, and emits preliminary FHIR DiagnosticReports.
+
+> **Status: research prototype, not a medical device.** On 288 windows from 24 MIT-BIH records the full pipeline scored 65.3% accuracy, 39.2% sensitivity, 70.9% specificity (`test_results/global_benchmark_report.json`). See the Status section of `README.md` before quoting any number.
 
 ---
 
@@ -14,9 +16,9 @@ When you clone this project, here is exactly what you are looking at:
 ### 1. The Brain (`/backend`)
 *   `main.py`: The FastAPI server. This is the heart of the system that hosts all REST endpoints and WebSockets.
 *   `ml_model.py`: The **ArrhythmiaEngine**. It automatically loads the trained AI model weights and performs live inferences.
-*   `signal_processing.py`: Clinical-grade digital filters (baseline wander removal, powerline noise removal, Z-Score normalization) used to clean the raw ECG array before it reaches the AI.
+*   `signal_processing.py`: Digital filters (baseline wander removal, powerline noise removal, Z-Score normalization) used to clean the raw ECG array before it reaches the AI.
 *   `ingestion.py`: Handles incoming data from Serial/USB (COM Ports), MQTT, or HTTP.
-*   `hctg_net_model.h5`: The **golden compiled model file**. This is the state-of-the-art Hybrid CNN-Transformer weights exported from Google Colab.
+*   `hctg_net_model.h5`: The trained Keras model (about 36k parameters: Conv1D plus three separable-conv blocks, global average pooling, one sigmoid output). It has no attention or transformer layers, despite the name. Exported from Google Colab.
 
 ### 2. The Face (`/vanilla_demo.html` & `/frontend`)
 *   `vanilla_demo.html`: **[Recommended for instantly viewing]** A zero-dependency, lightning-fast static HTML file. Double-click it to instantly connect to the backend WebSocket and visualize the live heartbeat data and AI predictions.
@@ -64,7 +66,7 @@ If you are connecting an actual ESP32 sensor:
 3. Run `python backend/serial_test.py` to confirm raw data is arriving cleanly before connecting the AI engine!
 
 ## 🎓 Model Re-Training
-To train a new model from scratch, locate the Colab Notebooks saved in your Google Drive (e.g., `Untitled-1.ipynb` or `PulseAI_HCTG_Net_Colab.ipynb`). These scripts automatically download the MIT-BIH Arrhythmia Dataset, build the Deep Learning model, train it to >85% accuracy, and export a new `.h5` file which you can drop back into this `backend/` folder!
+To train a new model from scratch, locate the Colab Notebooks saved in your Google Drive (e.g., `Untitled-1.ipynb` or `PulseAI_HCTG_Net_Colab.ipynb`). These scripts automatically download the MIT-BIH Arrhythmia Dataset, build the model, train it, and export a new `.h5` file which you can drop back into this `backend/` folder!
 
 ---
 
