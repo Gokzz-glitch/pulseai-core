@@ -244,9 +244,11 @@ def _apply_clinical_advisory(result: dict) -> dict:
     uncertainty_score = float(out.get("uncertainty_score", 0.0) or 0.0)
     conf = float(out.get("confidence", 0.0) or 0.0)
     interval_half = float(min(0.25, max(0.03, uncertainty_score * 0.20)))
+    # A rule-of-thumb band around the score, not a statistical confidence interval.
     out["uncertainty_interval"] = {
         "confidence_low": float(max(0.0, round(conf - interval_half, 3))),
         "confidence_high": float(min(1.0, round(conf + interval_half, 3))),
+        "method": "rule_not_calibrated",
     }
 
     out["clinical_decision_support_only"] = not ALLOW_AUTONOMOUS_DIAGNOSIS
@@ -389,6 +391,7 @@ def _apply_sqi_gate(result: dict, sqi: float) -> dict:
         out["is_arrhythmia"] = False
         out["classification"] = "Poor Signal Quality - Hold Still"
         out["confidence"] = float(max(float(out.get("confidence", 0.0) or 0.0), 0.85))
+        out["confidence_source"] = "rule"
         out["hold_still_required"] = True
         out.pop("fhir_report", None)
     else:
@@ -410,7 +413,12 @@ async def predict_logic(window: list, pid: str, sqi: float | None = None) -> dic
                 json_data = resp.json()
                 if isinstance(json_data, dict):
                     result = json_data
+                    # We cannot see how a remote endpoint produced its score.
+                    result["confidence_source"] = "remote_unverified"
+                    result["confidence_calibrated"] = False
         except Exception:
+            result = {}
+        if not result:
             result = predict_arrhythmia(window)
     else:
         result = predict_arrhythmia(window)
@@ -422,12 +430,14 @@ async def predict_logic(window: list, pid: str, sqi: float | None = None) -> dic
     result = _apply_clinical_advisory(result)
 
     if result.get("is_arrhythmia"):
+        raw_conf = result.get("confidence")
         result.update({
             "fhir_report": generate_fhir_diagnostic_report(
                 patient_id=pid,
                 classification=str(result.get("classification", "Unknown")),
-                confidence=float(result.get("confidence", 0.90)),
-                explainability_map=result.get("explainability_map")
+                confidence=float(raw_conf) if isinstance(raw_conf, (int, float)) else None,
+                explainability_map=result.get("explainability_map"),
+                confidence_source=str(result.get("confidence_source", "unknown")),
             )
         })
     return result

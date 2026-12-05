@@ -118,7 +118,7 @@ function App() {
   };
 
   const isAnomaly = !!(diagnostic?.conclusion && (diagnostic.conclusion.includes('Fib') || diagnostic.conclusion.includes('Arrhythmia')));
-  const gradCamExt = diagnostic?.extension?.find(e => e.url.includes('gradcam'));
+  const gradCamExt = diagnostic?.extension?.find(e => e.url.includes('saliency') || e.url.includes('gradcam'));
   let gradCamMap: Record<string, unknown> | null = null;
   if (gradCamExt?.valueString) {
     try { gradCamMap = JSON.parse(gradCamExt.valueString); } catch (_) {}
@@ -139,7 +139,7 @@ function App() {
             <p>
               By proceeding, you grant explicit consent for the collection and processing of your biometric ECG telemetry.
               <br /><br />
-              <strong>Privacy Guarantee:</strong> Via Asynchronous Federated Learning, your raw ECG signal never leaves your device. Only anonymous gradient updates are transmitted — your data stays yours.
+              <strong>Where your data goes:</strong> ECG samples are sent to the PulseAI backend you run (localhost by default), and to Colab or Firebase only if the operator configures them. There is no federated learning in this build.
             </p>
           </div>
           <button className="consent-btn" onClick={() => setConsentGiven(true)}>
@@ -160,7 +160,7 @@ function App() {
           <h1>PulseAI Dashboard</h1>
         </div>
         <div className="header-badges">
-          <span className="badge badge-purple"><ShieldSVG />Federated Learning</span>
+          <span className="badge badge-purple"><ShieldSVG />Research prototype</span>
           <span className={`badge ${leadsOff ? 'badge-red' : 'badge-green'}`}>
             <ServerSVG color={leadsOff ? 'var(--color-alert)' : 'var(--color-primary)'} />
             {leadsOff ? 'Leads Off' : 'Edge Active'}
@@ -175,7 +175,7 @@ function App() {
         <div className="glass anim anim-d1">
           <div className="panel-title">
             Real-Time Telemetry (AD8232)
-            <span>Federated TransMixer-AF</span>
+            <span>HCTG-Net CNN + rules</span>
           </div>
           <div className="chart-container">
             <Line data={chartData} options={chartOptions} />
@@ -195,20 +195,20 @@ function App() {
                 <p className="class-name">{diagnostic.conclusion}</p>
                 {gradCamMap && (
                   <div className="gradcam-box">
-                    <div className="label">Grad-CAM++ Explainability</div>
+                    <div className="label">Rule-based saliency window</div>
                     <div className="value">{String(gradCamMap.feature_focus)}</div>
                     <div className="value" style={{ color: '#9ca3af', marginTop: 4 }}>
                       Segment: {String(gradCamMap.start_ms)}ms – {String(gradCamMap.end_ms)}ms &nbsp;|&nbsp; Score: {String(gradCamMap.intensity_score)}
                     </div>
                   </div>
                 )}
-                <button className="notify-btn">Push to Patient's ABHA Account</button>
+                <button className="notify-btn" disabled title="ABHA integration is not implemented">ABHA push: not implemented</button>
               </div>
             ) : (
               <div className="triage-normal">
                 <div className="status-icon-wrap"><CheckSVG size={30} /></div>
                 <p className="status-label">Normal Sinus Rhythm</p>
-                <p className="status-sub">Continuous 500 Hz scan · TransMixer-AF active</p>
+                <p className="status-sub">Continuous 500 Hz scan · HCTG-Net CNN + rules</p>
               </div>
             )}
           </div>
@@ -216,7 +216,7 @@ function App() {
           {/* FHIR Report Log */}
           <div className="glass anim anim-d3" style={{ flex: 1 }}>
             <div className="panel-title">
-              ABDM DiagnosticReport
+              DiagnosticReport (preliminary)
               <span>FHIR R4</span>
             </div>
             <div className="fhir-log">{JSON.stringify(diagnostic, null, 2)}</div>

@@ -457,9 +457,10 @@
   <div class="badge-row">
     <span class="badge badge-blue">HCTG-Net DL Model</span>
     <span class="badge badge-purple">MIT-BIH Dataset</span>
-    <span class="badge badge-green">&gt;85% Accuracy</span>
+    <span class="badge badge-green">Scripted walkthrough</span>
     <span class="badge badge-blue">FHIR R4 Reports</span>
   </div>
+  <p class="tagline" style="color:#fbbf24">Scripted walkthrough: every result on this page is preset in the browser to the expected answer. It does not run the model. Measured performance is in README.md.</p>
   <div id="backend-indicator">
     <span class="dot" id="be-dot"></span>
     <span id="be-label">Checking backend…</span>
@@ -570,7 +571,7 @@
       <span class="progress-label">Overall Progress</span>
       <div class="progress-track"><div class="progress-fill" id="prog-fill" style="width:0%"></div></div>
       <span class="score-display" id="prog-score">0 / 7 cases</span>
-      <span class="score-display" id="prog-acc" style="color:var(--green)">Accuracy: —</span>
+      <span class="score-display" id="prog-acc" style="color:var(--green)">Scripted: no accuracy measured</span>
     </div>
 
   </div>
@@ -738,13 +739,13 @@ async function checkBackend() {
     if (r.ok) {
       backendLive = true;
       document.getElementById('be-dot').className   = 'dot live';
-      document.getElementById('be-label').textContent = 'Backend LIVE — HCTG-Net loaded';
+      document.getElementById('be-label').textContent = 'Backend reachable (this page does not call it)';
       return true;
     }
   } catch {}
   backendLive = false;
   document.getElementById('be-dot').className   = 'dot offline';
-  document.getElementById('be-label').textContent = 'Backend offline — running demo simulation';
+  document.getElementById('be-label').textContent = 'Backend offline (this page does not call it)';
   return false;
 }
 
@@ -853,11 +854,11 @@ function generateLocalFhir(cc, classification, confidence) {
   return {
     resourceType: "DiagnosticReport",
     id: `pulseai-${cc.id}-${Date.now()}`,
-    status: "final",
+    status: "preliminary",
     code: { coding: [{ system: "http://loinc.org", code: "11524-6", display: "ECG study" }] },
     subject: { reference: `Patient/case-${cc.id}`, display: cc.name },
     effectiveDateTime: ts,
-    conclusion: `${classification} detected with ${(confidence*100).toFixed(1)}% confidence.`,
+    conclusion: `${classification} (scripted demo, not model output).`,
     result: [{
       code: { text: "Arrhythmia Classification" },
       valueString: classification,
@@ -893,7 +894,7 @@ function displayResult(cc, result) {
   // Confidence bar
   const pct = Math.round(confidence * 100);
   document.getElementById('conf-bar').style.width = pct + '%';
-  document.getElementById('conf-pct').textContent = `Confidence: ${pct}%`;
+  document.getElementById('conf-pct').textContent = `Scripted score: ${pct}%`;
 
   // Metrics
   document.getElementById('m-hr').textContent    = result.heart_rate_bpm ? Math.round(result.heart_rate_bpm) + ' bpm' : '—';
@@ -917,7 +918,7 @@ function displayResult(cc, result) {
   const banner = document.getElementById('verdict-banner');
   banner.className = 'verdict-banner show ' + (pass ? 'pass' : 'fail');
   document.getElementById('verdict-icon').textContent   = pass ? '✅' : '⚠️';
-  document.getElementById('verdict-title').textContent  = pass ? `PASS — Model correctly classified ${classification}` : `MISMATCH — Expected: "${cc.expected}", Got: "${classification}"`;
+  document.getElementById('verdict-title').textContent  = `Scripted result (not model output): ${classification}`;
   document.getElementById('verdict-sub').textContent    = `Case ${cc.id}: ${cc.name}, ${cc.age}y — ${cc.scenario}`;
 }
 
@@ -930,7 +931,7 @@ function updateProgress() {
 
   document.getElementById('prog-fill').style.width  = pct + '%';
   document.getElementById('prog-score').textContent = `${total} / ${CASES.length} cases`;
-  document.getElementById('prog-acc').textContent   = acc !== null ? `Accuracy: ${acc}%` : 'Accuracy: —';
+  document.getElementById('prog-acc').textContent   = 'Scripted: no accuracy measured';
 }
 
 function updateSidebarResult(id, pass) {

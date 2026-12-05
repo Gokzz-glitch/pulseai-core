@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Fail if user-facing text makes a claim the evidence in this repo does not support.
+
+Checked: README.md, MASTER.md, the root demo pages, both frontends and the backend.
+Not checked: docs/ (plans and FAIL reports that name the gates they test against),
+test_results/, execution_log.md and TODO.md (history), scripts/.
+
+Identifiers such as gradCamExt or .gradcam-box are not matched (no hyphen).
+A match is ignored when "not", "no", "never" or "despite" appears in the 40
+characters before it ("not Grad-CAM", "no federated learning"). To keep a line that
+quotes a claim on purpose, add the marker "claims-ok" to that line.
+
+    python scripts/check_claims.py      # exit 0 clean, 1 with findings
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+INCLUDE = re.compile(
+    r"^(README\.md|MASTER\.md|[^/]+\.html|backend/[^/]+\.py|"
+    r"frontend/src/.+\.(tsx?|css)|frontend_runtime/src/.+\.(tsx?|css))$"
+)
+
+HIGH = r"(?:8[5-9]|9\d|100)(?:\.\d+)?\s*%"
+DENY = [
+    (rf"(?:>|&gt;|≥|over\s+)\s*\d+(?:\.\d+)?\s*%\s*(?:accura|sensitiv|specific)", "threshold accuracy claim"),
+    (rf"{HIGH}\s*(?:accura|sensitiv|specific)", "high accuracy figure"),
+    (rf"(?:accura\w*|sensitiv\w*|specific\w*)\s*(?:of|:|=)?\s*(?:>|&gt;|≥)?\s*{HIGH}", "high accuracy figure"),
+    (r"state[- ]of[- ]the[- ]art|\bSOTA\b", "state of the art"),
+    (r"highly accurate|clinical[- ]grade|medical[- ]grade|hospital[- ]grade|production[- ]ready", "grade/readiness claim"),
+    (r"(?<![\w.\-])grad-cam", "Grad-CAM (none is computed)"),
+    (r"federated", "federated learning (none exists)"),
+    (r"transmixer", "TransMixer (no such model here)"),
+    (r"complies with|compliant with|\bcertified\b|ABDM[- ]compatible|FDA[- ](?:approved|cleared)", "compliance claim"),
+    (r"""["']?status["']?\s*:\s*["']final["']""", 'FHIR status "final" (must be preliminary)'),
+]
+DENY = [(re.compile(p, re.IGNORECASE), why) for p, why in DENY]
+NEGATION = re.compile(r"\b(?:not|no|never|despite)\b", re.IGNORECASE)
+
+
+def tracked_files() -> list[Path]:
+    out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return [ROOT / f for f in out.splitlines() if INCLUDE.match(f)]
+
+
+def scan(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines()
+    findings = []
+    for rx, why in DENY:
+        for m in rx.finditer(text):
+            lineno = text.count("\n", 0, m.start()) + 1
+            line = lines[lineno - 1] if lineno <= len(lines) else ""
+            if "claims-ok" in line:
+                continue
+            if NEGATION.search(text[max(0, m.start() - 40):m.start()]):
+                continue
+            findings.append(f"{path.relative_to(ROOT)}:{lineno}: {why}: {line.strip()[:120]}")
+    return findings
+
+
+def main() -> int:
+    findings = [f for p in tracked_files() for f in scan(p)]
+    for f in findings:
+        print(f)
+    if findings:
+        print(f"\n{len(findings)} unsupported claim(s). See README.md 'Status' for the measured numbers.")
+        return 1
+    print("claims check: clean")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
