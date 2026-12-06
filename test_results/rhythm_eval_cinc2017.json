@@ -1,0 +1,144 @@
+{
+  "generated_utc": "2026-12-06T22:36:01+00:00",
+  "algorithm": "pulseai-rhythm-1.0.0",
+  "dataset": "PhysioNet/CinC Challenge 2017 training set v1.0.0, held-out half (never used for fitting)",
+  "params_fitted_utc": "2026-12-06T22:35:27+00:00",
+  "records": {
+    "N": 2524,
+    "A": 369,
+    "O": 1195,
+    "~": 141
+  },
+  "confusion": {
+    "N": {
+      "REGULAR_NO_AF": 1767,
+      "INCONCLUSIVE": 572,
+      "POSSIBLE_AF": 41,
+      "POOR_RECORDING": 128,
+      "INCONCLUSIVE_HR_HIGH": 10,
+      "INCONCLUSIVE_HR_LOW": 6
+    },
+    "A": {
+      "INCONCLUSIVE_HR_HIGH": 69,
+      "POOR_RECORDING": 14,
+      "INCONCLUSIVE": 50,
+      "POSSIBLE_AF": 222,
+      "REGULAR_NO_AF": 8,
+      "INCONCLUSIVE_HR_LOW": 6
+    },
+    "O": {
+      "INCONCLUSIVE_HR_HIGH": 140,
+      "REGULAR_NO_AF": 480,
+      "INCONCLUSIVE": 329,
+      "POSSIBLE_AF": 87,
+      "INCONCLUSIVE_HR_LOW": 88,
+      "POOR_RECORDING": 71
+    },
+    "~": {
+      "POOR_RECORDING": 107,
+      "INCONCLUSIVE": 15,
+      "POSSIBLE_AF": 7,
+      "INCONCLUSIVE_HR_HIGH": 6,
+      "REGULAR_NO_AF": 4,
+      "INCONCLUSIVE_HR_LOW": 2
+    }
+  },
+  "metrics": {
+    "af_sensitivity_when_classified": {
+      "k": 222,
+      "n": 230,
+      "value": 0.9652,
+      "ci95_wilson": [
+        0.9329,
+        0.9823
+      ]
+    },
+    "af_specificity_vs_normal_when_classified": {
+      "k": 1767,
+      "n": 1808,
+      "value": 0.9773,
+      "ci95_wilson": [
+        0.9694,
+        0.9832
+      ]
+    },
+    "af_detected_of_all_af_records": {
+      "k": 222,
+      "n": 369,
+      "value": 0.6016,
+      "ci95_wilson": [
+        0.5509,
+        0.6503
+      ]
+    },
+    "normal_flagged_as_af_of_all_normal": {
+      "k": 41,
+      "n": 2524,
+      "value": 0.0162,
+      "ci95_wilson": [
+        0.012,
+        0.022
+      ]
+    },
+    "other_rhythm_flagged_as_af": {
+      "k": 87,
+      "n": 1195,
+      "value": 0.0728,
+      "ci95_wilson": [
+        0.0594,
+        0.0889
+      ]
+    },
+    "noisy_reported_as_poor_recording": {
+      "k": 107,
+      "n": 141,
+      "value": 0.7589,
+      "ci95_wilson": [
+        0.682,
+        0.822
+      ]
+    },
+    "noisy_given_a_rhythm_call": {
+      "k": 11,
+      "n": 141,
+      "value": 0.078,
+      "ci95_wilson": [
+        0.0441,
+        0.1343
+      ]
+    },
+    "ppv_of_possible_af_at_dataset_prevalence": {
+      "k": 222,
+      "n": 357,
+      "value": 0.6218,
+      "ci95_wilson": [
+        0.5705,
+        0.6706
+      ]
+    },
+    "inconclusive_or_poor_af": {
+      "k": 139,
+      "n": 369,
+      "value": 0.3767,
+      "ci95_wilson": [
+        0.3288,
+        0.4272
+      ]
+    },
+    "inconclusive_or_poor_normal": {
+      "k": 716,
+      "n": 2524,
+      "value": 0.2837,
+      "ci95_wilson": [
+        0.2664,
+        0.3016
+      ]
+    }
+  },
+  "notes": [
+    "Scores and thresholds were frozen on the development half before this half was scored.",
+    "CinC 2017 strips were recorded with AliveCor hand-held devices; performance on AD8232 chest electrodes is not measured. Recordings are not guaranteed one per patient.",
+    "Reference labels are the dataset's expert labels, not a 12-lead ECG read.",
+    "History: the held-out half was scored once before, with the six RR features only (AF sensitivity when classified 0.971, normal inconclusive 0.339). The P-wave-region feature was then chosen by 5-fold cross-validation inside the development half only, and this half was scored a second time (sensitivity 0.965, normal inconclusive 0.282). This third run only aligns the fitting script with the deployed steps (50 Hz notch, quality measured on the raw strip); nothing was changed in response to test results."
+  ]
+}

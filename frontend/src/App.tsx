@@ -40,15 +40,16 @@ interface DiagnosticReport {
 
 interface PredictionPayload {
   type: string;
-  classification?: string;
-  confidence?: number;
-  confidence_source?: string;      // "model_output" | "rule" | "remote_unverified"
-  confidence_calibrated?: boolean; // always false today: no calibration study
-  heart_rate_bpm?: number;
-  rr_cv?: number;
-  signal_quality?: string;
-  model_used?: string;
-  explainability_map?: Record<string, unknown> | null;
+  category?: string;               // POSSIBLE_AF | REGULAR_NO_AF | INCONCLUSIVE_HR_LOW | INCONCLUSIVE_HR_HIGH | INCONCLUSIVE | POOR_RECORDING
+  classification?: string;         // the category's display text
+  reason?: string;
+  algorithm?: string;
+  advisory?: string;
+  confidence?: number | null;      // AF score; null when the strip was not scored
+  confidence_source?: string;      // "logistic_rr_features" | "rule"
+  confidence_calibrated?: boolean; // always false: no calibration study
+  heart_rate_bpm?: number | null;
+  quality?: { template_corr?: number; [k: string]: unknown };
   ecg_snapshot?: number[];
   fhir_report?: DiagnosticReport;
 }
@@ -351,6 +352,7 @@ function App() {
         enqueueEcgSnapshot(ecgJson.data);
         if (ecgJson.leads_off !== undefined) setLeadsOff(ecgJson.leads_off);
         if (diagJson) setDiagnostic(diagJson);
+        if (diagJson?.last_prediction) setLastPrediction(diagJson.last_prediction);
         if (healthJson.active_source) setDataSource(healthJson.active_source);
         if (connectionState !== 'live') setConnectionState('connecting');
       } catch (_) {}
@@ -386,7 +388,7 @@ function App() {
           }
           if (payload.type === 'prediction') {
             enqueueEcgSnapshot(payload.ecg_snapshot);
-            setLeadsOff(false);
+            if (payload.reason !== 'leads_off_reported_by_device') setLeadsOff(false);
             setLastPrediction(payload);
             if (payload.fhir_report) setDiagnostic(payload.fhir_report);
             else if (payload.classification) setDiagnostic({ status: 'monitoring', conclusion: payload.classification });
@@ -443,17 +445,20 @@ function App() {
     }
   }, [diagnostic]);
 
-  const modelLabel    = lastPrediction?.model_used || 'PulseAI engine';
+  const category      = lastPrediction?.category;
   const confidence    = lastPrediction?.confidence;
   const scoreSource   = lastPrediction?.confidence_source;
   const scoreSourceLabel =
-    scoreSource === 'model_output' ? 'MODEL' :
-    scoreSource === 'rule' ? 'RULE' :
-    scoreSource === 'remote_unverified' ? 'REMOTE' : '—';
+    scoreSource === 'logistic_rr_features' ? 'RR + P-WAVE' :
+    scoreSource === 'rule' ? 'NONE (RULE)' : '—';
   const heartRate     = lastPrediction?.heart_rate_bpm;
-  const rrCV          = lastPrediction?.rr_cv;
-  const signalQuality = lastPrediction?.signal_quality || 'good';
-  const isAnomaly     = !!(diagnostic?.conclusion && !diagnostic.conclusion.toLowerCase().includes('normal sinus'));
+  const templateCorr  = lastPrediction?.quality?.template_corr;
+  const signalQuality = category === 'POOR_RECORDING' ? 'poor'
+    : typeof templateCorr === 'number' ? `ok · ${templateCorr.toFixed(2)}` : '—';
+  // "Anomaly" styling means only: flagged for clinician review as possible AF.
+  const isAnomaly     = category === 'POSSIBLE_AF';
+  const isRegular     = category === 'REGULAR_NO_AF';
+  const resultChip    = !category ? 'AWAITING STRIP' : isAnomaly ? 'REVIEW: POSSIBLE AF' : isRegular ? 'NO SIGN OF AF' : 'NOT CLASSIFIED';
 
   const now = new Date();
   const timeStr = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -507,7 +512,7 @@ function App() {
                 <div className="consent-logo-ring" />
               </div>
               <h1 className="consent-title">PulseAI Nexus</h1>
-              <p className="consent-sub">AI-Driven Cardiac Arrhythmia Triage Platform · Real-Time ECG Analysis</p>
+              <p className="consent-sub">Single-lead AF screen · research prototype · 30 s strip analysis</p>
             </div>
 
             <div className="consent-notice">
@@ -518,13 +523,13 @@ function App() {
               <p>
                 By proceeding, you grant explicit consent to collect and process your biometric ECG telemetry in real time.
                 <br /><br />
-                <strong>Where your data goes:</strong> ECG samples are sent to the PulseAI backend you run (localhost by default). If the operator sets COLAB_INFERENCE_URL or Firebase credentials, windows or results also go to those services. There is no federated learning in this build.
+                <strong>Where your data goes:</strong> ECG samples are sent to the PulseAI backend you run (localhost by default). If the operator sets Firebase credentials, pseudonymous result summaries (never raw ECG) also go there. There is no federated learning in this build.
               </p>
             </div>
 
             <div className="consent-features">
               {[
-                { icon: <Cpu />, title: 'HCTG-Net', text: 'Small 1-D CNN (abnormal-beat flag) plus signal rules' },
+                { icon: <Cpu />, title: 'AF screen', text: '30 s strips: QRS detection, quality gates, logistic AF score. No VT/VF detection' },
                 { icon: <Zap />, title: 'Multi-Source', text: 'Bluetooth, Serial, Wi-Fi & Remote' },
                 { icon: <Activity />, title: 'FHIR R4', text: 'Preliminary DiagnosticReport, not ABDM-validated' },
                 { icon: <Shield />, title: 'Local-first', text: 'Inference on your own backend; cloud only if configured' },
@@ -584,7 +589,7 @@ function App() {
             </motion.div>
             <div className="header-title-group">
               <span className="header-title">PulseAI Nexus</span>
-              <span className="header-sub">Cardiac Arrhythmia Triage Platform</span>
+              <span className="header-sub">Single-lead AF screen · research prototype</span>
             </div>
           </div>
 
@@ -644,9 +649,9 @@ function App() {
                   <div className="patient-abha">ABHA: not linked (demo) · Session: PLS-{now.getDate()}-001</div>
                 </div>
                 <div className="risk-tier">
-                  <span className="risk-label">Risk Tier</span>
+                  <span className="risk-label">Screen result</span>
                   <span className={`badge ${isAnomaly ? 'badge-rose' : 'badge-amber'}`}>
-                    {isAnomaly ? '🔴 HIGH' : '🟡 MOD'}
+                    {resultChip}
                   </span>
                 </div>
               </div>
@@ -663,7 +668,7 @@ function App() {
                   <div className="panel-title">Real-Time ECG Telemetry</div>
                   <div className="panel-title-big">Source: {dataSource} · 500 Hz</div>
                 </div>
-                <span className="panel-chip">{isAnomaly ? 'ARRHYTHMIA ALERT' : 'STABLE'}</span>
+                <span className="panel-chip">{resultChip}</span>
               </div>
 
               <div className="chart-container" style={{ position: 'relative' }}>
@@ -672,39 +677,6 @@ function App() {
                 <RobotAI isAnomaly={isAnomaly} />
                 <Line data={chartData} options={chartOptions} />
                 
-                <AnimatePresence>
-                  {isAnomaly && lastPrediction?.explainability_map && (
-                    <motion.div 
-                      initial={{ opacity: 0, scale: 0.9, y: 10 }}
-                      animate={{ opacity: 1, scale: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.9, y: 10 }}
-                      style={{
-                        position: 'absolute', top: 20, right: 20, 
-                        background: 'rgba(244,63,94,0.15)', backdropFilter: 'blur(12px)',
-                        border: '1px solid rgba(244,63,94,0.5)', borderRadius: '12px',
-                        padding: '12px 16px', zIndex: 10, color: 'white',
-                        boxShadow: '0 8px 32px rgba(244,63,94,0.2)'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                        <Zap size={18} color="var(--rose)" />
-                        <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--rose)', letterSpacing: '0.05em' }}>Rule-based saliency window</span>
-                      </div>
-                      <div style={{ fontSize: '0.75rem', color: '#e2e8f0', lineHeight: '1.6' }}>
-                        <strong style={{ color: 'white' }}>Feature Focus:</strong> {(lastPrediction.explainability_map as any).feature_focus} <br/>
-                        <strong style={{ color: 'white' }}>Intensity:</strong> {Math.round(((lastPrediction.explainability_map as any).intensity_score || 0) * 100)}%
-                      </div>
-                      <div style={{ marginTop: '8px', width: '100%', height: '4px', background: 'rgba(255,255,255,0.1)', borderRadius: '2px', overflow: 'hidden' }}>
-                        <motion.div 
-                          initial={{ width: 0 }}
-                          animate={{ width: `${Math.round(((lastPrediction.explainability_map as any).intensity_score || 0) * 100)}%` }}
-                          transition={{ duration: 1, ease: 'easeOut' }}
-                          style={{ height: '100%', background: 'var(--rose)' }}
-                        />
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
               </div>
 
               <div className="dt-overlay">
@@ -719,7 +691,7 @@ function App() {
                 </div>
                 <div className="dt-info">
                   <span className="dt-label">Digital Twin Sync</span>
-                  <span className="dt-sub">{isAnomaly ? '⚠️ Irregular Pattern' : '✓ Normal Sinus Rhythm'}</span>
+                  <span className="dt-sub">{isAnomaly ? '⚠️ Irregular, possible AF' : isRegular ? '✓ Regular rhythm, no sign of AF' : category ? '… Not classified' : '… Waiting for a full strip'}</span>
                 </div>
                 <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
                   <motion.div 
@@ -736,14 +708,14 @@ function App() {
 
               <div className="stat-cards">
                 <div className="stat-card cyan">
-                  <div className="stat-label">Score (uncalibrated)</div>
+                  <div className="stat-label">AF score (uncalibrated, not a probability)</div>
                   <div className="stat-value cyan">
-                    {typeof confidence === 'number' ? `${(confidence * 100).toFixed(1)}` : '—'}<span className="stat-unit">%</span>
+                    {typeof confidence === 'number' ? confidence.toFixed(2) : '—'}
                   </div>
                 </div>
                 <div className="stat-card violet">
                   <div className="stat-label">Score source</div>
-                  <div className="stat-value violet" style={{ fontSize: '0.9rem' }} title="RULE = hand-set value from signal heuristics; MODEL = CNN sigmoid output; neither is a calibrated probability">
+                  <div className="stat-value violet" style={{ fontSize: '0.9rem' }} title="logistic_rr_features = AF score from RR-interval and P-wave-region features (thresholds fixed on CinC 2017); rule = no score. Not a calibrated probability.">
                     {scoreSourceLabel}
                   </div>
                 </div>
@@ -781,8 +753,9 @@ function App() {
                     <div className="alert-icon-ring">
                       <AlertTriangle size={40} color="var(--rose)" />
                     </div>
-                    <p className="status-label-alert">⚠️ Anomaly Detected</p>
-                    <div className="class-name">{diagnostic.conclusion}</div>
+                    <p className="status-label-alert">⚠️ Possible AF: clinician review</p>
+                    <div className="class-name">{lastPrediction?.classification}</div>
+                    <p className="status-sub">{lastPrediction?.advisory}</p>
                     <button className="notify-btn" disabled title="ABHA integration is not implemented">
                       ABHA push: not implemented
                     </button>
@@ -798,8 +771,9 @@ function App() {
                     <div className="success-icon-ring">
                       <CheckCircle2 size={40} color="var(--cyan)" />
                     </div>
-                    <p className="status-label-normal">Normal Rhythm</p>
-                    <p className="status-sub">500 Hz Real-time scan active</p>
+                    <p className="status-label-normal">{isRegular ? 'No sign of AF in this strip' : category ? 'Not classified' : 'Waiting for a full strip'}</p>
+                    <p className="status-sub">{lastPrediction?.classification || 'The screen needs 30 s of clean ECG.'}</p>
+                    {lastPrediction?.advisory && <p className="status-sub">{lastPrediction.advisory}</p>}
                   </motion.div>
                 )}
               </AnimatePresence>

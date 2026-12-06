@@ -1,0 +1,60 @@
+{
+  "algorithm": "pulseai-rhythm-1.0.0",
+  "quality": {
+    "max_saturated_fraction": 0.02,
+    "min_template_corr": 0.45,
+    "min_kurtosis": 2.0
+  },
+  "af_model": {
+    "features": [
+      "nrmssd",
+      "mad_sd_norm",
+      "pnn50",
+      "shannon_entropy",
+      "tpr_dev",
+      "cosen",
+      "p_region_corr"
+    ],
+    "mean": [
+      0.175294,
+      0.063563,
+      0.307319,
+      0.661358,
+      0.265277,
+      0.909779,
+      0.632701
+    ],
+    "scale": [
+      0.158994,
+      0.112161,
+      0.269367,
+      0.1913,
+      0.174318,
+      0.676668,
+      0.223397
+    ],
+    "coef": [
+      -1.090645,
+      0.286228,
+      1.455617,
+      0.025958,
+      -0.492448,
+      0.396894,
+      -1.171808
+    ],
+    "intercept": -4.773222
+  },
+  "thresholds": {
+    "af": 0.22391,
+    "regular": 0.011622
+  },
+  "provenance": {
+    "dataset": "PhysioNet/CinC Challenge 2017 training set v1.0.0 (ODC-By 1.0)",
+    "split": "development half = first byte of sha256(record name) even",
+    "dev_records": 4299,
+    "dev_records_used_for_af_model": 3688,
+    "rules": "quality: maximise noisy-record rejection with <=5% of N/A rejected; AF threshold = 98th percentile of N scores; regular threshold = 2nd percentile of A scores",
+    "fitted_utc": "2026-12-06T22:35:27+00:00",
+    "fitted_by": "scripts/rhythm_fit_eval.py --fit"
+  }
+}

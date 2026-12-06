@@ -637,6 +637,7 @@ async function sendToBackend(){
       body: JSON.stringify({
         patient_id:'faculty-demo-working1.0',
         ecg_window:Array.from(finalSig),
+        fs:FS,
         filter_config:{
           mains_hz:mainsHz,
           notch_enabled:true,
@@ -651,7 +652,9 @@ async function sendToBackend(){
     });
     const json = await resp.json();
     document.getElementById('backend-json').value = JSON.stringify(json,null,2);
-    logLine(`Backend inference complete: ${json.classification||'Unknown'} @ ${(100*(json.confidence||0)).toFixed(1)}%`);
+    const score = (typeof json.confidence==='number') ? json.confidence.toFixed(2) : 'none';
+    logLine(`Backend result: ${json.category||'error'} (${json.classification||json.detail||'Unknown'}), AF score ${score} (uncalibrated)`);
+    if (String(json.reason||'').startsWith('strip_shorter_than')) logLine(`The backend needs at least 10 s of signal; this walkthrough sent ${(finalSig.length/FS).toFixed(1)} s.`);
   }catch(e){
     document.getElementById('backend-json').value = 'Backend request failed. Start backend/main.py';
     logLine('Backend request failed. Ensure backend server is running on 127.0.0.1:8000');

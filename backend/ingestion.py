@@ -60,6 +60,13 @@ def _cobs_decode(data: bytes) -> bytes:
             out.append(0)
     return bytes(out)
 
+# Free public test brokers. Anything published there is readable and writable by anyone.
+PUBLIC_MQTT_BROKERS = {
+    "broker.hivemq.com", "test.mosquitto.org", "broker.emqx.io", "mqtt.eclipseprojects.io",
+    "public.mqtthq.com", "broker.mqttdashboard.com",
+}
+
+
 class DataIngestor:
     """
     Unified ingestion engine for PulseAI.
@@ -74,9 +81,16 @@ class DataIngestor:
             default_source = "SERIAL"
         self.active_source = default_source
         
-        # Sources Config
-        self.mqtt_broker = "broker.hivemq.com"
-        self.mqtt_topic = "pulseai/ecg/data"
+        # Sources Config. MQTT carries raw ECG, which is health data: the default is a
+        # broker on this machine, public brokers are refused, and production needs TLS
+        # plus a username (see assert_secure_transport).
+        self.mqtt_broker = os.getenv("PULSEAI_MQTT_HOST", "127.0.0.1").strip() or "127.0.0.1"
+        self.mqtt_tls = os.getenv("PULSEAI_MQTT_TLS", "0").strip().lower() in ("1", "true", "yes")
+        self.mqtt_port = int(os.getenv("PULSEAI_MQTT_PORT", "8883" if self.mqtt_tls else "1883"))
+        self.mqtt_username = os.getenv("PULSEAI_MQTT_USERNAME", "").strip()
+        self.mqtt_password = os.getenv("PULSEAI_MQTT_PASSWORD", "")
+        self.mqtt_ca_file = os.getenv("PULSEAI_MQTT_CA_FILE", "").strip() or None
+        self.mqtt_topic = os.getenv("PULSEAI_MQTT_TOPIC", "pulseai/device-01/ecg").strip()
         self.serial_port = "COM4"
         self.serial_baud = 115200
         self.serial_fallback_source = os.getenv("PULSEAI_SERIAL_FALLBACK_SOURCE", "NONE").strip().upper() or "NONE"
@@ -102,6 +116,24 @@ class DataIngestor:
         self._recorded_index = 0
         self._recorded_loaded = False
         self._packet_error_count = 0
+
+    def mqtt_transport_problems(self) -> List[str]:
+        """Reasons the MQTT settings are unsafe for patient data (empty list = acceptable)."""
+        host = self.mqtt_broker.lower()
+        problems = []
+        if host in PUBLIC_MQTT_BROKERS:
+            problems.append(f"{self.mqtt_broker} is a public broker: anyone can read or inject ECG samples")
+        loopback = host in ("127.0.0.1", "localhost", "::1")
+        if not loopback and not self.mqtt_tls:
+            problems.append("MQTT to a non-local broker must use TLS (PULSEAI_MQTT_TLS=1)")
+        if not loopback and not self.mqtt_username:
+            problems.append("MQTT to a non-local broker must authenticate (PULSEAI_MQTT_USERNAME)")
+        return problems
+
+    def assert_secure_transport(self) -> None:
+        problems = self.mqtt_transport_problems()
+        if problems:
+            raise RuntimeError("Unsafe MQTT settings: " + "; ".join(problems))
 
     def _decode_packetized_sample(self, line: str) -> Optional[float]:
         """Decode a binary packet in CB:<hex> format with COBS + CRC16.
@@ -333,11 +365,18 @@ class DataIngestor:
                 except Exception:
                     pass
 
+        if self.mqtt_broker.lower() in PUBLIC_MQTT_BROKERS:
+            logger.error("MQTT disabled: %s is a public broker. ECG must not travel over it.", self.mqtt_broker)
+            return
         try:
             client = mqtt.Client(client_id=f"PulseAI-Ingestor-{random.randint(0,1000)}")  # type: ignore
             client.on_connect = on_connect  # type: ignore
             client.on_message = on_message  # type: ignore
-            client.connect_async(self.mqtt_broker, 1883)  # type: ignore
+            if self.mqtt_username:
+                client.username_pw_set(self.mqtt_username, self.mqtt_password)  # type: ignore
+            if self.mqtt_tls:
+                client.tls_set(ca_certs=self.mqtt_ca_file)  # type: ignore  # verifies the broker certificate
+            client.connect_async(self.mqtt_broker, self.mqtt_port)  # type: ignore
             client.loop_start()  # type: ignore
             self._mqtt_client = client
         except Exception as e:

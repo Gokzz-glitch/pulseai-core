@@ -1,4 +1,12 @@
+// ELECTRICAL SAFETY: the AD8232 module and ESP32 board are not medical-grade and have
+// not been tested to IEC 60601-1. When electrodes are on a person, run the board from
+// a battery only; never from a mains-powered PC or charger over USB (GAP-01).
+//
+// TRANSPORT: ECG is health data. Publish only to your own broker over TLS with a
+// username and password. Public test brokers are refused by the backend (ADR-0001).
+// This TLS version has not been compiled or tested on hardware yet (GAP-05).
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <BluetoothSerial.h>
 
@@ -6,18 +14,28 @@
 const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
 
-// MQTT Broker details
-const char* mqtt_server = "broker.hivemq.com";
-const int mqtt_port = 1883;
-const char* mqtt_topic = "pulseai/ecg/data";
+// MQTT broker: your own broker, TLS on 8883, with credentials. Leave the placeholder
+// and the board will not publish over MQTT at all.
+const char* mqtt_server = "YOUR_PRIVATE_BROKER_HOST";
+const int mqtt_port = 8883;
+const char* mqtt_user = "YOUR_MQTT_USERNAME";
+const char* mqtt_pass = "YOUR_MQTT_PASSWORD";
+const char* mqtt_topic = "pulseai/device-01/ecg";   // must match PULSEAI_MQTT_TOPIC
+// PEM certificate of the CA that signed your broker's certificate.
+const char* mqtt_ca_cert = R"PEM(
+-----BEGIN CERTIFICATE-----
+PASTE_YOUR_BROKER_CA_CERTIFICATE_HERE
+-----END CERTIFICATE-----
+)PEM";
 
 // AD8232 Pins
 const int pinLOPlus = 34; // LO+
 const int pinLOMinus = 35; // LO-
 const int pinOutput = 32; // OUTPUT
 
-WiFiClient espClient;
+WiFiClientSecure espClient;
 PubSubClient client(espClient);
+bool mqttConfigured() { return strncmp(mqtt_server, "YOUR_", 5) != 0; }
 BluetoothSerial SerialBT;
 
 unsigned long lastSendTime = 0;
@@ -36,16 +54,17 @@ void setup_wifi() {
   }
 }
 
+// One connection attempt at most every 5 s. The old loop blocked here with
+// delay(5000), and every sample in that time was lost without a trace (GAP-04).
+unsigned long lastMqttAttempt = 0;
 void reconnect_mqtt() {
-  while (!client.connected() && WiFi.status() == WL_CONNECTED) {
-    Serial.print("MQTT connecting...");
-    String clientId = "PulseAI-ESP32-";
-    clientId += String(random(0, 1000));
-    if (client.connect(clientId.c_str())) {
-      Serial.println("MQTT connected");
-    } else {
-      delay(5000);
-    }
+  if (!mqttConfigured() || client.connected() || WiFi.status() != WL_CONNECTED) return;
+  if (millis() - lastMqttAttempt < 5000) return;
+  lastMqttAttempt = millis();
+  String clientId = "PulseAI-ESP32-";
+  clientId += String((uint32_t)ESP.getEfuseMac(), HEX);
+  if (client.connect(clientId.c_str(), mqtt_user, mqtt_pass)) {
+    Serial.println("MQTT connected (TLS)");
   }
 }
 
@@ -59,6 +78,7 @@ void setup() {
   pinMode(pinOutput, INPUT);
 
   setup_wifi();
+  espClient.setCACert(mqtt_ca_cert);   // verify the broker; never setInsecure()
   client.setServer(mqtt_server, mqtt_port);
 }
 
