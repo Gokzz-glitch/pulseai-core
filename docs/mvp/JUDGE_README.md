@@ -54,7 +54,10 @@ Ports in use: `PULSEAI_UI_PORT=18080 PULSEAI_API_PORT=18000` (set
 
 If the live demo fails, play a recording of the same flow: the five `.webm`
 files that `RUNS=5 bash scripts/demo/run_demo.sh` writes to `out/demo/` (about
-42 s each). A version recorded on the Acer Aspire 7 is planned (plan gate G0.5).
+42 s each). The same five runs recorded on the Acer Aspire 7 (9 Dec 2026, no
+narration, about 43 s each) are on that laptop in
+`C:\Users\Public\CLAUDE\mvp-2026-12-09\pulseai\demo\`, with `run.json` and
+end screenshots in `..\shots\`. A narrated walkthrough is still to be recorded.
 
 ## Check our claims
 

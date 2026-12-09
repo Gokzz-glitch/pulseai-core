@@ -78,14 +78,21 @@ preliminary FHIR report.
 | Where | Runs passed | Outside requests | Seconds per run |
 |---|---|---|---|
 | Cloud sandbox, 9 Dec 2026 | **5 / 5** | **0** | 41.1 to 42.7 |
-| Acer Aspire 7 | pending (plan gate G0.3) | | |
+| Acer Aspire 7 (i5-12450H, WSL2 Ubuntu 24.04, fresh build), 9 Dec 2026 | **5 / 5** | **0** | 42.0 to 44.8 |
 
 ## Compute and memory
 
 | Measure | Cloud sandbox (4 vCPU Xeon 2.10 GHz) | Acer Aspire 7 |
 |---|---|---|
-| Analysis of one 30 s strip (`scripts/demo/time_analysis.py`, 200 timings), p50 / p95 | 8.7 / 11.2 ms | pending |
-| Peak container memory during the 5 demo runs: backend / dashboard | 96 / 8 MiB | pending |
+| Analysis of one 30 s strip (`scripts/demo/time_analysis.py`, 200 timings), p50 / p95 | 8.7 / 11.2 ms | 33.5 / 49.2 ms (max 66.2) |
+| Peak container memory during the 5 demo runs: backend / dashboard | 96 / 8 MiB | 171 / 11 MiB |
+
+The Aspire 7 numbers were measured inside the backend container on that laptop
+(raw files: `docs/mvp/results/2026-12-09-aspire7-*.json`). The laptop is about
+four times slower per strip than the cloud sandbox and we have not yet found why;
+the Windows power plan, WSL2 and other demo containers on the same Docker engine
+are candidates, not findings. Either way the p95 of 49 ms is about 1% of the 5 s
+re-analysis interval.
 
 The analysis time is compute only. A live strip takes 30 s to record, and the
 backend re-analyses every 5 s once 30 s are buffered, so a user sees a first
