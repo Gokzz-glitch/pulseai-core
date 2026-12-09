@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
+/* Fonts are bundled in main.tsx (@fontsource); no request leaves this machine. */
 
 /* ═══════════════════════════════════════════
    PULSEAI NEXUS — DESIGN SYSTEM v3.0
@@ -281,8 +281,10 @@ body {
   .main-grid { grid-template-columns: 1fr; }
 }
 
-.left-col { display: flex; flex-direction: column; gap: 20px; }
-.right-col { display: flex; flex-direction: column; gap: 20px; }
+/* min-width: 0 lets a grid column shrink below its content; without it the long
+   advisory text and the FHIR log widened the right column past the window. */
+.left-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.right-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 
 /* ═══════════════════════════════════════════
    GLASS PANEL
@@ -929,7 +931,8 @@ body {
   overflow-y: auto;
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.68rem;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 180px;
   line-height: 1.6;
   color: var(--text-3);
@@ -1189,3 +1192,22 @@ body {
   padding: 8px 0;
   letter-spacing: 0.05em;
 }
+
+/* Offline replay of public recordings (ADR-0002) */
+.replay-panel { padding: 16px 22px; }
+.replay-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.replay-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 8px 10px; border-radius: 10px; cursor: pointer;
+  border: 1px solid rgba(167, 139, 250, 0.25); background: rgba(167, 139, 250, 0.06);
+  color: inherit; font: inherit; text-align: left; transition: border-color .2s, background .2s;
+}
+.replay-btn:hover { border-color: var(--cyan); }
+.replay-btn.active { border-color: var(--cyan); background: rgba(0, 245, 212, 0.10); }
+.replay-name { font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; }
+.replay-label { font-size: 0.68rem; opacity: 0.75; }
+.replay-status { margin-top: 12px; font-size: 0.85rem; min-height: 1.4em; }
+.verdict-ok { color: var(--cyan); font-weight: 600; }
+.verdict-warn { color: var(--amber, #fbbf24); font-weight: 600; }
+.replay-note { margin-top: 8px; font-size: 0.66rem; opacity: 0.6; line-height: 1.4; }
+@media (max-width: 900px) { .replay-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
