@@ -63,3 +63,7 @@ test_results/*.png
 # ...except the deployed model, which is a normal git file
 !hctg_net_model.h5
 !backend/hctg_net_model.h5
+
+# Demo run output (videos, screenshots, run.json)
+out/
+.venv-demo/

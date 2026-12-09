@@ -62,6 +62,19 @@ provenance.
   stream. `faculty_demo.html` is a scripted walkthrough with preset results and the
   old labels; it never calls the backend.
 
+## Demo (offline, one command)
+
+```bash
+bash scripts/demo/run_demo.sh            # build, start, replay 4 public recordings in Chromium, record, stop
+KEEP=1 bash scripts/demo/run_demo.sh     # same, then leave the dashboard up on http://localhost:8080
+```
+
+The dashboard's **Replay a public recording** panel streams one of 8 PhysioNet/CinC
+2017 held-out strips through the same buffer and analysis as the sensor, and shows
+the dataset label beside the screen result (ADR-0002). The 8 strips show behaviour,
+not accuracy. Judge pack: [`docs/mvp/`](docs/mvp/JUDGE_README.md) (metrics card,
+30 s and 3 min demo script, offline fallback).
+
 ## Run it
 
 ```bash
