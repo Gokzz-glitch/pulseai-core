@@ -7,6 +7,10 @@ WebSocket. It is the compute cost per strip, not the time a user waits: a live s
 takes 30 s to record, and the backend analyses every 5 s once the buffer is full.
 
     python scripts/demo/time_analysis.py --repeats 25 --label aspire7 --out out/timing.json
+
+Inside the backend container (the image holds backend/ only, as /app):
+
+    docker exec -i -e PULSEAI_BACKEND_DIR=/app pulseai-backend python - < scripts/demo/time_analysis.py
 """
 from __future__ import annotations
 
@@ -18,8 +22,8 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "backend"))
+BACKEND = os.environ.get("PULSEAI_BACKEND_DIR") or str(Path(__file__).resolve().parents[2] / "backend")
+sys.path.insert(0, BACKEND)
 os.environ.setdefault("PULSEAI_API_KEY", "timing-only")
 
 import main  # noqa: E402
