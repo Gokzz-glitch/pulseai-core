@@ -24,6 +24,7 @@ def recording(fs=512, irregular=False, unit="µV", apple=True):
 
 @pytest.fixture
 def private(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DEPLOYMENT_ENV", "development")
     monkeypatch.setattr(main, "API_KEY", "test-only")
     monkeypatch.setattr(main, "UPLOAD_ENABLED", True)
     monkeypatch.setattr(main.state, "audit_logger", main.AuditLogger(str(tmp_path / "events.log")))
@@ -83,6 +84,18 @@ def test_opt_in_and_authentication(private, monkeypatch):
     monkeypatch.setattr(main, "UPLOAD_ENABLED", True)
     monkeypatch.setattr(main, "API_KEY", "")
     assert upload(private, b"").status_code == 403
+
+
+@pytest.mark.parametrize("environment", ["production", "unknown"])
+def test_upload_opt_in_limited_to_research(private, monkeypatch, environment):
+    monkeypatch.setattr(main, "DEPLOYMENT_ENV", environment)
+    for route in ("/health", "/api/health"):
+        response = private.get(route)
+        assert response.status_code == 200
+        assert response.json()["upload_enabled"] is False
+    assert private.post("/api/upload", content=b"synthetic").status_code == 403
+    assert upload(private, recording()).status_code == 403
+    assert upload(TestClient(main.app), b"").status_code == 401
 
 
 def test_production_boundary(private, monkeypatch):

@@ -12,4 +12,4 @@ On a mismatch, inspect the diff and rerun the relevant application tests. Review
 
 ## Release boundaries
 
-The tests exercise selected functions with synthetic objects and a configuration renderer. They do not cover the entire server or attest to a running deployment. The application still honors an explicit upload opt-in outside these configuration files. Keep the private gateway and backend restricted. Verify the deployed route policy separately. One authorized group shares the research stream. No clinical deployment or multi-patient isolation is approved.
+The tests exercise selected functions with synthetic objects and a configuration renderer. They do not cover the entire server or attest to a running deployment. Uploads require development mode, explicit opt-in and a configured key. Production rejects imports before reading the request body. Keep the private gateway and backend restricted. Verify the deployed route policy separately. One authorized group shares the research stream. No clinical deployment or multi-patient isolation is approved.

@@ -422,6 +422,12 @@ async def websocket_endpoint(websocket: WebSocket):
     except WebSocketDisconnect:
         manager.disconnect(websocket)
 
+
+def _uploads_allowed(environment: str, enabled: bool, api_key: str) -> bool:
+    """Only an explicitly opted-in, authenticated development instance can import files."""
+    return environment == "development" and enabled is True and bool(api_key)
+
+
 @app.get("/health")
 @app.get("/api/health")  # the dashboard polls this path
 async def health():
@@ -438,7 +444,7 @@ async def health():
         "sample_rate_hz": FS,
         "leads_off": state.leads_off,
         "buffer_samples": len(state.ecg_buffer),
-        "upload_enabled": UPLOAD_ENABLED and bool(API_KEY),
+        "upload_enabled": _uploads_allowed(DEPLOYMENT_ENV, UPLOAD_ENABLED, API_KEY),
         "filter_config": state.filter_config,
         "realtime_only": REALTIME_ONLY,
         "replay": state.replay,
@@ -562,7 +568,7 @@ async def upload_recording(request: Request, response: Response,
                            x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     """Private research only. Bound multipart bytes before the framework parses them."""
     _enforce_api_key(x_api_key)
-    if not UPLOAD_ENABLED or not API_KEY:
+    if not _uploads_allowed(DEPLOYMENT_ENV, UPLOAD_ENABLED, API_KEY):
         raise HTTPException(403, "File analysis is disabled on this server.")
     response.headers["Cache-Control"] = "no-store"
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "multipart/form-data":

@@ -27,7 +27,7 @@ def pinned(name, expected):
 
 def load_review():
     previous = pinned("pulse_checks.py", "9a9cd50abe45972d4175c792c2de3b0675b4fc1cdd842e93f2382ffb341aed52")
-    manifest = pinned("current_sources.json", "97de177cbf9f50f9da01a4ee36a7374b1701957d2ab7cc4849313b0665eb28a1")
+    manifest = pinned("current_sources.json", "061a790b294255ee5062186a7af71617fb950f5139d42706e3948648734bf764")
     review = ModuleType("historical_checks")
     review.__file__ = str(HERE / "pulse_checks.py")
     exec(compile(previous, review.__file__, "exec"), review.__dict__)
@@ -100,10 +100,30 @@ class CurrentChecks(legacy.ReleaseChecks):
                     self.assertNotIn(env[k], json.dumps(services["frontend"]))
 
     def backend(self, name, **extra):
+        if name == "upload_recording":
+            extra.setdefault("DEPLOYMENT_ENV", "development")
+            extra["_uploads_allowed"] = legacy.function("backend/main.py", "_uploads_allowed")
         if name == "register_patient":
             extra.setdefault("ingestor", SimpleNamespace(active_source="HTTP"))
             extra.setdefault("reset_window", Mock())
         return super().backend(name, **extra)
+
+    def test_production_upload_opt_in_still_needs_gateway_policy(self):
+        # Replace the historical opt-in characterization with a pre-body denial.
+        for environment in ("production", "unknown"):
+            upload = self.backend("upload_recording", DEPLOYMENT_ENV=environment,
+                                  UPLOAD_ENABLED=True, _enforce_api_key=self.backend("_enforce_api_key"))
+            with self.subTest(environment=environment), self.assertRaises(legacy.Denied) as caught:
+                legacy.loop.run_until_complete(upload(object(), object(), "fixture-server-key"))
+            self.assertEqual(caught.exception.status_code, 403)
+
+    def test_research_upload_requires_authentication_and_opt_in(self):
+        allowed = self.backend("_uploads_allowed")
+        for environment in ("production", "unknown", "development"):
+            for enabled in (True, False):
+                for key in ("", "fixture-server-key"):
+                    expected = environment == "development" and enabled and bool(key)
+                    self.assertIs(allowed(environment, enabled, key), expected)
 
     def test_production_startup_rejects_unsafe_settings(self):
         def startup(key="a"*32, identity="b"*32, **changes):
