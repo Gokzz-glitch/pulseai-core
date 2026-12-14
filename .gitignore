@@ -63,3 +63,13 @@ test_results/*.png
 # ...except the deployed model, which is a normal git file
 !hctg_net_model.h5
 !backend/hctg_net_model.h5
+
+# Demo run output (videos, screenshots, run.json)
+out/
+.venv-demo/
+
+# Local bench profile, credentials, CA and generated firmware/backend settings
+/hardware/local/
+# Retire historical generated sketches and bootloaders. Use hardware/ only.
+/Arduino/ECG_Test.ino.cpp
+/Arduino/ECG_Test.ino.bootloader*.bin

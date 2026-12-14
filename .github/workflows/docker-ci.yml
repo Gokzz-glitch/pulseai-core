@@ -1,8 +1,7 @@
 name: Docker CI
 
-# Manual only: builds the TensorFlow backend and frontend images and
-# smoke-tests them. It failed upstream and hasn't been verified on this copy.
-# The automatic checks live in ci.yml.
+# Manual only: builds the backend (no TensorFlow since ADR-0001) and frontend
+# images and smoke-tests them. The automatic checks live in ci.yml.
 on:
   workflow_dispatch:
 
@@ -14,10 +13,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.10.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10.11"
+          python-version: "3.12"
 
       - name: Build backend image
         run: docker build -t pulseai-backend-ci ./backend
@@ -27,13 +26,13 @@ jobs:
 
       - name: Start backend for smoke test
         run: |
-          docker run -d --name pulseai-backend-test -p 8000:8000 pulseai-backend-ci
+          docker run -d --name pulseai-backend-test -p 127.0.0.1:8000:8000 pulseai-backend-ci
           sleep 20
           curl --fail http://localhost:8000/health
 
       - name: Start frontend for smoke test
         run: |
-          docker run -d --name pulseai-frontend-test -p 8080:80 pulseai-frontend-ci
+          docker run -d --name pulseai-frontend-test -p 127.0.0.1:8080:80 pulseai-frontend-ci
           sleep 10
           curl --fail http://localhost:8080
 

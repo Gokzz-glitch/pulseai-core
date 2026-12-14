@@ -1,17 +1,20 @@
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
 RUN npm ci
 
 COPY . .
+# The UI uses the same gateway origin at runtime.
 RUN npm run build
 
-FROM nginx:1.27-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+FROM nginx:stable-alpine
+RUN apk --no-cache upgrade
+COPY nginx.conf /etc/nginx/nginx.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
-
-EXPOSE 80
+USER nginx
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-	CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1
-CMD ["nginx", "-g", "daemon off;"]
+    CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1
+ENTRYPOINT ["nginx"]
+CMD ["-g", "daemon off;"]

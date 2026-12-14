@@ -7,3 +7,13 @@ __pycache__/
 .env
 .git/
 .ipynb_checkpoints/
+hctg_net_model.h5
+ml_model.py
+scripts/
+serial_test.py
+.env.*
+audit/
+*.pem
+*.key
+*.p12
+*.pfx

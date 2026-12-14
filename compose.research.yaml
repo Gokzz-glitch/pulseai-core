@@ -1,0 +1,14 @@
+# Apply after docker-compose.prod.yml behind one authenticated gateway.
+# Set the gateway origin without a trailing slash. Never expose the internal port.
+services:
+  backend:
+    environment:
+      PULSEAI_DEPLOYMENT_ENV: production
+      PULSEAI_DEFAULT_SOURCE: HTTP
+      PULSEAI_ALLOW_PHI_LOGS: "0"
+      PULSEAI_ALLOW_UPLOAD: "0"
+      PULSEAI_API_KEY: "${PULSEAI_API_KEY:?set a private API key}"
+      PULSEAI_ID_KEY: "${PULSEAI_ID_KEY:?set a separate pseudonymization key}"
+      CORS_ALLOW_ORIGINS: "${PULSEAI_GATEWAY_ORIGIN:?set one HTTPS gateway origin}"
+      FIREBASE_KEY_PATH: ""
+      FIREBASE_DB_URL: ""

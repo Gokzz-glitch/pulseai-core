@@ -1,6 +1,7 @@
 import logging
 import asyncio
-import sys
+from device_config import Bench
+from signal_processing import FS
 import json
 import time
 import math
@@ -60,6 +61,13 @@ def _cobs_decode(data: bytes) -> bytes:
             out.append(0)
     return bytes(out)
 
+# Free public test brokers. Anything published there is readable and writable by anyone.
+PUBLIC_MQTT_BROKERS = {
+    "broker.hivemq.com", "test.mosquitto.org", "broker.emqx.io", "mqtt.eclipseprojects.io",
+    "public.mqtthq.com", "broker.mqttdashboard.com",
+}
+
+
 class DataIngestor:
     """
     Unified ingestion engine for PulseAI.
@@ -69,17 +77,27 @@ class DataIngestor:
         self.on_data = on_data_callback
         self.on_status = on_status_callback # True = leads on, False = leads off
         self.realtime_only = os.getenv("PULSEAI_REALTIME_ONLY", "1").strip().lower() not in ("0", "false", "no")
-        default_source = os.getenv("PULSEAI_DEFAULT_SOURCE", "SERIAL").strip().upper() or "SERIAL"
-        if self.realtime_only and default_source == "SIMULATION":
-            default_source = "SERIAL"
-        self.active_source = default_source
-        
-        # Sources Config
-        self.mqtt_broker = "broker.hivemq.com"
-        self.mqtt_topic = "pulseai/ecg/data"
-        self.serial_port = "COM4"
-        self.serial_baud = 115200
-        self.serial_fallback_source = os.getenv("PULSEAI_SERIAL_FALLBACK_SOURCE", "NONE").strip().upper() or "NONE"
+        default_source = os.getenv("PULSEAI_DEFAULT_SOURCE", "").strip().upper()
+        self.bench = Bench.load()
+        self.active_source = "IDLE"
+        self.production = os.getenv("PULSEAI_DEPLOYMENT_ENV", "").strip().lower() == "production"
+        # Sources Config. MQTT carries raw ECG, which is health data: the default is a
+        # broker on this machine, public brokers are refused, and production needs TLS
+        # plus a username (see assert_secure_transport).
+        self.mqtt_broker = os.getenv("PULSEAI_MQTT_HOST", "127.0.0.1").strip() or "127.0.0.1"
+        self.mqtt_tls = os.getenv("PULSEAI_MQTT_TLS", "0").strip().lower() in ("1", "true", "yes")
+        self.mqtt_port = int(os.getenv("PULSEAI_MQTT_PORT", "8883" if self.mqtt_tls else "1883"))
+        self.mqtt_username = os.getenv("PULSEAI_MQTT_USERNAME", "").strip()
+        self.mqtt_password = os.getenv("PULSEAI_MQTT_PASSWORD", "")
+        self.mqtt_ca_file = os.getenv("PULSEAI_MQTT_CA_FILE", "").strip() or None
+        self.mqtt_topic = os.getenv("PULSEAI_MQTT_TOPIC", "").strip()
+        if any(ch in self.mqtt_topic for ch in ("+", "#", "\x00")):
+            raise ValueError("MQTT requires one explicit device topic")
+        if self.mqtt_topic and not os.getenv("PULSEAI_MQTT_HOST", "").strip():
+            raise ValueError("Configure PULSEAI_MQTT_HOST for the device topic")
+        if self.bench.port or self.bench.host or self.mqtt_topic:
+            if self.bench.rate != FS:
+                raise ValueError(f"Declare PULSEAI_DEVICE_HZ={FS} for the current live analysis protocol")
         self.mitbih_path = Path(
             os.getenv(
                 "PULSEAI_MITBIH_PATH",
@@ -87,21 +105,86 @@ class DataIngestor:
             )
         )
         
-        # Socket Config (Wireless Stream)
-        self.socket_remote_host = "192.168.1.10" # IP of the Friend's laptop (Server)
-        self.socket_remote_port = 5555
-        
+        self.socket_remote_host = self.bench.host
+        self.socket_remote_port = self.bench.bridge_port
+
         # State
         self.is_running = False
         self._tasks: List[asyncio.Task] = []
         self._mqtt_client: Optional[Any] = None
         self._serial_conn: Optional[serial.Serial] = None
         self.simulation_mode = "1"
-        self._serial_missing_since: Optional[float] = None
+        self.on_usb = None
+        self.usb_state = "inactive"
+        self._usb_epoch = 0
         self._recorded_samples: list[float] = []
         self._recorded_index = 0
         self._recorded_loaded = False
         self._packet_error_count = 0
+        if default_source:
+            self.set_source(default_source)
+        elif self.bench.port:
+            self.set_source("SERIAL")
+
+    def available_sources(self):
+        sources = ["IDLE", "HTTP", "RECORDED_REAL"]
+        if not self.realtime_only and not self.production:
+            sources.append("SIMULATION")
+        if self.bench.port:
+            sources.append("SERIAL")
+        if self.mqtt_topic and not self.mqtt_transport_problems():
+            sources.append("MQTT")
+        if self.bench.host and not self.production:
+            sources.extend(["SOCKET", "WIRELESS"])
+        return sources
+
+    def _usb_change(self, status):
+        if self.usb_state != status:
+            self.usb_state = status
+            if self.on_usb is not None:
+                self.on_usb(status)
+
+    def _accept_device_line(self, raw: bytes, *, usb=False):
+        if not raw or len(raw) > 128:
+            return
+        try:
+            line = raw.decode("ascii").strip()
+            if line == "LEADS_OFF":
+                if usb:
+                    self._usb_change("leads_off")
+                self._update_status(False)
+                return True
+            value = self._decode_packetized_sample(line) if line.startswith("CB:") else float(line)
+            if value is None or not math.isfinite(value):
+                return
+        except (UnicodeError, ValueError, OverflowError):
+            return
+        if usb:
+            self._usb_change("streaming")
+        self._update_status(True)
+        self.on_data(value)
+        return True
+
+
+    def mqtt_transport_problems(self) -> List[str]:
+        """Reasons the MQTT settings are unsafe for patient data (empty list = acceptable)."""
+        host = self.mqtt_broker.lower()
+        problems = []
+        if host in PUBLIC_MQTT_BROKERS:
+            problems.append(f"{self.mqtt_broker} is a public broker: anyone can read or inject ECG samples")
+        loopback = host in ("127.0.0.1", "localhost", "::1")
+        if not loopback and not self.mqtt_tls:
+            problems.append("MQTT to a non-local broker must use TLS (PULSEAI_MQTT_TLS=1)")
+        if not loopback and not self.mqtt_username:
+            problems.append("MQTT to a non-local broker must authenticate (PULSEAI_MQTT_USERNAME)")
+        if self.production and self.mqtt_topic and not (self.mqtt_tls and self.mqtt_username and self.mqtt_password):
+            problems.append("Configured production MQTT requires TLS and credentials")
+        return problems
+
+    def assert_secure_transport(self) -> None:
+        problems = self.mqtt_transport_problems()
+        if problems:
+            raise RuntimeError("Unsafe MQTT settings: " + "; ".join(problems))
 
     def _decode_packetized_sample(self, line: str) -> Optional[float]:
         """Decode a binary packet in CB:<hex> format with COBS + CRC16.
@@ -138,18 +221,27 @@ class DataIngestor:
             cb(leads_on)
 
     def set_source(self, source: str):
-        """Set the active data source (SIMULATION, MQTT, SERIAL, BLUETOOTH, HTTP, RECORDED_REAL)."""
+        """Set the active data source (SIMULATION, MQTT, SERIAL, BLUETOOTH, HTTP, RECORDED_REAL, REPLAY).
+
+        REPLAY is driven from main.py (offline replay of a public recording); no loop here reads it.
+        """
         normalized = source.upper()
         if normalized in ("REAL", "REALDATA", "RECORDED", "MITBIH"):
             normalized = "RECORDED_REAL"
-        if self.realtime_only and normalized == "SIMULATION":
-            logger.warning("⛔ Realtime-only policy is active. Blocking SIMULATION source; forcing SERIAL.")
-            normalized = "SERIAL"
+        if normalized == "REMOTE":
+            normalized = "HTTP"
+        if normalized != "REPLAY" and normalized not in self.available_sources():
+            raise ValueError("Source unavailable. Check the local device profile.")
         logger.info(f"🔄 Switching data source to: {normalized}")
+        previous = self.active_source
         self.active_source = normalized
+        if "SERIAL" in (previous, normalized):
+            self._usb_epoch += 1
+            self._usb_change("waiting" if normalized == "SERIAL" else "inactive")
 
     async def start(self):
         """Initialize all ingestion tasks."""
+        self._tasks.clear()
         self.is_running = True
         
         # Launch Simulation Task
@@ -171,13 +263,16 @@ class DataIngestor:
         self.is_running = False
         for t in self._tasks:
             t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks.clear()
         if self._mqtt_client is not None:
             try:
                 self._mqtt_client.loop_stop()  # type: ignore
                 self._mqtt_client.disconnect()  # type: ignore
             except Exception:
                 pass
-        conn = self._serial_conn
+        self._mqtt_client = None
+        conn, self._serial_conn = self._serial_conn, None
         if conn is not None:
             try:
                 conn.close()
@@ -211,7 +306,7 @@ class DataIngestor:
         except ValueError:
             max_seconds = 120
 
-        max_samples = 500 * max_seconds
+        max_samples = int(FS * max_seconds)
         records = [r.strip() for r in records_file.read_text(encoding="utf-8", errors="ignore").splitlines() if r.strip()]
         selected = records[:max_records]
         stream: list[float] = []
@@ -226,8 +321,8 @@ class DataIngestor:
                     continue
                 raw = np.asarray(sig[:, 0], dtype=np.float32)
                 src_fs = float(fields.get("fs", 360.0))
-                if int(round(src_fs)) != 500 and len(raw) > 8:
-                    n_out = max(8, int(len(raw) * (500.0 / max(src_fs, 1.0))))
+                if int(round(src_fs)) != FS and len(raw) > 8:
+                    n_out = max(8, int(len(raw) * (float(FS) / max(src_fs, 1.0))))
                     raw = resample(raw, n_out).astype(np.float32)
                 stream.extend(float(v) for v in raw.tolist())
             except Exception as exc:
@@ -249,7 +344,7 @@ class DataIngestor:
     async def _run_simulation(self):
         """Clinical ECG simulator capable of dynamic disease states."""
         sim_time = 0.0
-        freq = 500.0
+        freq = float(FS)
         dt = 1.0 / freq
         chunk_size = 50
         time_since_last_beat = 0.0
@@ -306,11 +401,6 @@ class DataIngestor:
                     self.on_data(v)
                     sim_time += dt
                     
-                    # Print live numerical feed on the same terminal line for the "hacker" visual!
-                    if int(sim_time * freq) % 15 == 0:
-                        sys.stdout.write(f"\r🫀 Live ECG Telemetry [Mode {mode}]: {v:+.5f} mV    ")
-                        sys.stdout.flush()
-
                 await asyncio.sleep(chunk_size / freq)
             else:
                 await asyncio.sleep(1.0)
@@ -321,23 +411,30 @@ class DataIngestor:
             client.subscribe(self.mqtt_topic)  # type: ignore
             logger.info(f"✅ Ingestor MQTT Connected: {self.mqtt_topic}")
 
-        def on_message(client, userdata, msg):
-            if self.active_source == "MQTT":
-                try:
-                    payload = msg.payload.decode().strip()
-                    if payload == "LEADS_OFF":
-                        self._update_status(False)
-                    else:
-                        self._update_status(True)
-                        self.on_data(float(payload))
-                except Exception:
-                    pass
+        if not self.mqtt_topic or self.mqtt_transport_problems():
+            return
+        loop = asyncio.get_running_loop()
 
+        def dispatch(payload):
+            if self.is_running and self.active_source == "MQTT":
+                self._accept_device_line(payload)
+
+        def on_message(client, userdata, msg):
+            if self.active_source == "MQTT" and msg.topic == self.mqtt_topic and not msg.retain:
+                loop.call_soon_threadsafe(dispatch, msg.payload)
+
+        if self.mqtt_broker.lower() in PUBLIC_MQTT_BROKERS:
+            logger.error("MQTT disabled: %s is a public broker. ECG must not travel over it.", self.mqtt_broker)
+            return
         try:
             client = mqtt.Client(client_id=f"PulseAI-Ingestor-{random.randint(0,1000)}")  # type: ignore
             client.on_connect = on_connect  # type: ignore
             client.on_message = on_message  # type: ignore
-            client.connect_async(self.mqtt_broker, 1883)  # type: ignore
+            if self.mqtt_username:
+                client.username_pw_set(self.mqtt_username, self.mqtt_password)  # type: ignore
+            if self.mqtt_tls:
+                client.tls_set(ca_certs=self.mqtt_ca_file)  # type: ignore  # verifies the broker certificate
+            client.connect_async(self.mqtt_broker, self.mqtt_port)  # type: ignore
             client.loop_start()  # type: ignore
             self._mqtt_client = client
         except Exception as e:
@@ -345,68 +442,68 @@ class DataIngestor:
 
     async def _run_serial(self):
         """Read from direct USB connection."""
-        count = 0
-        while self.is_running:
-            if self.active_source == "SERIAL":
-                try:
-                    if not self._serial_conn:
-                        ports = [p.device for p in serial.tools.list_ports.comports()]
-                        target_port = None
-                        
-                        # Try preferred port first
-                        if self.serial_port in ports:
-                            target_port = self.serial_port
-                        elif ports:
-                            target_port = ports[0]
-                            
-                        if not target_port:
-                            if self._serial_missing_since is None:
-                                self._serial_missing_since = time.time()
-                            if (
-                                self.realtime_only
-                                and self.serial_fallback_source == "RECORDED_REAL"
-                                and time.time() - self._serial_missing_since >= 2.0
-                                and self.active_source == "SERIAL"
-                            ):
-                                logger.warning("⚠️ No serial port detected. Optional fallback enabled -> RECORDED_REAL.")
-                                self.set_source("RECORDED_REAL")
-                            await asyncio.sleep(2)
-                            continue
-                            
-                        self._serial_conn = serial.Serial(target_port, self.serial_baud, timeout=0.1)
-                        self._serial_missing_since = None
-                        logger.info(f"🔌 Serial connected on {target_port}")
+        pending = bytearray()
+        discard = False
+        epoch = self._usb_epoch
+        last_valid = time.monotonic()
 
-                    conn = self._serial_conn
-                    if conn is not None and conn.in_waiting > 0:
-                        line = conn.readline().decode('utf-8', errors='ignore').strip()
-                        if line:
-                            if line == "LEADS_OFF":
-                                self._update_status(False)
-                            else:
-                                packet_val = self._decode_packetized_sample(line)
-                                try:
-                                    val = packet_val if packet_val is not None else float(line)
-                                    self._update_status(True)
-                                    self.on_data(val)
-                                    count += 1
-                                    if count % 15 == 0:
-                                        sys.stdout.write(f"\r🔌 [HW SENSOR LIVE] Telemetry: {val:+.5f} mV   ")
-                                        sys.stdout.flush()
-                                except ValueError:
-                                    pass
-                except Exception as e:
-                    logger.warning(f"Serial Ingestion Error: {e}")
-                    self._serial_conn = None
-                    if self._serial_missing_since is None:
-                        self._serial_missing_since = time.time()
-            await asyncio.sleep(0.01)
+        def release():
+            conn, self._serial_conn = self._serial_conn, None
+            if conn is not None:
+                try:
+                    conn.close()
+                except OSError:
+                    logger.warning("USB close failed")
+
+        while self.is_running:
+            if epoch != self._usb_epoch or self.active_source != "SERIAL":
+                release()
+                pending.clear()
+                discard = False
+                epoch = self._usb_epoch
+            if self.active_source != "SERIAL":
+                await asyncio.sleep(0.2)
+                continue
+            try:
+                if self._serial_conn is None:
+                    target = self.bench.select(serial.tools.list_ports.comports())
+                    if not target:
+                        self._usb_change("disconnected")
+                        await asyncio.sleep(1)
+                        continue
+                    self._serial_conn = serial.Serial(target, self.bench.baud, timeout=0)
+                    self._usb_change("waiting")
+                    last_valid = time.monotonic()
+                conn = self._serial_conn
+                if self.usb_state != "silent" and (time.monotonic() - last_valid) * 1000 >= self.bench.timeout_ms:
+                    # A partial line spanning the gap is unusable, including its suffix.
+                    discard = discard or bool(pending)
+                    pending.clear()
+                    self._usb_change("silent")
+                chunk = conn.read(min(8192, conn.in_waiting))
+                for byte in chunk:
+                    if byte == 10:
+                        if not discard and self._accept_device_line(bytes(pending), usb=True):
+                            last_valid = time.monotonic()
+                        pending.clear()
+                        discard = False
+                    elif len(pending) < 128:
+                        pending.append(byte)
+                    else:
+                        discard = True
+            except (OSError, serial.SerialException):
+                self._usb_change("disconnected")
+                release()
+                pending.clear()
+                discard = False
+                await asyncio.sleep(1)
+            await asyncio.sleep(0.005)
 
     async def _run_recorded_real(self):
         """Replay recorded real ECG from MIT-BIH when hardware serial is unavailable."""
         count = 0
         chunk_size = 50
-        fs = 500.0
+        fs = float(FS)
         while self.is_running:
             if self.active_source == "RECORDED_REAL":
                 if not self._ensure_recorded_real_loaded():
@@ -421,10 +518,6 @@ class DataIngestor:
                     self._recorded_index = (self._recorded_index + 1) % len(self._recorded_samples)
                     self.on_data(val)
                     count += 1
-                    if count % 200 == 0:
-                        sys.stdout.write(f"\r📚 [RECORDED REAL] MIT-BIH Telemetry: {val:+.5f} mV   ")
-                        sys.stdout.flush()
-
                 await asyncio.sleep(chunk_size / fs)
             else:
                 await asyncio.sleep(1.0)
@@ -432,40 +525,24 @@ class DataIngestor:
     async def _run_socket(self):
         """Connect to a remote data stream (Wireless Bridge)."""
         while self.is_running:
-            if self.active_source == "SOCKET" or self.active_source == "WIRELESS":
-                try:
-                    logger.info(f"📡 Attempting connection to Wireless Bridge at {self.socket_remote_host}:{self.socket_remote_port}...")
-                    reader, writer = await asyncio.open_connection(
-                        self.socket_remote_host, self.socket_remote_port
-                    )
-                    
-                    logger.info(f"🤝 Wireless connection established with {self.socket_remote_host}")
-                    
-                    while self.is_running and self.active_source in ["SOCKET", "WIRELESS"]:
-                        data = await reader.readline()
-                        if not data:
-                            break
-                        line = data.decode().strip()
-                        if line:
-                            if line == "LEADS_OFF":
-                                self._update_status(False)
-                            else:
-                                try:
-                                    val = float(line)
-                                    self._update_status(True)
-                                    self.on_data(val)
-                                except ValueError:
-                                    pass
-                    
+            if not self.bench.host or self.production or self.active_source not in ("SOCKET", "WIRELESS"):
+                await asyncio.sleep(0.5)
+                continue
+            writer = None
+            try:
+                reader, writer = await asyncio.open_connection(self.bench.host, self.bench.bridge_port, limit=256)
+                while self.is_running and self.active_source in ("SOCKET", "WIRELESS"):
+                    data = await asyncio.wait_for(reader.readline(), timeout=2)
+                    if not data:
+                        break
+                    if self.active_source in ("SOCKET", "WIRELESS"):
+                        self._accept_device_line(data)
+            except (OSError, ValueError, asyncio.TimeoutError):
+                logger.warning("Bench bridge unavailable")
+            finally:
+                if writer is not None:
                     writer.close()
-                    await writer.wait_closed()
-                    logger.info("👋 Wireless connection closed.")
-                    
-                except Exception as e:
-                    logger.warning(f"Socket Connection Error: {e}. Retrying in 5s...")
-                    await asyncio.sleep(5)
-            else:
-                await asyncio.sleep(1.0)
+            await asyncio.sleep(1)
 
     async def _run_bluetooth(self):
         """Placeholder for BLE ingestion (requires bleak)."""

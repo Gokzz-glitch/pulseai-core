@@ -1,26 +1,44 @@
+import hashlib
+import math
+from fastapi import Request, Response
+from starlette.datastructures import UploadFile
+from starlette.concurrency import run_in_threadpool
+from upload_parse import MAX_BYTES, parse_ecg_file
 import logging
 import json
 import os
 import asyncio
 import time
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import collections
-import httpx  # type: ignore
+import secrets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header  # type: ignore
 from pydantic import BaseModel  # type: ignore
-from signal_processing import process_ecg, extract_beat_window, compute_signal_quality_index, classify_signal_quality, FS, SEGMENT_LEN  # type: ignore
-from ml_model import predict_arrhythmia, get_model_status  # type: ignore
+from signal_processing import FS  # type: ignore
+import rhythm  # type: ignore
+import replay  # type: ignore
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
-from typing import List, Optional, Deque, Dict
+from typing import List, Optional, Dict
 from ingestion import DataIngestor  # type: ignore
 from firebase_service import FirebaseService  # type: ignore
-from audit_log import AuditLogger, stable_client_id  # type: ignore
+from audit_log import AuditLogger, pseudonymous_id, stable_client_id  # type: ignore
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="PulseAI Edge-Cloud Platform", version="2.1.0")
+APP_VERSION = "3.0.0"
+@asynccontextmanager
+async def lifespan(_app):
+    await startup_event()
+    try:
+        yield
+    finally:
+        await shutdown_event()
+
+
+app = FastAPI(lifespan=lifespan, title="PulseAI single-lead rhythm review (research prototype)", version=APP_VERSION)
 
 cors_origins = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
 allow_origins = [o.strip() for o in cors_origins.split(",") if o.strip()] or ["*"]
@@ -33,38 +51,29 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ── Colab Cloud Inference Bridge ───────────────────────────────────────────────
-COLAB_INFERENCE_URL: Optional[str] = os.getenv("COLAB_INFERENCE_URL", "").strip().rstrip("/") or None
-if COLAB_INFERENCE_URL:
-    logger.info(f"☁️  Colab inference bridge active: {COLAB_INFERENCE_URL}")
-else:
-    logger.info("💻 Local HCTG-Net mode active.")
+# The remote (Colab) inference bridge was removed from the clinical path (ADR-0001):
+# it sent raw ECG to an arbitrary URL and trusted whatever label came back.
+if os.getenv("COLAB_INFERENCE_URL", "").strip():
+    logger.warning("COLAB_INFERENCE_URL is set but ignored: remote inference is not part of the analysis path.")
 
 DEPLOYMENT_ENV = os.getenv("PULSEAI_DEPLOYMENT_ENV", "development").strip().lower() or "development"
-STRICT_SAFETY = os.getenv("PULSEAI_STRICT_SAFETY", "1").strip().lower() not in ("0", "false", "no")
 ALLOW_PHI_LOGS = os.getenv("PULSEAI_ALLOW_PHI_LOGS", "0").strip().lower() in ("1", "true", "yes")
-ALLOW_AUTONOMOUS_DIAGNOSIS = os.getenv("PULSEAI_ALLOW_AUTONOMOUS_DIAGNOSIS", "0").strip().lower() in ("1", "true", "yes")
 
 REALTIME_ONLY = os.getenv("PULSEAI_REALTIME_ONLY", "1").strip().lower() not in ("0", "false", "no")
 if REALTIME_ONLY:
     logger.info("🛡️ Realtime-only policy enabled: synthetic simulation is blocked by default.")
 
+UPLOAD_ENABLED = os.getenv("PULSEAI_ALLOW_UPLOAD") == "1"
 API_KEY = os.getenv("PULSEAI_API_KEY", "").strip()
 if API_KEY:
     logger.info("🔐 API key protection enabled for sensitive endpoints.")
 else:
     logger.warning("⚠️ PULSEAI_API_KEY not set. Sensitive endpoints are currently unprotected.")
 
-STABILIZER_ENABLED = os.getenv("PULSEAI_STABILIZER_ENABLED", "1").strip().lower() not in ("0", "false", "no")
-STABILIZER_WINDOW = max(1, int(os.getenv("PULSEAI_STABILIZER_WINDOW", "5")))
-STABILIZER_MIN_VOTES = max(1, int(os.getenv("PULSEAI_STABILIZER_MIN_VOTES", "3")))
-STABILIZER_MIN_CONF = float(os.getenv("PULSEAI_STABILIZER_MIN_CONF", "0.70"))
-MIN_SQI_FOR_DIAGNOSIS = float(os.getenv("PULSEAI_MIN_SQI_FOR_DIAGNOSIS", "0.45"))
-CRITICAL_LABELS = {
-    "ventricular fibrillation (vf)",
-    "ventricular tachycardia (vt)",
-    "atrial fibrillation (afib)",
-}
+# Rhythm is analysed on whole strips (rhythm.py). 30 s matches the median CinC 2017
+# recording the AF screen was evaluated on; never less than rhythm.MIN_STRIP_S.
+STRIP_SECONDS = max(rhythm.MIN_STRIP_S, float(os.getenv("PULSEAI_STRIP_SECONDS", "30")))
+ANALYSE_EVERY_SECONDS = max(1.0, float(os.getenv("PULSEAI_ANALYSE_EVERY_SECONDS", "5")))
 
 class PatientSession(BaseModel):
     patient_id: str
@@ -85,18 +94,21 @@ class FilterConfig(BaseModel):
     hampel_enabled: bool = False
     clip_enabled: bool = False
 
-BUFFER_SIZE = FS * 5
-EVAL_EVERY = FS
+BUFFER_SIZE = int(FS * STRIP_SECONDS)
+EVAL_EVERY = int(FS * ANALYSE_EVERY_SECONDS)
 
 # Global buffers and state
 class State:
     def __init__(self):
+        self.stream_revision = 0
+        self.usb_revision = 0
         self.ecg_buffer = collections.deque(maxlen=BUFFER_SIZE)
         self._eval_counter = 0
         self.latest_prediction: Optional[dict] = None
         self.latest_diagnostic: Optional[dict] = None
         self.leads_off: bool = False
         self.active_patient: Optional[PatientSession] = None
+        self.shared_reference = "session-" + secrets.token_hex(16)
         self.transition_until: float = 0.0  # Timestamp after which inference is re-enabled
         self.filter_config: dict = {
             "mains_hz": 50,
@@ -108,15 +120,19 @@ class State:
             "hampel_enabled": False,
             "clip_enabled": False,
         }
-        self.prediction_history: Deque[Dict] = collections.deque(maxlen=STABILIZER_WINDOW)
         self.audit_logger = AuditLogger(os.getenv("PULSEAI_AUDIT_LOG_PATH", "audit/pulseai_audit.log"))
         self.active_viewers: Dict[str, Dict[str, str]] = {}
+        # Offline replay of a public recording (ADR-0002); None when no replay has run.
+        self.replay: Optional[dict] = None
+        self.replay_task: Optional[asyncio.Task] = None
         
-        # Firebase Service Initialization
+        # Firebase is off unless FIREBASE_KEY_PATH and FIREBASE_DB_URL are both set. Its
+        # separate heart-rate stream is no longer turned into dashboard alerts: a rate
+        # threshold on an unvalidated remote value is not part of the intended use.
         self.firebase_service = FirebaseService(
             key_path=os.getenv("FIREBASE_KEY_PATH", "").strip(),
-            db_url=os.getenv("FIREBASE_DB_URL", "https://pulseasi-default-rtdb.asia-southeast1.firebasedatabase.app/"),
-            on_alert=self.on_firebase_alert
+            db_url=os.getenv("FIREBASE_DB_URL", "").strip(),
+            on_alert=None,
         )
 
     def on_firebase_alert(self, report: str, bpm: int):
@@ -135,23 +151,53 @@ state = State()
 # --- Data Ingestion Engine ---
 def on_raw_sample(val: float):
     """Callback for every raw sample received from ANY source."""
+    if state.leads_off:
+        return  # samples during leads-off are not ECG; the strip restarts when leads return
     state.ecg_buffer.append(val)
-    
+
     state._eval_counter += 1
-    if state._eval_counter >= EVAL_EVERY and len(state.ecg_buffer) >= SEGMENT_LEN:
+    if state._eval_counter >= EVAL_EVERY and len(state.ecg_buffer) >= BUFFER_SIZE:
         state._eval_counter = 0
         # Skip inference during the 2-second transition window after a mode switch
         if time.time() < state.transition_until:
             return
-        asyncio.create_task(run_inference_cycle())
+        asyncio.create_task(run_inference_cycle(state.stream_revision))
+
+def reset_window():
+    """Invalidate queued work, waveform and both result types together."""
+    state.stream_revision += 1
+    state.ecg_buffer.clear()
+    state._eval_counter = 0
+    state.latest_diagnostic = state.latest_prediction = None
+    manager.broadcast_from_thread(json.dumps({
+        "type": "window_reset", "stream_revision": state.stream_revision
+    }))
+
 
 def on_status_change(is_on: bool):
     """Update leads off status and broadcast to clients."""
     if state.leads_off == (not is_on): return
     state.leads_off = not is_on
+    # Never join ECG from before and after a leads-off gap into one strip.
+    reset_window()
     manager.broadcast_from_thread(json.dumps({
-        "type": "leads_off" if state.leads_off else "leads_on"
+        "type": "leads_off" if state.leads_off else "leads_on", "stream_revision": state.stream_revision
     }))
+    if state.leads_off:
+        res = _finalise(rhythm.analyze_strip([], FS, leads_off=True))
+        state.latest_prediction = res
+        manager.broadcast_from_thread(json.dumps({"type": "prediction", "stream_revision": state.stream_revision, **res}))
+
+def on_usb_change(status: str):
+    # A transport outage is distinct from a message about electrode contact.
+    state.usb_revision += 1
+    reset_window()
+    if status != "leads_off":
+        state.leads_off = False
+    manager.broadcast_from_thread(json.dumps({
+        "type": "usb", "usb_state": status, "stream_revision": state.stream_revision, "usb_revision": state.usb_revision
+    }))
+
 
 ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_status_change)
 
@@ -174,19 +220,13 @@ class ConnectionManager:
             peer = f"{websocket.client.host}:{websocket.client.port}"
         ua = websocket.headers.get("user-agent")
         viewer_id = stable_client_id(peer, ua)
-        state.active_viewers[viewer_id] = {
-            "peer": peer or "unknown",
-            "user_agent": ua or "unknown",
-        }
+        state.active_viewers[viewer_id] = {}
         websocket.state.viewer_id = viewer_id
-        state.audit_logger.append("viewer_connected", {
-            "viewer_id": viewer_id,
-            "peer": peer or "unknown",
-            "user_agent": ua or "unknown",
-        })
+        state.audit_logger.append("viewer_connected", {"viewer_id": viewer_id})
 
         initial_state = {
             "type": "snapshot",
+            "usb_state": ingestor.usb_state, "stream_revision": state.stream_revision, "usb_revision": state.usb_revision,
             "leads_off": state.leads_off,
             "ecg_snapshot": [*state.ecg_buffer],
             "prediction": state.latest_prediction,
@@ -204,7 +244,13 @@ class ConnectionManager:
 
     async def broadcast(self, message: str):
         dead = []
-        for ws in self.active_connections:
+        revision = json.loads(message).get("stream_revision")
+        # Sending to one socket can yield while a registration clears the window.
+        for ws in tuple(self.active_connections):
+            if revision is not None and revision != state.stream_revision:
+                break
+            if ws not in self.active_connections:
+                continue
             try:
                 await ws.send_text(message)
             except Exception:
@@ -218,235 +264,155 @@ class ConnectionManager:
             asyncio.run_coroutine_threadsafe(self.broadcast(message), loop)
 
 manager = ConnectionManager()
+ingestor.on_usb = on_usb_change
 
 
 def _enforce_api_key(x_api_key: Optional[str]) -> None:
-    if API_KEY and x_api_key != API_KEY:
+    if API_KEY and not secrets.compare_digest((x_api_key or "").encode(), API_KEY.encode()):
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def _https_origin(origin: str) -> bool:
+    """Accept an exact ASCII HTTPS origin with no credentials, path or wildcard."""
+    import re
+    from urllib.parse import urlsplit
+    if not origin.isascii() or not origin.startswith("https://"):
+        return False
+    try:
+        parsed = urlsplit(origin)
+        host = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:
+        return False
+    if len(host) > 253 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                              for part in host.split(".")):
+        return False
+    return port != 0 and origin == "https://" + host + (f":{port}" if port is not None else "")
 
 
 def _startup_safety_checks() -> None:
     """Fail fast on unsafe production settings."""
+    if DEPLOYMENT_ENV not in {"development", "production"}:
+        raise RuntimeError("Unsupported PULSEAI_DEPLOYMENT_ENV")
     if DEPLOYMENT_ENV == "production":
-        if not API_KEY:
-            raise RuntimeError("PULSEAI_API_KEY is required in production.")
-        if "*" in allow_origins:
-            raise RuntimeError("CORS wildcard is not allowed in production.")
-        if COLAB_INFERENCE_URL and not COLAB_INFERENCE_URL.lower().startswith("https://"):
-            raise RuntimeError("COLAB_INFERENCE_URL must use HTTPS in production.")
+        if ALLOW_PHI_LOGS:
+            raise RuntimeError("Identifiable patient logging is forbidden in production.")
+        if len(API_KEY) < 32:
+            raise RuntimeError("PULSEAI_API_KEY requires at least 32 characters in production.")
+        identity = os.getenv("PULSEAI_ID_KEY", "").strip()
+        if len(identity) < 32 or identity == API_KEY:
+            raise RuntimeError("Provide a separate PULSEAI_ID_KEY with at least 32 characters.")
+        if not allow_origins or not all(_https_origin(origin) for origin in allow_origins):
+            raise RuntimeError("Production browser origins must be exact HTTPS origins.")
+        ingestor.assert_secure_transport()
 
-    if STRICT_SAFETY and MIN_SQI_FOR_DIAGNOSIS < 0.40:
-        raise RuntimeError("PULSEAI_MIN_SQI_FOR_DIAGNOSIS is too low for strict safety mode.")
 
 
-def _apply_clinical_advisory(result: dict) -> dict:
+def _finalise(result: dict) -> dict:
+    """Attach the decision-support notice. Every result needs clinician review."""
     out = dict(result)
-    uncertainty_score = float(out.get("uncertainty_score", 0.0) or 0.0)
-    conf = float(out.get("confidence", 0.0) or 0.0)
-    interval_half = float(min(0.25, max(0.03, uncertainty_score * 0.20)))
-    # A rule-of-thumb band around the score, not a statistical confidence interval.
-    out["uncertainty_interval"] = {
-        "confidence_low": float(max(0.0, round(conf - interval_half, 3))),
-        "confidence_high": float(min(1.0, round(conf + interval_half, 3))),
-        "method": "rule_not_calibrated",
-    }
-
-    out["clinical_decision_support_only"] = not ALLOW_AUTONOMOUS_DIAGNOSIS
-    out["requires_clinician_review"] = bool(
-        out.get("is_arrhythmia", False)
-        or out.get("hold_still_required", False)
-        or out.get("needs_manual_review", False)
-        or out["clinical_decision_support_only"]
-    )
-    if out["clinical_decision_support_only"]:
-        out["advisory"] = "Not for autonomous diagnosis. Clinician confirmation required."
+    out["clinical_decision_support_only"] = True
+    out["requires_clinician_review"] = True
+    out["advisory"] = ("Research prototype, not a licensed medical device. Not for monitoring "
+                       "or emergencies; it does not detect heart attack, VT or VF. A clinician "
+                       "must confirm any result on a 12-lead ECG.")
+    out.pop("r_peaks", None)  # internal detail, not sent to clients
     return out
 
 
-def _apply_uncertainty_guard(result: dict) -> dict:
-    """Make uncertainty explicit so ambiguous windows are never presented as definitive."""
-    out = dict(result)
-    cls_l = str(out.get("classification", "")).strip().lower()
-    is_critical = cls_l in CRITICAL_LABELS
-    needs_review = bool(out.get("needs_manual_review", False))
-    uncertainty = float(out.get("uncertainty_score", 0.0) or 0.0)
-
-    if is_critical:
-        return out
-
-    if needs_review or uncertainty >= 0.75:
-        if bool(out.get("is_arrhythmia", False)):
-            out["classification"] = f"{out.get('classification', 'Arrhythmia')} (Uncertain - Clinical Review Required)"
-        else:
-            out["classification"] = "Uncertain Rhythm - Clinical Review Required"
-            out["is_arrhythmia"] = False
-
-    return out
-
-
-def stabilize_prediction(result: dict) -> dict:
-    """Smooth noisy per-window decisions using a short rolling consensus."""
-    if not STABILIZER_ENABLED:
-        return result
-
-    state.prediction_history.append({
-        "is_arrhythmia": bool(result.get("is_arrhythmia", False)),
-        "confidence": float(result.get("confidence", 0.0) or 0.0),
-        "classification": str(result.get("classification", "Unknown")),
-    })
-
-    # Never delay critical classes.
-    cls = str(result.get("classification", "")).lower()
-    if cls in CRITICAL_LABELS:
-        return result
-
-    arr_votes = sum(1 for x in state.prediction_history if bool(x.get("is_arrhythmia", False)))
-    avg_conf = sum(float(x.get("confidence", 0.0) or 0.0) for x in state.prediction_history) / max(1, len(state.prediction_history))
-    stable_arrhythmia = arr_votes >= STABILIZER_MIN_VOTES and avg_conf >= STABILIZER_MIN_CONF
-
-    if not stable_arrhythmia and bool(result.get("is_arrhythmia", False)):
-        out = dict(result)
-        out["is_arrhythmia"] = False
-        out["classification"] = "Subtle Rhythm Irregularity (Review)"
-        out["model_used"] = f"{out.get('model_used', 'unknown')}+stream-stabilizer"
-        return out
-
-    return result
-
-@app.on_event("startup")
 async def startup_event():
     manager.set_loop(asyncio.get_running_loop())
+    _startup_safety_checks()  # outside the try: unsafe production settings must stop startup
+    problems = ingestor.mqtt_transport_problems()
+    if problems and ingestor.active_source == "MQTT":
+        logger.warning("MQTT settings unsafe for patient data: %s", "; ".join(problems))
     try:
-        _startup_safety_checks()
         await ingestor.start()
         logger.info(f"🚀 PulseAI Ingestion Engine started (Active Source: {ingestor.active_source})")
         # Start Firebase Service in a separate thread/background
-        state.firebase_service.start()
+        if state.firebase_service.key_path and state.firebase_service.db_url:
+            state.firebase_service.start()
+        else:
+            logger.info("Optional Firebase summaries disabled.")
     except Exception as exc:
+        if DEPLOYMENT_ENV == "production":
+            await ingestor.stop()
+            raise RuntimeError("Ingestion engine failed to start.") from exc
         logger.error(f"Ingestion Engine failed to start: {exc}")
 
-@app.on_event("shutdown")
 async def shutdown_event():
     logger.info("👋 Shutting down PulseAI platform...")
     await ingestor.stop()
     state.firebase_service.stop()
 
-async def run_inference_cycle():
-    """Trigger AI processing and broadcast results."""
-    if len(state.ecg_buffer) < SEGMENT_LEN: return
-    
+def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> dict:
+    res = _finalise(rhythm.analyze_strip(strip, fs, leads_off=leads_off,
+                                         mains_hz=float(state.filter_config.get("mains_hz", 50))))
+    if res["category"] == "POSSIBLE_AF":
+        res["fhir_report"] = generate_fhir_diagnostic_report(
+            patient_id=pid,
+            classification=res["classification"],
+            confidence=res.get("confidence"),
+            explainability_map=None,
+            confidence_source=str(res.get("confidence_source", "rule")),
+        )
+    return res
+
+
+async def run_inference_cycle(revision=None):
+    """Analyse the latest full strip and broadcast the result."""
+    if revision is not None and revision != state.stream_revision:
+        return
+    if len(state.ecg_buffer) < BUFFER_SIZE:
+        return
     patient = state.active_patient
     pid = patient.patient_id if patient else "pulseai-global"
-    cleaned = process_ecg(list(state.ecg_buffer), filter_config=state.filter_config)
-    sqi = compute_signal_quality_index(list(state.ecg_buffer), cleaned)
-    window = extract_beat_window(cleaned)
-    
-    res = await predict_logic(window, pid, sqi=sqi)
-    res = stabilize_prediction(res)
+    # The shared dashboard is not a patient registry. Keep the real ID local.
+    res = _analyse(list(state.ecg_buffer), state.shared_reference if patient else pid, leads_off=state.leads_off)
     state.latest_prediction = res
-    if res.get("fhir_report"):
-        state.latest_diagnostic = res["fhir_report"]
-        state.audit_logger.append("critical_alert_generated", {
-            "patient_id": pid,
-            "classification": str(res.get("classification", "Unknown")),
-            "confidence": float(res.get("confidence", 0.0) or 0.0),
-            "model_used": str(res.get("model_used", "unknown")),
-            "uncertainty_score": float(res.get("uncertainty_score", 0.0) or 0.0),
+    state.latest_diagnostic = res.get("fhir_report")
+    if state.latest_diagnostic:
+        state.audit_logger.append("review_flag_generated", {
+            "patient_ref": pseudonymous_id(pid),
+            "category": res["category"],
+            "af_score": res.get("af_score"),
+            "algorithm": res["algorithm"],
             "active_viewers": list(state.active_viewers.keys()),
         })
 
     state.firebase_service.push_prediction_event({
-        "patient_id": pid,
-        "classification": str(res.get("classification", "Unknown")),
-        "confidence": float(res.get("confidence", 0.0) or 0.0),
-        "is_arrhythmia": bool(res.get("is_arrhythmia", False)),
+        "patient_ref": pseudonymous_id(pid),
+        "category": res["category"],
         "heart_rate_bpm": res.get("heart_rate_bpm"),
-        "rr_cv": res.get("rr_cv"),
-        "model_used": res.get("model_used"),
-        "subtle_anomaly_flag": bool(res.get("subtle_anomaly_flag", False)),
-        "subtle_anomaly_score": float(res.get("subtle_anomaly_score", 0.0) or 0.0),
+        "algorithm": res["algorithm"],
         "timestamp": datetime.now().isoformat(),
     })
-    
+
+    if ingestor.active_source == "REPLAY" and state.replay:
+        res["replay_record"] = state.replay["record"]
+        state.replay["result"] = res["category"]
     manager.broadcast_from_thread(json.dumps({
-        "type": "prediction",
-        "patient_id": pid,
+        "type": "prediction", "stream_revision": state.stream_revision,
         **res,
-        "ecg_snapshot": [*state.ecg_buffer]
+        "ecg_snapshot": [*state.ecg_buffer][-int(FS * 5):],
     }))
     state.audit_logger.append("prediction_emitted", {
-        "patient_id": pid,
-        "classification": str(res.get("classification", "Unknown")),
-        "confidence": float(res.get("confidence", 0.0) or 0.0),
-        "is_arrhythmia": bool(res.get("is_arrhythmia", False)),
-        "model_used": str(res.get("model_used", "unknown")),
+        "patient_ref": pseudonymous_id(pid),
+        "category": res["category"],
+        "reason": res.get("reason"),
+        "algorithm": res["algorithm"],
         "active_viewers": list(state.active_viewers.keys()),
     })
-
-def _apply_sqi_gate(result: dict, sqi: float) -> dict:
-    out = dict(result)
-    out["sqi"] = float(round(sqi, 3))
-    out["signal_quality"] = classify_signal_quality(sqi)
-    if sqi < MIN_SQI_FOR_DIAGNOSIS:
-        out["is_arrhythmia"] = False
-        out["classification"] = "Poor Signal Quality - Hold Still"
-        out["confidence"] = float(max(float(out.get("confidence", 0.0) or 0.0), 0.85))
-        out["confidence_source"] = "rule"
-        out["hold_still_required"] = True
-        out.pop("fhir_report", None)
-    else:
-        out["hold_still_required"] = False
-    return out
-
-
-async def predict_logic(window: list, pid: str, sqi: float | None = None) -> dict:
-    result: dict = {}
-    if COLAB_INFERENCE_URL:
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(
-                    f"{COLAB_INFERENCE_URL}/predict",
-                    json={"ecg_window": window, "patient_id": pid},
-                    headers={"bypass-tunnel-reminder": "true"}
-                )
-                resp.raise_for_status()
-                json_data = resp.json()
-                if isinstance(json_data, dict):
-                    result = json_data
-                    # We cannot see how a remote endpoint produced its score.
-                    result["confidence_source"] = "remote_unverified"
-                    result["confidence_calibrated"] = False
-        except Exception:
-            result = {}
-        if not result:
-            result = predict_arrhythmia(window)
-    else:
-        result = predict_arrhythmia(window)
-
-    if sqi is not None:
-        result = _apply_sqi_gate(result, sqi)
-
-    result = _apply_uncertainty_guard(result)
-    result = _apply_clinical_advisory(result)
-
-    if result.get("is_arrhythmia"):
-        raw_conf = result.get("confidence")
-        result.update({
-            "fhir_report": generate_fhir_diagnostic_report(
-                patient_id=pid,
-                classification=str(result.get("classification", "Unknown")),
-                confidence=float(raw_conf) if isinstance(raw_conf, (int, float)) else None,
-                explainability_map=result.get("explainability_map"),
-                confidence_source=str(result.get("confidence_source", "unknown")),
-            )
-        })
-    return result
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     if API_KEY:
-        supplied = websocket.query_params.get("api_key")
-        if supplied != API_KEY:
+        # An authenticated gateway can inject a server-side key on upgrade.
+        # Production must never require credentials in a URL or browser bundle.
+        supplied = websocket.headers.get("x-api-key") or ""
+        if not supplied and DEPLOYMENT_ENV != "production":
+            supplied = websocket.query_params.get("api_key") or ""
+        if not secrets.compare_digest(supplied.encode(), API_KEY.encode()):
             await websocket.close(code=1008)
             return
     await manager.connect(websocket)
@@ -457,20 +423,26 @@ async def websocket_endpoint(websocket: WebSocket):
         manager.disconnect(websocket)
 
 @app.get("/health")
+@app.get("/api/health")  # the dashboard polls this path
 async def health():
-    model_status = get_model_status()
-    patient = state.active_patient
+    prov = rhythm.load_params().get("provenance", {})
     return {
         "status": "ok",
-        "version": "2.1.0",
-        "colab_bridge": COLAB_INFERENCE_URL or "disabled (local model)",
+        "version": APP_VERSION,
+        "algorithm": rhythm.ALGORITHM_VERSION,
+        "algorithm_params_fitted_utc": prov.get("fitted_utc") if isinstance(prov, dict) else None,
+        "strip_seconds": STRIP_SECONDS,
         "active_source": ingestor.active_source,
+        "usb_state": ingestor.usb_state, "stream_revision": state.stream_revision, "usb_revision": state.usb_revision,
+        "available_sources": ingestor.available_sources(),
+        "sample_rate_hz": FS,
         "leads_off": state.leads_off,
         "buffer_samples": len(state.ecg_buffer),
-        "active_patient": patient.patient_id if patient else None,
+        "upload_enabled": UPLOAD_ENABLED and bool(API_KEY),
         "filter_config": state.filter_config,
         "realtime_only": REALTIME_ONLY,
-        **model_status,
+        "replay": state.replay,
+        "regulatory_status": "research prototype; not CDSCO-licensed, not FDA-cleared, not CE-marked",
     }
 
 @app.post("/api/source")
@@ -478,18 +450,24 @@ async def set_source(source: str, x_api_key: Optional[str] = Header(default=None
     """Switch the data source (SIMULATION, MQTT, SERIAL, BLUETOOTH, HTTP, RECORDED_REAL)."""
     _enforce_api_key(x_api_key)
     if REALTIME_ONLY and source.upper() == "SIMULATION":
-        raise HTTPException(status_code=403, detail="Realtime-only policy is enabled. SIMULATION source is blocked.")
-    ingestor.set_source(source)
+        raise HTTPException(status_code=403, detail="Simulation is disabled.")
+    if source.upper() == "REPLAY":
+        raise HTTPException(status_code=422, detail="Choose a recording via replay/start.")
+    try:
+        ingestor.set_source(source)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _stop_replay()
+    reset_window()
+    state.leads_off = False
+    state.transition_until = 0.0
     return {"status": "success", "new_source": ingestor.active_source}
 
 @app.post("/api/config/wireless")
 async def set_wireless_config(config: WirelessConfig, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     """Set the IP and Port for the wireless bridge."""
     _enforce_api_key(x_api_key)
-    ingestor.socket_remote_host = config.host
-    ingestor.socket_remote_port = config.port
-    logger.info(f"📶 Wireless config updated: {config.host}:{config.port}")
-    return {"status": "success", "config": {"host": config.host, "port": config.port}}
+    raise HTTPException(status_code=403, detail="Bridge settings are operator-managed and restricted to local bench use.")
 
 @app.get("/api/config/filters")
 async def get_filter_config(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
@@ -519,6 +497,9 @@ async def set_simulation_mode(mode: str, x_api_key: Optional[str] = Header(defau
     _enforce_api_key(x_api_key)
     if REALTIME_ONLY:
         raise HTTPException(status_code=403, detail="Realtime-only policy is enabled. Simulation mode is blocked.")
+    requested = "SERIAL" if mode == "7" else "SIMULATION"
+    if requested not in ingestor.available_sources():
+        raise HTTPException(status_code=422, detail="Source unavailable.")
     ingestor.simulation_mode = mode
     # Trigger pristine simulation or live sensor mapping
     if mode == "7":
@@ -528,8 +509,8 @@ async def set_simulation_mode(mode: str, x_api_key: Optional[str] = Header(defau
     
     # Flush buffer + block inference for 2s so stale disease samples don't
     # produce false positives right after switching to Normal / another mode
-    state.ecg_buffer.clear()
-    state._eval_counter = 0
+    _stop_replay()
+    reset_window()
     state.transition_until = time.time() + 2.0  # 2 second transition grace period
     return {"status": "success", "mode": mode}
 
@@ -537,23 +518,35 @@ async def set_simulation_mode(mode: str, x_api_key: Optional[str] = Header(defau
 async def ingest_data(value: float, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     """Manual data entry for 'farhter laptop' or direct connection."""
     _enforce_api_key(x_api_key)
+    if not math.isfinite(value):
+        raise HTTPException(status_code=422, detail="A finite sample is required.")
+    if ingestor.active_source != "HTTP":
+        raise HTTPException(status_code=409, detail="HTTP ingestion is inactive.")
     await ingestor.ingest_http(value)
     return {"status": "data_received"}
 
 @app.post("/api/patient")
 async def register_patient(patient: PatientSession, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     _enforce_api_key(x_api_key)
+    if ingestor.active_source == "REPLAY":
+        raise HTTPException(409, "Select a live source before registering a session.")
+    reset_window()
+    state.replay = None
     state.active_patient = patient
+    state.shared_reference = "session-" + secrets.token_hex(16)
     if ALLOW_PHI_LOGS:
         logger.info(f"Patient registered: {patient.patient_id} — {patient.name}, age {patient.age}")
     else:
-        logger.info(f"Patient registered: {patient.patient_id} (PHI-redacted logging)")
+        logger.info("Patient registered (PHI-redacted logging)")
     return {"status": "registered", "patient_id": patient.patient_id}
 
 @app.get("/api/ecg")
 async def get_ecg(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     _enforce_api_key(x_api_key)
-    return {"data": [*state.ecg_buffer], "leads_off": state.leads_off, "buffer_size": len(state.ecg_buffer)}
+    return {"stream_revision": state.stream_revision, "usb_revision": state.usb_revision, "data": [*state.ecg_buffer],
+            "prediction": state.latest_prediction, "diagnostic": state.latest_diagnostic,
+            "usb_prediction": state.latest_prediction if ingestor.active_source == "SERIAL" else None,
+            "leads_off": state.leads_off, "buffer_size": len(state.ecg_buffer)}
 
 @app.get("/api/diagnostic")
 async def get_latest_diagnostic(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
@@ -564,28 +557,148 @@ async def get_latest_diagnostic(x_api_key: Optional[str] = Header(default=None, 
         return {"status": "monitoring", "last_prediction": state.latest_prediction}
     return {"status": "No data yet — waiting for ECG stream."}
 
+@app.post("/api/upload")
+async def upload_recording(request: Request, response: Response,
+                           x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    """Private research only. Bound multipart bytes before the framework parses them."""
+    _enforce_api_key(x_api_key)
+    if not UPLOAD_ENABLED or not API_KEY:
+        raise HTTPException(403, "File analysis is disabled on this server.")
+    response.headers["Cache-Control"] = "no-store"
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "multipart/form-data":
+        raise HTTPException(400, "Send a multipart file.")
+    # Stay below Starlette's 1 MiB spool threshold, including chunked bodies.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_BYTES + 16384:
+            raise HTTPException(413, "Recording exceeds 1 MB.")
+        body.extend(chunk)
+
+    async def receive():
+        return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+    try:
+        async with Request(request.scope, receive).form(max_files=1, max_fields=2) as form:
+            file = form.get("file")
+            if not isinstance(file, UploadFile):
+                raise HTTPException(400, "Choose a recording.")
+            data = await file.read()
+            filename = file.filename or ""
+            fs = float(form["fs"]) if form.get("fs") else None
+            unit = form.get("unit")
+    except Exception:
+        raise HTTPException(400, "Invalid multipart recording or sample rate.") from None
+
+    try:
+        strip = await run_in_threadpool(parse_ecg_file, data, filename, fs, unit)
+    except OverflowError as exc:
+        raise HTTPException(413, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    result = await run_in_threadpool(_analyse, strip.samples_uV.tolist(), pid="upload", fs=strip.fs)
+    summary = {"format": strip.source_format, "fs": strip.fs, "seconds": len(strip.samples_uV) / strip.fs}
+    state.audit_logger.append("upload_analysed", {
+        **summary, "category": result["category"], "sha256": hashlib.sha256(data).hexdigest()[:12],
+    })
+    return {**result, "input": {**summary, "lead": strip.lead}}
+
+
 @app.post("/api/predict")
 async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
-    _enforce_api_key(x_api_key)
-    ecg_window = payload.get("ecg_window")
-    if not ecg_window or len(ecg_window) < 10:
-        raise HTTPException(status_code=400, detail="'ecg_window' must have at least 10 samples.")
+    """Analyse one strip: {"ecg_window": [...raw samples...], "fs": 500, "leads_off": false}.
 
-    pid     = str(payload.get("patient_id", "pulseai-api"))
-    request_filter_cfg = payload.get("filter_config") if isinstance(payload, dict) else None
-    active_cfg = request_filter_cfg if isinstance(request_filter_cfg, dict) else state.filter_config
-    cleaned = process_ecg(ecg_window, filter_config=active_cfg)
-    sqi = compute_signal_quality_index(ecg_window, cleaned)
-    window  = extract_beat_window(cleaned)
-    result = await predict_logic(window, pid, sqi=sqi)
+    The strip must be at least rhythm.MIN_STRIP_S seconds long; shorter input is
+    returned as POOR_RECORDING rather than guessed at.
+    """
+    _enforce_api_key(x_api_key)
+    ecg_window = payload.get("ecg_window") if isinstance(payload, dict) else None
+    if not isinstance(ecg_window, list) or len(ecg_window) < 10:
+        raise HTTPException(status_code=400, detail="'ecg_window' must be a list of at least 10 samples.")
+    try:
+        fs = float(payload.get("fs", FS))
+        samples = [float(v) for v in ecg_window]
+        if not all(-1e9 <= v <= 1e9 for v in samples):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(status_code=400, detail="'ecg_window' and 'fs' must be numeric.")
+    if not 100.0 <= fs <= 2000.0:
+        raise HTTPException(status_code=400, detail="'fs' must be between 100 and 2000 Hz.")
+    if len(samples) > int(fs * 120):
+        raise HTTPException(status_code=413, detail="Strips longer than 120 s are not accepted.")
+    pid = str(payload.get("patient_id", "pulseai-api"))
+    result = _analyse(samples, pid, fs=fs, leads_off=bool(payload.get("leads_off", False)))
     state.audit_logger.append("api_predict_call", {
-        "patient_id": pid,
-        "classification": str(result.get("classification", "Unknown")),
-        "confidence": float(result.get("confidence", 0.0) or 0.0),
-        "is_arrhythmia": bool(result.get("is_arrhythmia", False)),
-        "uncertainty_score": float(result.get("uncertainty_score", 0.0) or 0.0),
+        "patient_ref": pseudonymous_id(pid),
+        "category": result["category"],
+        "reason": result.get("reason"),
+        "algorithm": result["algorithm"],
     })
     return result
+
+
+
+# --- Offline replay of public recordings (ADR-0002) ---
+
+def _stop_replay() -> None:
+    task = state.replay_task
+    if task is not None and not task.done():
+        task.cancel()
+        if state.replay:
+            state.replay["status"] = "stopped"
+    state.replay_task = None
+
+
+async def _play_strip(samples: list, speed: float) -> None:
+    """Feed one strip into the live callback, paced at `speed` x the recording rate, once."""
+    chunk = 50
+    try:
+        for i in range(0, len(samples), chunk):
+            for v in samples[i:i + chunk]:
+                on_raw_sample(v)
+            await asyncio.sleep(chunk / (FS * speed))
+        await asyncio.sleep(0.2)  # let the final strip analysis broadcast first
+        if state.replay:
+            state.replay["status"] = "finished"
+            await manager.broadcast(json.dumps({"type": "replay", **state.replay}))
+    except asyncio.CancelledError:
+        pass
+
+
+@app.get("/api/replay")
+async def replay_catalogue(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    """Public recordings available for offline replay, their dataset labels and licence."""
+    _enforce_api_key(x_api_key)
+    return {"records": replay.catalogue(), "active": state.replay, **replay.pack_info()}
+
+
+@app.post("/api/replay/start")
+async def replay_start(record: str, speed: float = 1.0,
+                       x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    """Replay one public recording through the live pipeline, once, at 1-4x speed."""
+    _enforce_api_key(x_api_key)
+    if not 1.0 <= speed <= replay.MAX_SPEED:
+        raise HTTPException(status_code=400, detail=f"'speed' must be between 1 and {replay.MAX_SPEED:g}.")
+    found = replay.strip(record)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown recording. GET /api/replay lists them.")
+    rec, samples = found
+    _stop_replay()
+    state.leads_off = False
+    ingestor.set_source("REPLAY")  # every device loop goes idle while a recording plays
+    on_status_change(True)         # a recording has its leads on; clears any leads-off state
+    state.active_patient = None
+    reset_window()
+    state.transition_until = 0.0
+    state.replay = {
+        "stream_revision": state.stream_revision,
+        "record": rec["name"], "label": rec["label"], "label_text": rec["label_text"],
+        "seconds": rec["seconds"], "speed": speed, "status": "playing", "result": None,
+        "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    state.audit_logger.append("replay_started", {"record": rec["name"], "speed": speed})
+    await manager.broadcast(json.dumps({"type": "replay", **state.replay}))
+    state.replay_task = asyncio.create_task(_play_strip(samples, speed))
+    return {"status": "playing", **state.replay}
 
 
 @app.post("/api/firebase/publish-benchmark")

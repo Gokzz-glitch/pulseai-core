@@ -1,0 +1,11 @@
+{
+  "source": "synthetic",
+  "pins": {"output": 32, "lo_plus": 34, "lo_minus": 35},
+  "sample_hz": 500,
+  "serial_baud": 115200,
+  "serial_timeout_ms": 1000,
+  "serial_port": "/dev/ttyUSB0",
+  "client_id": "synthetic-bench-01",
+  "bluetooth": {"enabled": false, "name": "synthetic-bench"},
+  "mqtt": {"enabled": false}
+}

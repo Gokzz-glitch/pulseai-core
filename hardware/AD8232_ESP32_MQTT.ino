@@ -1,97 +1,79 @@
+// Synthetic/isolated signal-generator bench only. Never connect to a person.
+// Generate the ignored local header before building; see hardware/README.md.
+#include "local/firmware_profile.h"
+#if BENCH_MQTT_ENABLED
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
+WiFiClientSecure transport;
+PubSubClient client(transport);
+unsigned long lastMqttAttempt = 0;
+#endif
+#if BENCH_BLUETOOTH_ENABLED
 #include <BluetoothSerial.h>
-
-// WiFi credentials
-const char* ssid = "YOUR_WIFI_SSID";
-const char* password = "YOUR_WIFI_PASSWORD";
-
-// MQTT Broker details
-const char* mqtt_server = "broker.hivemq.com";
-const int mqtt_port = 1883;
-const char* mqtt_topic = "pulseai/ecg/data";
-
-// AD8232 Pins
-const int pinLOPlus = 34; // LO+
-const int pinLOMinus = 35; // LO-
-const int pinOutput = 32; // OUTPUT
-
-WiFiClient espClient;
-PubSubClient client(espClient);
 BluetoothSerial SerialBT;
+#endif
 
-unsigned long lastSendTime = 0;
-const int sampleIntervalMs = 2; // 500 Hz
-
-void setup_wifi() {
-  if (WiFi.status() == WL_CONNECTED) return;
-  delay(10);
-  Serial.println("Connecting WiFi...");
-  WiFi.begin(ssid, password);
-  int retry = 0;
-  while (WiFi.status() != WL_CONNECTED && retry < 20) {
-    delay(500);
-    Serial.print(".");
-    retry++;
-  }
-}
-
-void reconnect_mqtt() {
-  while (!client.connected() && WiFi.status() == WL_CONNECTED) {
-    Serial.print("MQTT connecting...");
-    String clientId = "PulseAI-ESP32-";
-    clientId += String(random(0, 1000));
-    if (client.connect(clientId.c_str())) {
-      Serial.println("MQTT connected");
-    } else {
-      delay(5000);
-    }
-  }
-}
+static_assert(BENCH_SAMPLE_HZ == 500, "This analysis version requires 500 Hz");
+unsigned long lastSample = 0;
+unsigned int syntheticPhase = 0;
 
 void setup() {
-  Serial.begin(115200);
-  SerialBT.begin("PulseAI_Device"); 
-  Serial.println("PulseAI: Bluetooth and Serial Ready");
-
-  pinMode(pinLOPlus, INPUT);
-  pinMode(pinLOMinus, INPUT);
-  pinMode(pinOutput, INPUT);
-
-  setup_wifi();
-  client.setServer(mqtt_server, mqtt_port);
+  Serial.begin(BENCH_SERIAL_BAUD);
+#if !BENCH_SOURCE_SYNTHETIC
+  pinMode(BENCH_PIN_LO_PLUS, INPUT);
+  pinMode(BENCH_PIN_LO_MINUS, INPUT);
+  pinMode(BENCH_PIN_OUTPUT, INPUT);
+#endif
+#if BENCH_BLUETOOTH_ENABLED
+  SerialBT.begin(BENCH_BLUETOOTH_NAME);
+#endif
+#if BENCH_MQTT_ENABLED
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(BENCH_WIFI_SSID, BENCH_WIFI_PASSWORD);
+  transport.setCACert(BENCH_MQTT_CA);
+  client.setServer(BENCH_MQTT_HOST, BENCH_MQTT_PORT);
+#endif
+  lastSample = micros();
 }
 
 void loop() {
-  // Handle MQTT connectivity if WiFi is connected
+#if BENCH_MQTT_ENABLED
+  // Optional network work may delay sampling; bench timing must be measured.
   if (WiFi.status() == WL_CONNECTED) {
-    if (!client.connected()) reconnect_mqtt();
+    if (!client.connected() && millis() - lastMqttAttempt >= 5000) {
+      lastMqttAttempt = millis();
+      client.connect(BENCH_CLIENT_ID, BENCH_MQTT_USERNAME, BENCH_MQTT_PASSWORD);
+    }
     client.loop();
   }
+#endif
+  unsigned long now = micros();
+  const unsigned long interval = 1000000UL / BENCH_SAMPLE_HZ;
+  if (now - lastSample < interval) return;
+  lastSample += interval;
+  // Do not emit a burst of fabricated catch-up samples after a stalled loop.
+  if (now - lastSample >= interval) lastSample = now;
 
-  unsigned long currentMillis = millis();
-  
-  if (currentMillis - lastSendTime >= sampleIntervalMs) {
-    lastSendTime = currentMillis;
-
-    String payload;
-    if ((digitalRead(pinLOPlus) == 1) || (digitalRead(pinLOMinus) == 1)) {
-      payload = "LEADS_OFF";
-    } else {
-      payload = String(analogRead(pinOutput));
-    }
-
-    // 1. Send via USB Serial (Direct Connection)
-    Serial.println(payload);
-
-    // 2. Send via Bluetooth Serial
-    if (SerialBT.hasClient()) {
-      SerialBT.println(payload);
-    }
-
-    // 3. Send via MQTT (Wi-Fi)
-    if (client.connected()) {
-      client.publish(mqtt_topic, payload.c_str());
-    }
+  String payload;
+#if BENCH_SOURCE_SYNTHETIC
+  // Deterministic triangle fixture, unrelated to physiological measurements.
+  unsigned int phase = syntheticPhase;
+  syntheticPhase = (syntheticPhase + 1) % BENCH_SAMPLE_HZ;
+  payload = String(1800 + (phase < BENCH_SAMPLE_HZ / 2 ? phase : BENCH_SAMPLE_HZ - phase));
+#else
+  if (digitalRead(BENCH_PIN_LO_PLUS) || digitalRead(BENCH_PIN_LO_MINUS)) {
+    payload = "LEADS_OFF";
+  } else {
+    payload = String(analogRead(BENCH_PIN_OUTPUT));
   }
+#endif
+  // Protocol only: one numeric sample or LEADS_OFF per line, no diagnostics.
+  Serial.println(payload);
+#if BENCH_BLUETOOTH_ENABLED
+  if (SerialBT.hasClient()) SerialBT.println(payload);
+#endif
+#if BENCH_MQTT_ENABLED
+  if (client.connected()) client.publish(BENCH_MQTT_TOPIC, payload.c_str());
+#endif
 }

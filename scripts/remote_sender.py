@@ -1,43 +1,38 @@
-import requests
-import time
-import math
-import random
+"""Bounded synthetic transport check. This does not emulate real-time sampling."""
 import argparse
+import http.client
+import os
+import sys
+from urllib.parse import urlsplit
 
-def simulate_remote_laptop(target_url, freq=50):
-    """
-    Simulates a 'farhter laptop' or remote device sending ECG samples via HTTP.
-    
-    Args:
-        target_url: URL of the PulseAI Backend (e.g. http://192.168.1.5:8000/api/ingest)
-        freq: Sampling rate to simulate (Hz)
-    """
-    print(f"🚀 Starting Remote Sender to {target_url}...")
-    t = 0
-    while True:
-        # Simulate a simple ECG waveform
-        hr = 70
-        qrs_pos = (t % (250 * 60 / hr))
-        qrs = 1.3 * math.exp(-((qrs_pos - 50)**2) / 10)
-        noise = random.uniform(-0.05, 0.05)
-        val = (qrs + noise) * 100
-        
-        try:
-            # Send single sample to backend
-            resp = requests.post(target_url, params={"value": val}, timeout=0.5)
-            if resp.status_code != 200:
-                print(f"❌ Error: {resp.status_code}")
-        except Exception as e:
-            print(f"⚠️ Connection failed: {e}")
-            time.sleep(2)
-            
-        t += 1
-        time.sleep(1/freq) # Send at lower rate for demo to avoid flooding HTTP
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="PulseAI Remote Data Sender")
-    parser.add_argument("--url", default="http://localhost:8000/api/ingest", help="Backend ingestion endpoint")
-    parser.add_argument("--fps", type=int, default=100, help="Samples per second")
+def check(url, count, key):
+    endpoint = urlsplit(url)
+    if not (endpoint.hostname in ('127.0.0.1', '::1') and endpoint.port
+            and endpoint.scheme == 'http' and endpoint.path == '/api/ingest'
+            and not any((endpoint.username, endpoint.password, endpoint.query, endpoint.fragment))
+            and 1 <= count <= 64 and key):
+        raise ValueError
+    client = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=3)
+    try:
+        for i in range(count):
+            client.request('POST', '/api/ingest?value=' + str(i % 2), headers={'X-API-Key': key})
+            response = client.getresponse()
+            response.read()
+            if response.status != 200:
+                raise ValueError
+    finally:
+        client.close()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--url', required=True, help='Explicit local /api/ingest endpoint and port')
+    parser.add_argument('--count', type=int, default=1)
     args = parser.parse_args()
-    
-    simulate_remote_laptop(args.url, args.fps)
+    try:
+        check(args.url, args.count, os.getenv('PULSEAI_API_KEY'))
+    except (ValueError, OSError, http.client.HTTPException):
+        print('Check the local URL, server mode, key and count.', file=sys.stderr)
+        sys.exit(2)
+    print('Synthetic transport accepted. No timing claim.')

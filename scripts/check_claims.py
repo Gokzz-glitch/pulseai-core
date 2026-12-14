@@ -40,6 +40,26 @@ DENY = [
     (r"""["']?status["']?\s*:\s*["']final["']""", 'FHIR status "final" (must be preliminary)'),
 ]
 DENY = [(re.compile(p, re.IGNORECASE), why) for p, why in DENY]
+
+# Regulatory and privacy-law claims (ADR-0001). A line passes when it states the
+# negative or the provisional status, e.g. "not CDSCO-licensed" or "provisional
+# CDSCO Class B". Each tuple: pattern, reason, exemption.
+_NEGATED = r"\b(not|no|never|without|unlicensed|provisional\w*|pending|until|before|would|if)\b"
+REGULATORY = [
+    (re.compile(r"\b(cdsco|fda|ce|bis)[- ]?(approved|cleared|certified|registered|licen[cs]ed|marked)\b", re.I),
+     "regulatory approval claim", re.compile(_NEGATED, re.I)),
+    (re.compile(r"\bcdsco\s+class\s+[a-d]\b", re.I),
+     "regulatory class claim (say provisional and link the analysis)", re.compile(_NEGATED, re.I)),
+    (re.compile(r"\b(dpdp|gdpr|abdm|hipaa|nabh|iso\s?27001)(\s+act)?(\s+20\d\d)?[- ](compliant|verified|certified|ready)\b", re.I),
+     "privacy-law compliance claim", re.compile(_NEGATED, re.I)),
+    (re.compile(r"\b(iso\s?13485|iso\s?14971|iec\s?62304|iec\s?62366|iec\s?60601[-\d]*|iec\s?81001)(:\d{4})?\s+(certified|compliant|conformant|accredited)\b", re.I),
+     "standards conformity claim", re.compile(_NEGATED, re.I)),
+    (re.compile(r"\bnon[- ]samd\b", re.I), "SaMD status claim (rhythm analysis software is SaMD by function)", re.compile(r"$^")),
+    (re.compile(r"\bclinically\s+(validated|proven)\b", re.I),
+     "clinical validation claim", re.compile(_NEGATED, re.I)),
+    (re.compile(r"\b(ventricular (tachycardia|fibrillation)|\bVT\b|\bVF\b)\s+(detection|detected|alarm|alert)", re.I),
+     "VT/VF detection claim (out of intended use, ADR-0001)", re.compile(_NEGATED, re.I)),
+]
 NEGATION = re.compile(r"\b(?:not|no|never|despite)\b", re.IGNORECASE)
 
 
@@ -61,6 +81,13 @@ def scan(path: Path) -> list[str]:
             if NEGATION.search(text[max(0, m.start() - 40):m.start()]):
                 continue
             findings.append(f"{path.relative_to(ROOT)}:{lineno}: {why}: {line.strip()[:120]}")
+    for lineno, line in enumerate(lines, 1):
+        if "claims-ok" in line:
+            continue
+        for rx, why, exempt in REGULATORY:
+            if rx.search(line) and not exempt.search(line):
+                findings.append(f"{path.relative_to(ROOT)}:{lineno}: {why}: {line.strip()[:120]}")
+                break
     return findings
 
 

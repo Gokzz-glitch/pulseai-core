@@ -1,0 +1,20 @@
+{
+  "label": "aspire7",
+  "what": "main._analyse on one 30 s strip at 500 Hz (replay pack, 8 strips), single process",
+  "algorithm": "pulseai-rhythm-1.0.0",
+  "host": {
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "cpus": 12,
+    "python": "3.10.22"
+  },
+  "timing": {
+    "n": 200,
+    "p50_ms": 33.5,
+    "p95_ms": 49.2,
+    "max_ms": 66.2,
+    "strips": 8,
+    "repeats": 25
+  },
+  "generated_utc": "2026-12-09T04:09:34Z"
+}

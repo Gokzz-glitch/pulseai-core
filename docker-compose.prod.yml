@@ -1,16 +1,37 @@
+# Host ports and container names can be moved when something else already uses them:
+#   PULSEAI_UI_PORT (8080), PULSEAI_API_PORT (8000), PULSEAI_NAME (pulseai).
+# Set PULSEAI_GATEWAY_ORIGIN to the exact external HTTPS origin, without a trailing slash.
 services:
   backend:
+    init: true
     build:
       context: ./backend
-    container_name: pulseai-backend
+    container_name: ${PULSEAI_NAME:-pulseai}-backend
     env_file:
       - .env
+    environment:
+      PULSEAI_DEPLOYMENT_ENV: production
+      PULSEAI_ALLOW_PHI_LOGS: "0"
+      PULSEAI_ALLOW_UPLOAD: "0"
+      PULSEAI_REALTIME_ONLY: "1"
+      PULSEAI_DEFAULT_SOURCE: HTTP
+      PULSEAI_API_KEY: "${PULSEAI_API_KEY:?set a private API key}"
+      PULSEAI_ID_KEY: "${PULSEAI_ID_KEY:?set a separate pseudonymization key}"
+      CORS_ALLOW_ORIGINS: "${PULSEAI_GATEWAY_ORIGIN:?set the HTTPS gateway origin}"
+      FIREBASE_KEY_PATH: ""
+      FIREBASE_DB_URL: ""
+    read_only: true
+    tmpfs: ["/tmp:size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${PULSEAI_API_PORT:-8000}:8000"   # loopback only; put TLS in front before exposing it
+    volumes:
+      - pulseai-audit:/app/audit
     restart: unless-stopped
     stop_grace_period: 20s
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).close()"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -19,17 +40,20 @@ services:
   frontend:
     build:
       context: ./frontend
-    container_name: pulseai-frontend
+    container_name: ${PULSEAI_NAME:-pulseai}-frontend
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "8080:80"
+      - "127.0.0.1:${PULSEAI_UI_PORT:-8080}:8080"
     restart: unless-stopped
     stop_grace_period: 10s
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 15s
+
+volumes:
+  pulseai-audit:

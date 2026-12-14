@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from typing import Optional
 
@@ -43,7 +43,7 @@ def generate_fhir_diagnostic_report(
       heuristics, not Grad-CAM: no gradient attribution is computed.
     - It has not been validated against ABDM or any FHIR profile.
     """
-    now = datetime.utcnow().isoformat() + "Z"
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     report_id = str(uuid.uuid4())
 
     extensions = [

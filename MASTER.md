@@ -3,59 +3,51 @@
 
 Welcome to the PulseAI repository. This document serves as the absolute source of truth for understanding, cloning, and running the PulseAI platform in **under 5 minutes**.
 
-PulseAI is a real-time ECG monitoring platform that ingests raw telemetry (from ESP32 or simulated sources), filters it (0.5Hz / 50Hz notch), and passes it through a small 1-D CNN (**HCTG-Net**, one sigmoid output: any non-normal beat in the window, or not) combined with signal-heuristic rules, and emits preliminary FHIR DiagnosticReports.
+PulseAI is a single-lead ECG AF screen: it ingests raw samples (ESP32 + AD8232, a recording, or a simulator), analyses 30 s strips with a deterministic rhythm algorithm (`backend/rhythm.py`), and reports possible AF, regular rhythm, inconclusive or poor recording, with a preliminary FHIR DiagnosticReport for possible AF.
 
-> **Status: research prototype, not a medical device.** On 288 windows from 24 MIT-BIH records the full pipeline scored 65.3% accuracy, 39.2% sensitivity, 70.9% specificity (`test_results/global_benchmark_report.json`). See the Status section of `README.md` before quoting any number.
+> **Status: research prototype, not a licensed medical device.** Not for monitoring or emergencies; it does not detect VT, VF or a heart attack. Measured numbers and their limits are in the Status section of `README.md`; the regulatory file is `docs/regulatory/`.
+
+> **Electrical safety:** power the ESP32/AD8232 from a battery only when electrodes are on a person. Never wire it to a laptop on its charger.
 
 ---
 
 ## 📂 Repository Structure
 
-When you clone this project, here is exactly what you are looking at:
+### 1. Backend (`/backend`)
+*   `main.py`: FastAPI server (REST + WebSocket). Keeps a rolling 30 s strip, analyses it every 5 s, writes a hash-chained audit log.
+*   `rhythm.py`: QRS detection, signal-quality gates, rate gates and the logistic AF score. Parameters in `rhythm_params.json` (fitted on half of CinC 2017, with provenance).
+*   `signal_processing.py`: display filters and the sample rate (`FS`).
+*   `ingestion.py`: Serial/USB, private MQTT (public brokers refused) or HTTP input.
+*   `ml_model.py`, `hctg_net_model.h5`: the retired Keras CNN, kept for comparison only; not used by the API.
 
-### 1. The Brain (`/backend`)
-*   `main.py`: The FastAPI server. This is the heart of the system that hosts all REST endpoints and WebSockets.
-*   `ml_model.py`: The **ArrhythmiaEngine**. It automatically loads the trained AI model weights and performs live inferences.
-*   `signal_processing.py`: Digital filters (baseline wander removal, powerline noise removal, Z-Score normalization) used to clean the raw ECG array before it reaches the AI.
-*   `ingestion.py`: Handles incoming data from Serial/USB (COM Ports), MQTT, or HTTP.
-*   `hctg_net_model.h5`: The trained Keras model (about 36k parameters: Conv1D plus three separable-conv blocks, global average pooling, one sigmoid output). It has no attention or transformer layers, despite the name. Exported from Google Colab.
+### 2. Dashboards
+*   `vanilla_demo.html`: zero-dependency page that connects to the backend WebSocket.
+*   `demo2.html`: seven test cases; each sends a seeded 30 s synthetic strip to `/api/predict` and checks the expected safe result.
+*   `/frontend`: React/Vite dashboard (needs Node.js).
+*   `faculty_demo.html`: scripted walkthrough with preset results; it never calls the backend and shows the old labels.
 
-### 2. The Face (`/vanilla_demo.html` & `/frontend`)
-*   `vanilla_demo.html`: **[Recommended for instantly viewing]** A zero-dependency, lightning-fast static HTML file. Double-click it to instantly connect to the backend WebSocket and visualize the live heartbeat data and AI predictions.
-*   `/frontend`: The primary React/Vite 3D dashboard. (Requires Node.js/NPM to run).
-*   `/frontend_runtime`: A backup copy of the frontend.
-
-### 3. The Simulators & Testing
-*   `fast_feeder.py`: A very lightweight script that pumps a perfect sine-wave into the backend via HTTP. Great for rapid local UI testing.
-*   `test_10cases_age_variety.py`: A robust test suite running 10 unique clinical scenarios through the AI engine to generate CSV/PNG accuracy reports.
-*   `realtime_detection_monitor.py`: A terminal UI script simulating live data streaming and printing FHIR Diagnostic reports to your console.
+### 3. Tests and evaluation
+*   `tests/`: pytest suite (rhythm safety, API, transport, audit, claims gate).
+*   `scripts/qrs_eval_mitdb.py`, `scripts/rhythm_fit_eval.py`: reproduce the MIT-BIH and CinC 2017 evaluations.
+*   `fast_feeder.py`: pumps a sine wave into `/api/ingest` for UI testing (expect "poor recording": a sine wave is not ECG).
 
 ---
 
 ## 🚀 5-Minute Quickstart
 
-If you just cloned this repo and want to see the AI running immediately, follow these 3 exact steps:
-
-### Step 1: Start the AI Backend Server
-You need Python installed (v3.10+ recommended).
-Open a terminal, navigate to the `backend/` folder, and start the FastAPI server:
+### Step 1: Start the backend
+Python 3.10+:
 ```bash
 cd backend
 pip install -r requirements.txt
-python -m uvicorn main:app --host 0.0.0.0 --port 8000
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
-*(You will see a message saying `ArrhythmiaEngine initialized` and that it loaded the Keras `hctg_net_model.h5` model).*
 
-### Step 2: Open the Dashboard
-You don't need any complex web servers. Simply locate `vanilla_demo.html` in the root folder and double-click it to open it in Chrome or Edge. It will instantly say:
-**`LIVE • connected to ArrhythmiaEngine`**
+### Step 2: Open a dashboard
+Open `demo2.html` (seeded test cases) or `vanilla_demo.html` (live stream) in Chrome or Edge.
 
-### Step 3: Stream Live Heartbeat Data
-Open a *second* terminal window in the root directory and start feeding the engine realistic heartbeat data using the built-in HTTP simulator:
-```bash
-python fast_feeder.py
-```
-*(As soon as this script is running, instantly check your browser! You will see the ECG graph dancing and the HCTG-Net classifying the rhythm live).*
+### Step 3: Stream data
+Connect the ESP32 (battery powered) or replay a recording; the backend reports a result once it has 30 s of signal.
 
 ---
 
@@ -65,8 +57,8 @@ If you are connecting an actual ESP32 sensor:
 2. The `ingestion.py` module handles the Serial baud rate (115200). 
 3. Run `python backend/serial_test.py` to confirm raw data is arriving cleanly before connecting the AI engine!
 
-## 🎓 Model Re-Training
-To train a new model from scratch, locate the Colab Notebooks saved in your Google Drive (e.g., `Untitled-1.ipynb` or `PulseAI_HCTG_Net_Colab.ipynb`). These scripts automatically download the MIT-BIH Arrhythmia Dataset, build the model, train it, and export a new `.h5` file which you can drop back into this `backend/` folder!
+## 🎓 Refitting the AF screen
+`python scripts/rhythm_fit_eval.py --data training2017 --fit` refits weights and thresholds on the CinC 2017 development half only and rewrites `backend/rhythm_params.json`. Re-score the held-out half and record the run before quoting any number (ADR-0001).
 
 ---
 
@@ -74,7 +66,7 @@ To train a new model from scratch, locate the Colab Notebooks saved in your Goog
 **Attention AI Assistants (Gemini/Claude/ChatGPT, etc):**
 If the user tells you to "check MASTER.md and start my project", execute the following tasks sequentially:
 1. Verify `requirements.txt` is installed in the local environment. If not, run `pip install -r backend/requirements.txt`.
-2. Launch the `fastapi` backend server by running `python -m uvicorn main:app --host 0.0.0.0 --port 8000` from the `backend/` directory in a background process.
-3. Once the server is live and the ArrhythmiaEngine model is loaded, launch the `vanilla_demo.html` in the user's default browser by running `Start-Process "vanilla_demo.html"` (on Windows) or equivalent.
-4. Launch the local heartbeat simulation by running `python fast_feeder.py` in the background so data is flowing into the UI automatically.
+2. Launch the backend with `python -m uvicorn main:app --host 127.0.0.1 --port 8000` from the `backend/` directory in a background process.
+3. Once `/health` answers, open `demo2.html` in the user's default browser (`Start-Process "demo2.html"` on Windows) and run the seven test cases.
+4. For a live view, open `vanilla_demo.html` and stream from the ESP32 (battery powered) or a recording.
 5. Notify the user the system is fully alive!

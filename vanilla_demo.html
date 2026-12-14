@@ -153,14 +153,15 @@
                 chart.update();
             }
 
-            if (data.prediction) {
-                const isArrhythmia = data.prediction.is_arrhythmia;
-                const classText = data.prediction.classification;
-                const conf = (data.prediction.confidence * 100).toFixed(1) + "%";
-                
-                document.getElementById('classification').innerText = classText || "Normal Sinus";
-                document.getElementById('classification').className = "report-val " + (isArrhythmia ? "danger" : "success");
-                document.getElementById('confidence').innerText = "Score (uncalibrated, " + (data.prediction.confidence_source || "unknown") + "): " + conf + " | Model: " + (data.prediction.model_used || "Unknown");
+            // "prediction" messages carry the result at the top level; "snapshot" nests it.
+            const pred = data.type === 'prediction' ? data : data.prediction;
+            if (pred && pred.category) {
+                const isArrhythmia = pred.category === 'POSSIBLE_AF';  // flagged for clinician review
+                const score = (typeof pred.confidence === 'number') ? pred.confidence.toFixed(2) : "none";
+
+                document.getElementById('classification').innerText = pred.classification;
+                document.getElementById('classification').className = "report-val " + (isArrhythmia ? "danger" : (pred.category === 'REGULAR_NO_AF' ? "success" : ""));
+                document.getElementById('confidence').innerText = "AF score (uncalibrated, not a probability): " + score + " | " + (pred.algorithm || "") + " | " + (pred.advisory || "");
                 
                 chart.data.datasets[0].borderColor = isArrhythmia ? '#f85149' : '#3fb950';
 
@@ -174,8 +175,9 @@
                 }
             }
 
-            if (data.diagnostic) {
-                document.getElementById('fhir-text').innerText = JSON.stringify(data.diagnostic, null, 2);
+            const report = data.fhir_report || data.diagnostic;
+            if (report) {
+                document.getElementById('fhir-text').innerText = JSON.stringify(report, null, 2);
             }
         }
 
@@ -187,7 +189,7 @@
             const ws = new WebSocket('ws://localhost:8000/ws');
 
             ws.onopen = () => {
-                statusBadge.innerText = 'LIVE \u2022 connected to ArrhythmiaEngine';
+                statusBadge.innerText = 'LIVE \u2022 connected to PulseAI backend';
                 statusBadge.className = 'status-badge live';
             };
 

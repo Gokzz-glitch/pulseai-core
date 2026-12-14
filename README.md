@@ -1,121 +1,141 @@
 # PulseAI
 
-Single-lead ECG rhythm triage: an ESP32 + AD8232 front end (or a simulator) streams
-samples to a FastAPI backend, which filters them, flags windows that look like atrial
-fibrillation or another irregular rhythm, and pushes results and a preliminary FHIR R4
-DiagnosticReport to a React dashboard over a WebSocket.
+Single-lead ECG AF screening: an ESP32 + AD8232 front end (or a recording) sends
+samples to a FastAPI backend, which analyses 30 s strips and reports **possible
+atrial fibrillation, regular rhythm, inconclusive or poor recording** to a React
+dashboard over a WebSocket, with a preliminary FHIR R4 DiagnosticReport for
+possible AF.
 
 ## Status (read before quoting a number)
 
-**Research prototype. Not a medical device, not clinically validated, not certified.**
+**Research prototype. Not a licensed medical device (not CDSCO-licensed, not
+FDA-cleared, not CE-marked) and not clinically validated.** Every result says a
+clinician must review it.
 
 | Measurement | Result | Source |
 |---|---|---|
-| CNN alone, 10 held-out MIT-BIH records (100–109), 14,000 windows | AUC 0.355 (below chance); at the best threshold (0.69, picked on these same records): recall 20.0%, specificity 87.3%, F1 0.18, balanced accuracy 53.6% | `test_results/training_mitbih_realtime_report.json` | <!-- claims-ok -->
-| CNN on its training records, same run | accuracy 95.5%, AUC 0.985 | same file: this is fit, not performance | <!-- claims-ok -->
-| Full pipeline, 288 windows from the first 24 MIT-BIH records, arrhythmia vs normal | accuracy 65.3%, sensitivity 39.2%, specificity 70.9%, precision 22.5% (TP 20, FN 31, FP 69, TN 168) | `test_results/global_benchmark_report.json`, 29 Mar 2026 |
-| Same script, earlier run | accuracy 69.8%, sensitivity 37.0%, specificity 80.0% | `docs/medical_grade_evaluation_report_2026-03-28.md` (that run's JSON was overwritten) |
-| Strict scenario evaluation | critical pass rate 33.3%; 6 critical failures, including VF, STEMI and complete heart block | `test_results/medical_grade_full_eval_20260329_191758.json` |
-| 10 synthetic cases, seed 42 | 70% (7/10) | `python test_10cases_age_variety.py` |
-| Robustness suite (noise, wander, mains hum, leads-off) | 5/5 | `python test_robustness_artifacts.py` (CI) |
-| Inference latency per window | p50 64 ms, p95 81 ms (480 windows; machine not recorded) | `test_results/latency_benchmark_report.json` |
+| QRS detection, MIT-BIH Arrhythmia DB, 44 non-paced records, 100,733 beats, beat-by-beat at 150 ms | sensitivity 0.9939, positive predictivity 0.9853 (DS2 half: 0.999 / 0.997) | `test_results/qrs_eval_mitdb.json` |
+| AF screen, PhysioNet/CinC 2017 held-out half, 4,229 records, thresholds frozen on the other half | AF sensitivity when classified 0.965 [95% CI 0.933-0.982] (222/230); specificity vs normal when classified 0.977 [0.969-0.983] (1767/1808) | `test_results/rhythm_eval_cinc2017.json` | <!-- claims-ok -->
+| Same, counting every record | 60.2% of AF records called AF, 37.7% inconclusive or poor (69 of them over 120 bpm, by design); 1.6% of normal and 7.3% of "other rhythm" records flagged as possible AF; 75.9% of noisy records reported as poor recording | same file |
+| Previous CNN pipeline, for comparison | CNN AUC 0.355 on held-out MIT-BIH records; full pipeline sensitivity 39.2% | `test_results/training_mitbih_realtime_report.json`, `test_results/global_benchmark_report.json` |
 
-Read these as: the CNN does not generalise to patients it has not seen, and the full
-pipeline misses most arrhythmia windows while raising many false flags. 14 of the 24
-benchmark records were training records (training used every MIT-BIH record except
-100–109), so the 65.3% is optimistic.
+Limits of these numbers: CinC 2017 strips come from AliveCor hand-held devices and
+are labelled by dataset annotators, not by a 12-lead read. **Nothing is measured on
+AD8232 chest-lead recordings, on an Indian population, or prospectively.** The QRS
+test is EC57-style, not an ANSI/AAMI EC57 conformance claim. The held-out half was
+scored three times during development; every run is recorded in the report.
 
-Older copies of this repo claimed ">85% accuracy". <!-- claims-ok -->
-The only numbers that high are training-set fit and 10-case synthetic runs re-scored
-after repeated threshold tuning on those same 10 cases.
+## Intended use
 
-## What the model actually is
+A spot-check AF screen for adults, reviewed by a clinician. It does **not** monitor,
+raise alarms, work in emergencies, or detect VT, VF, heart block, ST changes or a
+heart attack, and it is not evaluated for children or people with pacemakers or
+implanted defibrillators. A "possible AF" result needs a 12-lead ECG to confirm.
+Provisional classification (our analysis, not a regulator's): India Class B by the
+CDSCO software list analogues, EU MDR IIa, closest US regulation 21 CFR 870.2345.
+Details, sources and gaps: [`docs/regulatory/`](docs/regulatory/README.md) and
+[ADR-0001](docs/adr/0001-strip-analysis-and-standards-readiness.md).
 
-- `hctg_net_model.h5` is a small Keras 1-D CNN: about 36k parameters (Conv1D, three
-  separable-conv blocks, global average pooling, dense layers) with **one sigmoid
-  output: "this 2 s window contains a non-normal beat"** (any MIT-BIH beat symbol
-  outside N, L, R, e, j, /; see `scripts/train_realtime_mitbih_model.py`). It has no
-  attention or transformer layers, despite the name.
-- **Known defect, not fixed here:** `backend/ml_model.py` reports a positive from that
-  output as "Atrial Fibrillation (AFib)". Most positives are PVCs or other ectopic beats,
-  not AF. Fixing the label changes which calls pass the safety gates, so it needs a
-  measured re-run (TensorFlow plus MIT-BIH) and is left for its own change. FHIR reports
-  no longer attach an AF SNOMED code.
-- Everything else is rules in `backend/ml_model.py`: heart rate, RR variability, a
-  "subtle anomaly" score, consensus gates and safety floors. "Other Arrhythmia" and the
-  review classes come only from these rules.
-- When TensorFlow is missing (as in CI) the backend runs the rules alone.
+> **Electrical safety: battery power only.** The AD8232 module and ESP32 are not
+> designed or tested to IEC 60601-1. Never attach electrodes to a person while the
+> board is wired to a laptop on its charger or any other mains-powered equipment.
 
-## Scores are not probabilities
+## How it works
 
-Every prediction carries `confidence`, `confidence_source` and `confidence_calibrated`:
+`backend/rhythm.py` (`pulseai-rhythm-1.0.0`) is deterministic and explainable:
+50/60 Hz notch and 0.5-40 Hz band-pass; QRS detection on a Pan-Tompkins-style
+envelope with search-back; signal-quality gates (flat, saturated, kurtosis, QRS
+power, beat template correlation); rate gates (AF only at 50-120 bpm, regular only
+at 50-100 bpm); then a 7-feature logistic score of RR irregularity and P-wave-region
+consistency. Weights and thresholds live in `backend/rhythm_params.json` with their
+provenance.
 
-- `rule`: a hand-set constant or formula from the heuristics (for example 0.72 for a
-  poor-signal window). Not a probability.
-- `model_output`: the CNN's sigmoid output. Not calibrated: no reliability curve or
-  expected calibration error has been measured.
-- `remote_unverified`: returned by the optional `COLAB_INFERENCE_URL` endpoint.
-- `confidence_calibrated` is always `false` today.
+- The score is **uncalibrated, not a probability**; the dashboard and FHIR report
+  say so (`confidence_calibrated: false`).
+- Leads-off clears the live strip; samples during leads-off are dropped.
+- The old Keras CNN (`backend/ml_model.py`, `hctg_net_model.h5`) is kept for
+  comparison only and is not used by the API. Remote (Colab) inference is gone.
+- Firebase, if configured, receives only pseudonymous summaries, never raw ECG,
+  and never raises alerts.
+- `demo2.html` runs seven seeded 30 s synthetic strips through `/api/predict` and
+  checks each against the expected safe result; `vanilla_demo.html` shows the live
+  stream. `faculty_demo.html` is a scripted walkthrough with preset results and the
+  old labels; it never calls the backend.
 
-The dashboard labels the number "Score (uncalibrated)" and shows its source. FHIR
-reports are `status: "preliminary"` and carry `confidence-calibrated: false` and
-`confidence-source` extensions. The "saliency window" is a rule-based segment, not
-Grad-CAM. Conclusions are sent as text, with no SNOMED code.
+## Demo (offline, one command)
 
-## What it does not do
+```bash
+bash scripts/demo/run_demo.sh            # build, start, replay 4 public recordings in Chromium, record, stop
+KEEP=1 bash scripts/demo/run_demo.sh     # same, then leave the dashboard up on http://localhost:8080
+```
 
-- No federated learning: raw ECG goes to the backend you run, and to Colab or Firebase
-  only if you configure them.
-- No ABDM or ABHA integration. The "ABHA push" button is disabled.
-- No DPDP, ABDM, ISO 27001 or medical-device certification or audit.
-- `faculty_demo.html` is a scripted walkthrough: its results are preset in the browser
-  and it never calls the model. `demo2.html` and `vanilla_demo.html` call the backend.
+The dashboard's **Replay a public recording** panel streams one of 8 PhysioNet/CinC
+2017 held-out strips through the same buffer and analysis as the sensor, and shows
+the dataset label beside the screen result (ADR-0002). The 8 strips show behaviour,
+not accuracy. Judge pack: [`docs/mvp/`](docs/mvp/JUDGE_README.md) (metrics card,
+30 s and 3 min demo script, offline fallback).
 
 ## Run it
 
-Backend and dashboard with Docker (Python 3.10.11 image, Vite build served by Nginx):
+The local Compose defaults are intended for synthetic data. With an API key enabled,
+the dashboard needs an authenticated gateway that injects the key into API calls
+and WebSocket upgrades. Keep secrets out of VITE variables.
+
+For a private research rehearsal, supply a private PULSEAI_API_KEY, a separate
+PULSEAI_ID_KEY, and a PULSEAI_GATEWAY_ORIGIN such as https://research.invalid
+with no trailing slash. Check the merged configuration without displaying secrets.
+
+    docker compose -f docker-compose.prod.yml -f compose.research.yaml config --quiet
+
+The research overlay disables file uploads, identifiable logs and Firebase. Configure
+the gateway to authenticate each viewer, strip incoming X-API-Key headers, inject
+the server key on /api and /ws, and route the remaining paths to the frontend.
+The shared live buffer assumes one isolated session per instance. Keep the API
+bound to loopback. No gateway or external login service is provisioned by Compose.
 
 ```bash
-cp .env.example .env            # optional: COLAB_INFERENCE_URL, API key
+cp .env.example .env            # set independent random PULSEAI_API_KEY and PULSEAI_ID_KEY (32+ characters each) and PULSEAI_GATEWAY_ORIGIN (HTTPS origin, no slash)
 docker compose -f docker-compose.prod.yml up --build -d
-curl http://localhost:8000/health   # backend
-# dashboard: http://localhost:8080
+curl http://localhost:8000/health   # backend (bound to 127.0.0.1)
+# use an authenticated HTTPS gateway for the dashboard and API
 docker compose -f docker-compose.prod.yml down
 ```
 
-Windows: `./scripts/start-prod.ps1` does the same. The backend needs Python 3.10 for
-TensorFlow. `vanilla_demo.html` is a zero-dependency page that connects to the backend
-WebSocket. `MASTER.md` covers the repository layout and ESP32 wiring.
+Analyse a strip directly:
+
+```bash
+curl -X POST http://localhost:8000/api/predict -H 'Content-Type: application/json' \
+  -H "X-API-Key: $PULSEAI_API_KEY" -d '{"ecg_window": [/* >= 10 s of samples */], "fs": 500}'
+```
+
+MQTT: run your own broker. Public test brokers are refused; any broker that is not
+on the same machine needs `PULSEAI_MQTT_TLS=1` and a username (see `.env.example`).
+The firmware (`hardware/AD8232_ESP32_MQTT.ino`) has TLS and credential placeholders;
+those changes are not yet compiled or tested on hardware. With
+`PULSEAI_DEPLOYMENT_ENV=production` the backend refuses to start without an API key,
+with a CORS wildcard, or with unsafe MQTT settings.
 
 ## Tests and CI
 
 ```bash
-pip install numpy==1.26.4 scipy==1.13.1 "pandas<3" matplotlib
-python test_robustness_artifacts.py      # 5 checks, must report 100%
-python test_10cases_age_variety.py       # seeded (default 42): 70% (7/10); cases 4, 8, 10 fail
-PULSEAI_TEST_SEED=7 python test_10cases_age_variety.py   # another seed (7 gives 60%)
-python test_confidence_labels.py         # every score carries its source; FHIR stays preliminary
-python scripts/check_claims.py           # fails on unsupported accuracy or compliance claims
+pip install -r requirements-ci.txt
+python -m pytest -q tests                 # rhythm safety, API, transport, audit, claims gate
+python scripts/check_claims.py            # blocks accuracy, regulatory, compliance and VT/VF claims
+python scripts/regulatory/trace.py        # requirement -> test -> hazard links
 ```
 
-Both test scripts seed their synthetic signals and print the seed. Each case draws from
-its own generator derived from the seed and the case number.
+GitHub Actions runs three jobs on every push: `checks` (compile, claims gate,
+traceability), `tests` (pytest) and `sbom` (CycloneDX). `docker-ci.yml` runs only
+when triggered by hand.
 
-GitHub Actions runs a compile check, the claims check, the confidence-label test and
-the robustness suite on every push. That runs the rules-only path: the TensorFlow/Firebase/MQTT backend needs Python
-3.10 and credentials and is not covered. `docker-ci.yml` runs only when triggered by hand.
+Reproduce the evaluations (needs `wfdb`; datasets from PhysioNet, ODC-By 1.0):
 
-MIT-BIH benchmarks need the dataset: `python scripts/fetch_mitdb.py` downloads it from
-PhysioNet into `mit-bih-arrhythmia-database-1.0.0/`.
-
-## Next step to a defensible number
-
-Decide what the model is for, label it honestly, then evaluate on patients it never
-saw. For AF: train and test on PhysioNet/CinC 2017 (single-lead AF, 8,528 recordings)
-with a split by recording and the threshold fixed before testing; for "abnormal beat":
-use MIT-BIH with the standard inter-patient split (DS1/DS2). Report sensitivity,
-specificity, F1 and a reliability curve before any accuracy claim goes back into a
-README or a slide.
+```bash
+python scripts/fetch_mitdb.py                                   # MIT-BIH into mit-bih-arrhythmia-database-1.0.0/
+python scripts/qrs_eval_mitdb.py --db mit-bih-arrhythmia-database-1.0.0
+python scripts/rhythm_fit_eval.py --data training2017           # CinC 2017 training set; scores the held-out half
+python scripts/rhythm_fit_eval.py --data training2017 --fit     # refits on the development half only
+```
 
 ## Clean copy notes
 
@@ -128,11 +148,14 @@ unchanged.
   `backend/hctg_net_model.h5` is an identical copy.
 - `test_results/` keeps the JSON/HTML/CSV reports; the PNG plots are regenerated by the
   scripts, so the HTML report shows no images until you re-run them.
-- `docs/` holds earlier plans and evaluation reports. The "clinical grade" and "medical <!-- claims-ok -->
-  grade" titles there name the gates being tested against; every one of those reports
-  records a FAIL.
+- `docs/` holds earlier plans and evaluation reports of the old CNN pipeline. The <!-- claims-ok -->
+  "clinical grade" and "medical grade" titles there name the gates being tested <!-- claims-ok -->
+  against; every one of those reports records a FAIL. `docs/regulatory/` and
+  `docs/adr/` are current.
 - `python scripts/sdg_impact_report.py` regenerates the SDG alignment notes in `docs/`.
 
 ## Licence
 
 Proprietary, all rights reserved. See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md).
+
+On an isolated research instance set PULSEAI_ALLOW_UPLOAD=1 and a private PULSEAI_API_KEY. Keep the key on the server behind an authenticated gateway. In production set HTTPS browser origins and have the gateway replace X-API-Key on HTTP and WebSocket upgrades. Query credentials are refused in production. Do not publish a browser bundle containing a secret. Use synthetic data. CSV/TXT files are capped at 1 MB and 30–120 seconds. The audit includes a short file digest, rate, length, format and category. No device-specific performance has been measured.
