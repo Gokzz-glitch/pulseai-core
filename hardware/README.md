@@ -99,6 +99,16 @@ but a reversal must occur at a triangle endpoint. A repeated interior bounce
 fails even when the total count is exact. The longest interval between valid samples, including initial and trailing silence,
 must be shorter than serial_timeout_ms (default 1000 ms, matching the receiver).
 The decision uses the unrounded interval. Check passed for the overall decision.
+Each valid frame at zero-based position i must also arrive in its nominal
+interval from i/rate to (i+1)/rate seconds after capture starts, with
+one extra sample period of tolerance on either side by default. This is a
+conservative bench policy, not a measured property of the board. A known
+host scheduling budget can be specified with --tolerance-ms before testing.
+Use a finite, nonnegative number below the configured silence timeout.
+Record the budget together with outside_timing_window, max_early_ms and
+max_late_ms. These describe host receipt times. USB batching or host stalls
+can fail this check even if the board sampled regularly. Investigate failures
+independently before changing the budget.
 exact_count_and_framing alone does not establish timely delivery.
 An exact repeated cycle can mask a whole-cycle loss or a buffered burst. A clean count is
 a smoke test only. USB buffering can obscure jitter. Clock drift, losses,

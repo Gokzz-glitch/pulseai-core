@@ -109,3 +109,56 @@ class TestObservation(unittest.TestCase):
         r = observe(s, 1, 4, lambda: s.t, timeout_ms=300)
         self.assertTrue(r['within_timeout'])
         self.assertFalse(r['passed'])
+
+
+class TestHostCadence(unittest.TestCase):
+    def capture(self, times, seconds=1, rate=500, **opts):
+        class Scheduled:
+            clock = 1000.0
+            def read_until(self, *_):
+                i, offset = next(schedule, (0, seconds))
+                self.clock = 1000.0 + offset
+                phase = i % 500
+                return f"{1800+min(phase,500-phase)}\n".encode()
+        schedule = iter(enumerate(times))
+        stream = Scheduled()
+        return observe(stream, seconds, rate, lambda: stream.clock, **opts)
+
+    def test_default_timeout_cannot_mask_front_loaded_samples(self):
+        r = self.capture((i+1)/10000 for i in range(500))
+        self.assertTrue(r['within_timeout'] and r['exact_count_and_framing'])
+        self.assertEqual(r['max_early_ms'], 948)
+        self.assertFalse(r['passed'])
+
+    def test_delayed_burst_fails_despite_nominal_average(self):
+        r = self.capture(.94+(i+1)/10000 for i in range(500))
+        self.assertEqual(r['observed_hz'], 500)
+        self.assertGreater(r['max_late_ms'], 930)
+        self.assertFalse(r['passed'])
+
+    def test_local_stall_then_catch_up(self):
+        r = self.capture(max(.6,t) if .4<t<.6 else t for t in
+                         ((i+.5)/500 for i in range(500)))
+        self.assertTrue(r['exact_count_and_framing'] and r['within_timeout'])
+        self.assertGreater(r['outside_timing_window'], 90)
+        self.assertFalse(r['passed'])
+
+    def test_configured_tolerance_and_equality(self):
+        times = [.375,.45,.65,.85]
+        self.assertTrue(self.capture(times, rate=4, tolerance_ms=125)['passed'])
+        self.assertFalse(self.capture(times, rate=4, tolerance_ms=124.99999)['passed'])
+        self.assertTrue(self.capture([0,.25,.5,.75], rate=4, tolerance_ms=0)['passed'])
+
+    def test_nominal_minute(self):
+        r = self.capture(((i+.5)/500 for i in range(30000)), seconds=60)
+        self.assertTrue(r['passed'])
+        self.assertEqual(r['outside_timing_window'], 0)
+        self.assertEqual(r['tolerance_ms'], 2)
+
+    def test_period_derived_from_profile(self):
+        self.assertEqual(self.capture([.1,.3,.6,.8], rate=4)['tolerance_ms'], 250)
+
+    def test_invalid_tolerance_rejected(self):
+        for x in (-1,1000,float('nan'),float('inf')):
+            with self.assertRaises(ValueError):
+                self.capture([],tolerance_ms=x)
