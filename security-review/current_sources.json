@@ -1,0 +1,23 @@
+{
+  ".gitignore": "6485df09683ea7639955b9f691f8e5102147a915cd2828d0dcadf6128b61507f",
+  "backend/audit_log.py": "89b5dbbf9b6b83c241865d1aac67aebcf11bbd3503567077f29c811a5f012739",
+  "backend/firebase_service.py": "8bc9596474d646cc0b1fc350a9ee38a2ad8d09d2dd0e5be357bb7ba2db8e671d",
+  "backend/ingestion.py": "b3c8cb24254432d7762831034f194ce4ffbeb013c51502c38e277640bb56c93d",
+  "backend/main.py": "7bf1e58a562980d2e53558666f8befba326fa4267dbd44749a3a81b1fd21b498",
+  "backend/upload_parse.py": "a6cced293d636459027dffaaa116c2d40d85df8e8c524d7ef9dbcc81f17ac0a8",
+  "compose.research.yaml": "683f1fe59c0b8c14eb0305ead397b8be8c5b2892123b8bde9fac96e93ddcb967",
+  "docker-compose.prod.yml": "d094233d0af55f51af920bc726de1ed9c2290c5acaeb22f5a0bfbd8d99888fe2",
+  "frontend/.dockerignore": "dbfd31903e3eeeb8d02b2ac557539b71af668c5365b2345cb69e014d3005a470",
+  "frontend/Dockerfile": "4b1d64c2adc2eca16d88418fb3c18c4b050e613c576ce49fb67097ef2fe97051",
+  "frontend/src/App.tsx": "e2790c618ae49ccf233c087aa903d6e03c8c2e03756b72bc16f24455f4b2329a",
+  "frontend_runtime/.dockerignore": "fe6f57cd77b71b5fc2419528cef9bb7a902d0a7bc869165ed1829cac3d4ab625",
+  "frontend_runtime/Dockerfile": "1b7ec012dde835e068ab1637cd128f49f62f8fef5cdbfc89b6329c1f7a1db997",
+  "frontend_runtime/src/App.tsx": "a524320e0bb3e7f00c4599bd1466178273a7eb3640743cd850be3b5401e042b5",
+  "hardware/AD8232_ESP32_MQTT.ino": "60f739d7606ac7f8249198ad4d9a4309057b43e0c86a94e0dbe1158daf96f0ea",
+  "hardware/check_usb.py": "bf77349712a00f9c19fa2b06f2cda2f9b59267357b289083532735c719200265",
+  "hardware/firmware_profile.example.json": "385fe1029bdfec9ea8f997b0575460e1b3a26d567857880eb01c5c381030d923",
+  "hardware/firmware_profile.py": "54c02e6f6fae9ac546b5610210e6f658c5d9465b47948c385621928add6a5074",
+  "hardware/test_usb.py": "f49fe8ea02562313d855a278f5352e5dccb8a015b35b6fb48f322e79712184c5",
+  "scripts/demo/replay_gateway.py": "1e6b682819fddc32cd5fabad3c826bfd69b49f7c1ff45ac0fb3205cc9b6e640d",
+  "tests/test_shared_view.py": "91a73873bcb26220dd880b1d17c9d6a74f34810dfcd3b9a86a1678983b0cd9ea"
+}

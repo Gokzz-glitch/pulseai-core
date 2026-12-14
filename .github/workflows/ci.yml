@@ -24,6 +24,8 @@ jobs:
           python-version: "3.12"
       - name: Compile check
         run: python -m compileall -q backend scripts tests
+      - name: Check reviewed source and private deployment settings
+        run: python -I -B security-review/current_checks.py
       - name: Claims gate (accuracy, regulatory, compliance, VT/VF claims)
         run: python scripts/check_claims.py
       - name: Requirements and hazard traceability (ADR-0001)
