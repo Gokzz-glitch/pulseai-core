@@ -30,7 +30,7 @@ RUN python -m pip check && python -m pip uninstall -y pip
 
 # Only the checked application and installed packages cross the build boundary.
 FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b AS runtime
-RUN mkdir -p /runtime && apk add --root /runtime --initdb --no-cache --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories python-3.12 ca-certificates-bundle wolfi-baselayout libstdc++ libgomp && ln -sf python3.12 /runtime/usr/bin/python
+RUN mkdir -p /runtime && apk add --no-commit-hooks --root /runtime --initdb --no-cache --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories python-3.12 ca-certificates-bundle wolfi-baselayout libstdc++ libgomp && ldconfig -r /runtime && test -s /runtime/etc/ld.so.cache && ln -sf python3.12 /runtime/usr/bin/python
 FROM scratch
 COPY --from=runtime /runtime/ /
 ENV PATH=/usr/local/bin:/usr/bin:/bin
