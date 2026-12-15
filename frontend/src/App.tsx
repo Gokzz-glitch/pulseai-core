@@ -458,7 +458,11 @@ function App() {
         return;
       }
       const body = await response.json();
-      resetStrip('Awaiting ECG stream...');
+      if (!Number.isSafeInteger(body.stream_revision)) {
+        setSourceError('Source revision unavailable. Waiting for stream confirmation.');
+        return;
+      }
+      if (!acceptWindow(body.stream_revision)) return;
       setDataSource(body.new_source || source);
     } catch {
       setSourceError('Could not switch source. Check the server connection and try again.');

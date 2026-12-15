@@ -467,7 +467,8 @@ async def set_source(source: str, x_api_key: Optional[str] = Header(default=None
     reset_window()
     state.leads_off = False
     state.transition_until = 0.0
-    return {"status": "success", "new_source": ingestor.active_source}
+    return {"status": "success", "new_source": ingestor.active_source,
+            "stream_revision": state.stream_revision}
 
 @app.post("/api/config/wireless")
 async def set_wireless_config(config: WirelessConfig, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):

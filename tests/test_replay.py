@@ -85,9 +85,15 @@ def test_switching_source_stops_a_replay(monkeypatch):
     from device_config import Bench
     monkeypatch.setattr(main.ingestor, "bench", Bench("COM42", 230400, 500, "", None))
     with TestClient(main.app) as c:
-        assert c.post("/api/replay/start", params={"record": "A08144", "speed": 1}).status_code == 200
-        assert c.post("/api/source", params={"source": "SERIAL"}).status_code == 200
-        assert c.get("/health").json()["replay"]["status"] == "stopped"
+        replay_response = c.post("/api/replay/start", params={"record": "A08144", "speed": 1})
+        assert replay_response.status_code == 200
+        switched = c.post("/api/source", params={"source": "SERIAL"})
+        assert switched.status_code == 200
+        health = c.get("/health").json()
+        assert health["replay"]["status"] == "stopped"
+        assert switched.json()["new_source"] == "SERIAL"
+        assert switched.json()["stream_revision"] == health["stream_revision"]
+        assert health["stream_revision"] > replay_response.json()["stream_revision"]
 
 
 def test_rhythm_version_matches_pack():

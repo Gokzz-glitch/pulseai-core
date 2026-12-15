@@ -8,13 +8,14 @@ const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const pollBody = source.split('const pollHealthAndStrip = async () => {')[1].split('\n    };')[0]
   .replace('(source: unknown): source is string', 'source');
+const replayBody = source.split('const startReplay = async (name: string) => {')[1].split('\n  };')[0];
 const switchBody = source.split('const handleSourceChange = async (source: string) => {')[1].split('\n  };')[0];
 
-function harness(health = {}, response = { ok: true, json: async () => ({ new_source: 'HTTP' }) }, ecg = {}) {
+function harness(health = {}, response = { ok: true, json: async () => ({ new_source: 'HTTP', stream_revision: 3 }) }, ecg = {}) {
   const state = { dataSource: 'SERIAL', sourceError: '', sourceBusy: false };
   const setters = Object.fromEntries([
     'UploadEnabled', 'SampleRate', 'AvailableSources', 'LeadsOff', 'Diagnostic',
-    'LastPrediction', 'DataSource', 'SourceError', 'SourceBusy',
+    'LastPrediction', 'DataSource', 'SourceError', 'SourceBusy', 'Replay',
   ].map(name => [`set${name}`, value => { state[name[0].toLowerCase() + name.slice(1)] = value; }]));
   const calls = [];
   const pollEpoch = { current: 0 };
@@ -29,7 +30,7 @@ function harness(health = {}, response = { ok: true, json: async () => ({ new_so
   const bindings = {
     pollEpoch, resetStrip, usbRef: { current: 'inactive' },
     applyUsb: value => { state.usb = value; },
-    acceptWindow: revision => acceptWindow(revision, streamRef, resetStrip, () => {}, () => {}),
+    acceptWindow: revision => acceptWindow(revision, streamRef, resetStrip, setters.setReplay, () => {}),
     ...setters, BACKEND: 'http://synthetic.invalid', apiHeaders: () => ({}),
     enqueueEcgSnapshot: data => { state.samples = data; },
     fetch: async url => {
@@ -37,6 +38,7 @@ function harness(health = {}, response = { ok: true, json: async () => ({ new_so
       if (url.endsWith('/api/health')) return { ok: true, json: async () => ({ stream_revision: 1, usb_revision: 1, ...health }) };
       if (url.endsWith('/api/ecg')) return { ok: true, json: async () => ({ stream_revision: 1, usb_revision: 1, data: [], ...ecg }) };
       if (url.endsWith('/api/diagnostic')) return { json: async () => ({}) };
+      if (typeof response === 'function') return response(url);
       if (response instanceof Error) throw response;
       return response;
     },
@@ -45,7 +47,11 @@ function harness(health = {}, response = { ok: true, json: async () => ({ new_so
     const values = { ...bindings, ...extra };
     return new AsyncFunction(...Object.keys(values), body)(...Object.values(values));
   };
-  return { state, calls, poll: () => execute(pollBody), switch: value => execute(switchBody, { source: value }) };
+  const replay = () => execute(replayBody, {
+    name: 'sample', replaySpeed: 1, ecgJitterQueueRef: { current: [] },
+    setEcgData: data => { state.samples = data; },
+  });
+  return { state, calls, replay, poll: () => execute(pollBody), switch: value => execute(switchBody, { source: value }) };
 }
 
 test('health uses the reported numeric sample rate and configured source list', async () => {
@@ -137,4 +143,48 @@ test('a source switch clears the previous strip', async () => {
   await h.switch('HTTP');
   assert.deepEqual(h.state.samples, []);
   assert.equal(h.state.dataSource, 'HTTP');
+});
+
+for (const first of ['live', 'replay']) {
+  test('newer live selection wins when ' + first + ' completes first', async () => {
+    let finishReplay, finishLive;
+    const h = harness({ stream_revision: 3, active_source: 'HTTP' }, url =>
+      new Promise(resolve => {
+        if (url.includes('/replay/start')) finishReplay = resolve;
+        else finishLive = resolve;
+      }), { stream_revision: 3, data: [41] });
+    const pendingReplay = h.replay();
+    const pendingLive = h.switch('HTTP');
+    const replay = async () => {
+      finishReplay({ ok: true, json: async () => ({ stream_revision: 2, record: 'sample' }) });
+      await pendingReplay;
+    };
+    if (first === 'replay') await replay();
+    finishLive({ ok: true, json: async () => ({ stream_revision: 3, new_source: 'HTTP' }) });
+    await pendingLive;
+    assert.equal(h.state.replay, null);
+    if (first === 'live') await replay();
+    assert.equal(h.state.dataSource, 'HTTP');
+    assert.equal(h.state.replay, null);
+    await h.poll();
+    assert.deepEqual(h.state.samples, [41]);
+  });
+}
+
+test('stale live acknowledgement cannot replace newer replay', async () => {
+  const h = harness({}, async url => ({ ok: true, json: async () =>
+    url.includes('/replay/start') ? { stream_revision: 4, record: 'sample' }
+      : { stream_revision: 3, new_source: 'HTTP' } }));
+  await h.replay();
+  await h.switch('HTTP');
+  assert.equal(h.state.dataSource, 'REPLAY');
+  assert.equal(h.state.replay.record, 'sample');
+  assert.equal(h.state.sourceBusy, false);
+});
+
+test('missing source revision cannot confirm a live switch', async () => {
+  const h = harness({}, { ok: true, json: async () => ({ new_source: 'HTTP' }) });
+  await h.switch('HTTP');
+  assert.equal(h.state.dataSource, 'SERIAL');
+  assert.match(h.state.sourceError, /revision/);
 });
