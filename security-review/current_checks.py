@@ -27,13 +27,15 @@ def pinned(name, expected):
 
 def load_review():
     previous = pinned("pulse_checks.py", "9a9cd50abe45972d4175c792c2de3b0675b4fc1cdd842e93f2382ffb341aed52")
-    manifest = pinned("current_sources.json", "061a790b294255ee5062186a7af71617fb950f5139d42706e3948648734bf764")
+    manifest = pinned("current_sources.json", "329d447f8396bc78a1064fa0dde4d875400705ad8f4db98bcccb7156a5270f88")
     review = ModuleType("historical_checks")
     review.__file__ = str(HERE / "pulse_checks.py")
     exec(compile(previous, review.__file__, "exec"), review.__dict__)
     sources = json.loads(manifest)
     if set(sources) != set(review.SOURCES) | {
-        "backend/ingestion.py", "tests/test_shared_view.py", "hardware/test_usb.py"
+        "backend/ingestion.py", "tests/test_shared_view.py", "hardware/test_usb.py",
+        "frontend_runtime/tests/viewer.cjs", "frontend_runtime/index.html",
+        "frontend_runtime/src/index.css", "frontend_runtime/nginx.conf"
     }:
         raise ValueError("Source set changed")
     review.SOURCES = sources
