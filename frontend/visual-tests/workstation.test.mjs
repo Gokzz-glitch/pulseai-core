@@ -10,20 +10,32 @@ const pollBody = source.split('const pollHealthAndStrip = async () => {')[1].spl
   .replace('(source: unknown): source is string', 'source');
 const switchBody = source.split('const handleSourceChange = async (source: string) => {')[1].split('\n  };')[0];
 
-function harness(health = {}, response = { ok: true, json: async () => ({ new_source: 'HTTP' }) }) {
+function harness(health = {}, response = { ok: true, json: async () => ({ new_source: 'HTTP' }) }, ecg = {}) {
   const state = { dataSource: 'SERIAL', sourceError: '', sourceBusy: false };
   const setters = Object.fromEntries([
     'UploadEnabled', 'SampleRate', 'AvailableSources', 'LeadsOff', 'Diagnostic',
     'LastPrediction', 'DataSource', 'SourceError', 'SourceBusy',
   ].map(name => [`set${name}`, value => { state[name[0].toLowerCase() + name.slice(1)] = value; }]));
   const calls = [];
+  const pollEpoch = { current: 0 };
+  const streamRef = { current: null };
+  const resetStrip = message => {
+    pollEpoch.current++;
+    state.samples = [];
+    state.message = message;
+  };
+  const windowBody = source.split('const acceptWindow = (revision?: number) => {')[1].split('\n  };')[0];
+  const acceptWindow = new Function('revision', 'streamRef', 'resetStrip', 'setReplay', 'setWindowKey', windowBody);
   const bindings = {
+    pollEpoch, resetStrip, usbRef: { current: 'inactive' },
+    applyUsb: value => { state.usb = value; },
+    acceptWindow: revision => acceptWindow(revision, streamRef, resetStrip, () => {}, () => {}),
     ...setters, BACKEND: 'http://synthetic.invalid', apiHeaders: () => ({}),
     enqueueEcgSnapshot: data => { state.samples = data; },
     fetch: async url => {
       calls.push(url);
-      if (url.endsWith('/api/health')) return { ok: true, json: async () => health };
-      if (url.endsWith('/api/ecg')) return { json: async () => ({ data: [] }) };
+      if (url.endsWith('/api/health')) return { ok: true, json: async () => ({ stream_revision: 1, usb_revision: 1, ...health }) };
+      if (url.endsWith('/api/ecg')) return { ok: true, json: async () => ({ stream_revision: 1, usb_revision: 1, data: [], ...ecg }) };
       if (url.endsWith('/api/diagnostic')) return { json: async () => ({}) };
       if (response instanceof Error) throw response;
       return response;
@@ -107,4 +119,22 @@ test('browser uses server-declared inputs without a bundled secret', () => {
   assert.ok(source.includes('disabled={sourceBusy || !availableSources?.length}'));
   assert.ok(!source.includes('VITE_PULSEAI_API_KEY'));
   assert.ok(!source.includes('?api_key='));
+});
+
+for (const field of ['stream_revision', 'usb_revision']) {
+  test('rejects mismatched ' + field + ' before displaying samples', async () => {
+    const h = harness({ sample_rate_hz: 360 }, undefined, { [field]: 2, data: [99] });
+    await h.poll();
+    assert.deepEqual(h.state.samples, field === 'usb_revision' ? [] : undefined);
+    assert.equal(h.state.sampleRate, undefined);
+  });
+}
+
+test('a source switch clears the previous strip', async () => {
+  const h = harness({}, undefined, { data: [7] });
+  await h.poll();
+  assert.deepEqual(h.state.samples, [7]);
+  await h.switch('HTTP');
+  assert.deepEqual(h.state.samples, []);
+  assert.equal(h.state.dataSource, 'HTTP');
 });
