@@ -26,7 +26,7 @@ class Bench:
     @classmethod
     def load(cls):
         port = os.getenv("PULSEAI_SERIAL_PORT", "").strip()
-        baud = unsigned("PULSEAI_SERIAL_BAUD", 1200, 4_000_000)
+        baud = unsigned("PULSEAI_SERIAL_BAUD", 57_600, 2_000_000)
         rate = unsigned("PULSEAI_DEVICE_HZ", 1, 100_000)
         host = os.getenv("PULSEAI_BRIDGE_HOST", "").strip()
         bridge_port = unsigned("PULSEAI_BRIDGE_PORT", 1, 65535)
@@ -38,7 +38,7 @@ class Bench:
             raise ValueError("Configure both PULSEAI_SERIAL_PORT and PULSEAI_SERIAL_BAUD")
         if port and not re.fullmatch(r"COM[1-9][0-9]*|/dev/[A-Za-z0-9_.:+/-]+", port, re.I):
             raise ValueError("Use the exact OS serial port name")
-        if ".." in port.split("/"):
+        if any(part in ("", ".", "..") for part in port.split("/")[1:]):
             raise ValueError("Use a direct serial port path")
         return cls(port, baud, rate, host, bridge_port,
                    unsigned("PULSEAI_SERIAL_TIMEOUT_MS", 100, 10000) or 1000)
