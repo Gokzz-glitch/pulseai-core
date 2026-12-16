@@ -33,7 +33,11 @@ def parse_ecg_file(data: bytes, filename: str, fs_hint: float | None = None,
         raise ValueError("Expected UTF-8 text.") from None
 
     # Inspect only recognized *values* in the preamble, independent of locale.
-    meta, sep, body = text.partition("\n\n")
+    # A separator may contain horizontal whitespace. Never skip gaps
+    # within the sample body, since that would change the timing.
+    separator = re.search(r"\n[ \t]*\n", text)
+    sep = separator is not None
+    meta, body = (text[:separator.start()], text[separator.end():]) if separator else ("", text)
     rate = unit = lead = None
     if sep:
         if len(meta) > 16384:
@@ -55,8 +59,6 @@ def parse_ecg_file(data: bytes, filename: str, fs_hint: float | None = None,
                 lead = "Lead I"
         if not (rate or unit or lead):
             raise ValueError("Unrecognized recording header.")
-    else:
-        body = text
     # Manual metadata and embedded measurements must agree when both exist.
     if rate is not None and fs_hint is not None and rate != fs_hint:
         raise ValueError("Sample rate conflicts with the recording header.")

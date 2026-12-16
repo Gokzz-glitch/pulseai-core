@@ -4,7 +4,7 @@
   "backend/firebase_service.py": "8bc9596474d646cc0b1fc350a9ee38a2ad8d09d2dd0e5be357bb7ba2db8e671d",
   "backend/ingestion.py": "b3c8cb24254432d7762831034f194ce4ffbeb013c51502c38e277640bb56c93d",
   "backend/main.py": "8724c7ea082e5d77037aaec01279177bda65608c7a5c61a922b80a508ec84c9c",
-  "backend/upload_parse.py": "a6cced293d636459027dffaaa116c2d40d85df8e8c524d7ef9dbcc81f17ac0a8",
+  "backend/upload_parse.py": "fe728e01aa58db58df9c70a9e2a5cccbe5bea66702a2348ea1fbd28fdaf5bf9e",
   "compose.research.yaml": "683f1fe59c0b8c14eb0305ead397b8be8c5b2892123b8bde9fac96e93ddcb967",
   "docker-compose.prod.yml": "d094233d0af55f51af920bc726de1ed9c2290c5acaeb22f5a0bfbd8d99888fe2",
   "frontend/.dockerignore": "dbfd31903e3eeeb8d02b2ac557539b71af668c5365b2345cb69e014d3005a470",
