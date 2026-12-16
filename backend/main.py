@@ -19,6 +19,7 @@ from signal_processing import FS  # type: ignore
 import rhythm  # type: ignore
 import replay  # type: ignore
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
+from response_headers import PrivateResponseHeaders
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
 from typing import List, Optional, Dict
 from ingestion import DataIngestor  # type: ignore
@@ -50,6 +51,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(PrivateResponseHeaders)
 
 # The remote (Colab) inference bridge was removed from the clinical path (ADR-0001):
 # it sent raw ECG to an arbitrary URL and trusted whatever label came back.

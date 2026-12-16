@@ -3,7 +3,8 @@
   "backend/audit_log.py": "89b5dbbf9b6b83c241865d1aac67aebcf11bbd3503567077f29c811a5f012739",
   "backend/firebase_service.py": "8bc9596474d646cc0b1fc350a9ee38a2ad8d09d2dd0e5be357bb7ba2db8e671d",
   "backend/ingestion.py": "b3c8cb24254432d7762831034f194ce4ffbeb013c51502c38e277640bb56c93d",
-  "backend/main.py": "8724c7ea082e5d77037aaec01279177bda65608c7a5c61a922b80a508ec84c9c",
+  "backend/main.py": "cf0288462dc5b60426ed9c98eafd96e9f49fd6a0eec560ffe5016755c20e96ad",
+  "backend/response_headers.py": "1d876cbe39d68a68d315150cec362fc2046b2bdacf3b0572e17ec67c08bdfba9",
   "backend/upload_parse.py": "fe728e01aa58db58df9c70a9e2a5cccbe5bea66702a2348ea1fbd28fdaf5bf9e",
   "compose.research.yaml": "683f1fe59c0b8c14eb0305ead397b8be8c5b2892123b8bde9fac96e93ddcb967",
   "docker-compose.prod.yml": "d094233d0af55f51af920bc726de1ed9c2290c5acaeb22f5a0bfbd8d99888fe2",
@@ -27,5 +28,6 @@
   "hardware/firmware_profile.py": "54c02e6f6fae9ac546b5610210e6f658c5d9465b47948c385621928add6a5074",
   "hardware/test_usb.py": "f49fe8ea02562313d855a278f5352e5dccb8a015b35b6fb48f322e79712184c5",
   "scripts/demo/replay_gateway.py": "1e6b682819fddc32cd5fabad3c826bfd69b49f7c1ff45ac0fb3205cc9b6e640d",
+  "tests/test_response_headers.py": "9f1b103a82af0346e81f995cda702f0ca4ba7ebed6317a083350287565be6d79",
   "tests/test_shared_view.py": "91a73873bcb26220dd880b1d17c9d6a74f34810dfcd3b9a86a1678983b0cd9ea"
 }
