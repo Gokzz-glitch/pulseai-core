@@ -27,7 +27,7 @@ def pinned(name, expected):
 
 def load_review():
     previous = pinned("pulse_checks.py", "9a9cd50abe45972d4175c792c2de3b0675b4fc1cdd842e93f2382ffb341aed52")
-    manifest = pinned("current_sources.json", "329d447f8396bc78a1064fa0dde4d875400705ad8f4db98bcccb7156a5270f88")
+    manifest = pinned("current_sources.json", "c8b7c7ef5e881dc547094e996198b4af0c34151acd114c562179522aca6e50d4")
     review = ModuleType("historical_checks")
     review.__file__ = str(HERE / "pulse_checks.py")
     exec(compile(previous, review.__file__, "exec"), review.__dict__)
@@ -35,7 +35,8 @@ def load_review():
     if set(sources) != set(review.SOURCES) | {
         "backend/ingestion.py", "tests/test_shared_view.py", "hardware/test_usb.py",
         "frontend_runtime/tests/viewer.cjs", "frontend_runtime/index.html",
-        "frontend_runtime/src/index.css", "frontend_runtime/nginx.conf"
+        "frontend_runtime/src/index.css", "frontend_runtime/nginx.conf",
+        "frontend_runtime/src/frame.ts", "frontend_runtime/tests/frame.test.mjs"
     }:
         raise ValueError("Source set changed")
     review.SOURCES = sources
@@ -50,6 +51,9 @@ except (OSError, ValueError, UnicodeError):
 
 
 class CurrentChecks(legacy.ReleaseChecks):
+    def test_snapshot_helper_has_no_api_key(self):
+        self.assertNotIn("api_key", legacy.TEXT["frontend_runtime/src/frame.ts"].lower())
+
     def test_mqtt_production_transport(self):
         path = "backend/ingestion.py"
         tree = ast.parse(legacy.TEXT[path])
