@@ -1,25 +1,9 @@
+import { blank, frame, type Frame } from './frame.ts'
 import { useEffect, useState } from 'react'
 import { Line } from 'react-chartjs-2'
 import { Chart, CategoryScale, LinearScale, PointElement, LineElement } from 'chart.js'
 
 Chart.register(CategoryScale, LinearScale, PointElement, LineElement)
-
-type Frame = { status: string; source: string; samples: number[]; report?: string }
-const blank = (status: string): Frame => ({ status, source: 'Unavailable', samples: [] })
-
-function frame(health: Record<string, unknown>, ecg: Record<string, unknown>): Frame {
-  if (health.status !== 'ok' || !Number.isSafeInteger(health.stream_revision) ||
-      health.stream_revision !== ecg.stream_revision || health.usb_revision !== ecg.usb_revision)
-    return blank('Source changing')
-  if (health.leads_off !== false || ecg.leads_off !== false) return blank('Check electrode contact')
-  if (typeof health.active_source !== 'string' || !health.active_source.trim()) return blank('Source unknown')
-  if (!Array.isArray(ecg.data) || !ecg.data.length || !ecg.data.every(Number.isFinite))
-    return blank('Waiting for valid samples')
-  const summary = typeof ecg.diagnostic === 'object' && ecg.diagnostic !== null && 'conclusion' in ecg.diagnostic
-    ? ecg.diagnostic.conclusion : undefined
-  return { status: 'Buffer snapshot', source: health.active_source, samples: ecg.data,
-    report: typeof summary === 'string' && summary.trim() ? summary : undefined }
-}
 
 function Viewer() {
   const [view, setView] = useState<Frame>(() => blank('Connecting'))
