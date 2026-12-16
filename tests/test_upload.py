@@ -130,3 +130,57 @@ def test_conflicting_metadata_is_rejected_before_analysis(private, fields, monke
     assert result.status_code == 400
     assert "recording header" in result.json()["detail"]
     assert "Test Person" not in result.text
+
+
+def test_delayed_upload_cannot_replace_new_live_window(private, monkeypatch):
+    """Hold real upload analysis while the source endpoint retires a replay."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+
+    entered, resume = Event(), Event()
+    analyse = main._analyse
+
+    def delayed(*args, **kwargs):
+        assert kwargs["pid"] == "upload"
+        entered.set()
+        assert resume.wait(10)
+        return analyse(*args, **kwargs)
+
+    state = main.state
+    for name, value in {
+        "stream_revision": 17, "ecg_buffer": [1.0], "latest_prediction": None,
+        "latest_diagnostic": None, "_eval_counter": 0, "leads_off": False,
+        "transition_until": 0.0, "replay": {"status": "playing"}, "replay_task": Mock(),
+    }.items():
+        monkeypatch.setattr(state, name, value)
+    task = state.replay_task
+    task.done.return_value = False
+    monkeypatch.setattr(main, "_analyse", delayed)
+    monkeypatch.setattr(main.ingestor, "active_source", "REPLAY")
+    monkeypatch.setattr(main.ingestor, "set_source",
+                        lambda source: setattr(main.ingestor, "active_source", source))
+    monkeypatch.setattr(main.manager, "broadcast_from_thread", Mock())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(upload, private, recording())
+        try:
+            assert entered.wait(10)
+            switched = private.post("/api/source", params={"source": "SERIAL"})
+            assert switched.status_code == 200
+            assert switched.json()["stream_revision"] == 18
+            task.cancel.assert_called_once()
+            assert not state.ecg_buffer
+            state.ecg_buffer.extend([7.0, 8.0])
+            state.latest_diagnostic = {"marker": "live"}
+            state.latest_prediction = {"marker": "new"}
+        finally:
+            resume.set()
+        response = pending.result(timeout=15)
+    assert response.status_code == 200
+    assert response.json()["input"]["format"] == "apple"
+    assert main.ingestor.active_source == "SERIAL"
+    assert state.stream_revision == 18
+    assert state.replay == {"status": "stopped"}
+    assert state.ecg_buffer == [7.0, 8.0]
+    assert state.latest_diagnostic == {"marker": "live"}
+    assert state.latest_prediction == {"marker": "new"}
