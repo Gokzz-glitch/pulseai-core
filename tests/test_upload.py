@@ -184,3 +184,39 @@ def test_delayed_upload_cannot_replace_new_live_window(private, monkeypatch):
     assert state.ecg_buffer == [7.0, 8.0]
     assert state.latest_diagnostic == {"marker": "live"}
     assert state.latest_prediction == {"marker": "new"}
+
+
+def test_upload_stays_in_memory(private, monkeypatch):
+    import tempfile
+
+    def forbid_disk(*args, **kwargs):
+        pytest.fail('Uploaded file must not spill to disk')
+
+    monkeypatch.setattr(tempfile, 'TemporaryFile', forbid_disk)
+    assert upload(private, recording()).status_code == 200
+    # Exercise the file size limit without crossing the spool threshold.
+    data = b'0' * 999_999 + b'\n'
+    assert upload(private, data, fs=100, unit='uV').status_code == 400
+
+
+def test_malformed_multipart_fields_are_safe(private):
+    response = private.post('/api/upload', files={
+        'file': ('Test Person.csv', recording(), 'text/csv'),
+        'unit': ('Test Person.txt', b'2000-01-01', 'text/plain'),
+    })
+    assert response.status_code == 400
+    assert 'Test Person' not in response.text and '2000-01-01' not in response.text
+
+
+@pytest.mark.parametrize("field", ["file", "unit", "fs"])
+def test_duplicate_upload_fields_rejected_before_analysis(private, monkeypatch, field):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Ambiguous metadata reached the recording parser")
+
+    monkeypatch.setattr(main, "parse_ecg_file", unexpected)
+    fields = [(field, (None, "123")), ("file", ("sample.csv", recording(), "text/csv"))]
+    if field != "file":
+        fields.append((field, (None, "512" if field == "fs" else "uV")))
+    result = private.post("/api/upload", files=fields)
+    assert result.status_code == 400
+    assert "123" not in result.text and "sample.csv" not in result.text

@@ -3,7 +3,7 @@
   "backend/audit_log.py": "89b5dbbf9b6b83c241865d1aac67aebcf11bbd3503567077f29c811a5f012739",
   "backend/firebase_service.py": "8bc9596474d646cc0b1fc350a9ee38a2ad8d09d2dd0e5be357bb7ba2db8e671d",
   "backend/ingestion.py": "b3c8cb24254432d7762831034f194ce4ffbeb013c51502c38e277640bb56c93d",
-  "backend/main.py": "cf0288462dc5b60426ed9c98eafd96e9f49fd6a0eec560ffe5016755c20e96ad",
+  "backend/main.py": "a0aafd544c32124d28817cd4f51b1ea9aecdeeea37404f19a99930cea52c8a07",
   "backend/response_headers.py": "1d876cbe39d68a68d315150cec362fc2046b2bdacf3b0572e17ec67c08bdfba9",
   "backend/upload_parse.py": "fe728e01aa58db58df9c70a9e2a5cccbe5bea66702a2348ea1fbd28fdaf5bf9e",
   "compose.research.yaml": "683f1fe59c0b8c14eb0305ead397b8be8c5b2892123b8bde9fac96e93ddcb967",

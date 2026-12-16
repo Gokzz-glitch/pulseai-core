@@ -127,7 +127,7 @@ class State:
         # Offline replay of a public recording (ADR-0002); None when no replay has run.
         self.replay: Optional[dict] = None
         self.replay_task: Optional[asyncio.Task] = None
-        
+
         # Firebase is off unless FIREBASE_KEY_PATH and FIREBASE_DB_URL are both set. Its
         # separate heart-rate stream is no longer turned into dashboard alerts: a rate
         # threshold on an unvalidated remote value is not part of the intended use.
@@ -515,7 +515,7 @@ async def set_simulation_mode(mode: str, x_api_key: Optional[str] = Header(defau
         ingestor.set_source("SERIAL")
     else:
         ingestor.set_source("SIMULATION")
-    
+
     # Flush buffer + block inference for 2s so stale disease samples don't
     # produce false positives right after switching to Normal / another mode
     _stop_replay()
@@ -588,6 +588,9 @@ async def upload_recording(request: Request, response: Response,
 
     try:
         async with Request(request.scope, receive).form(max_files=1, max_fields=2) as form:
+            # Reject duplicate fields before a last-value lookup can hide conflicting metadata.
+            if len(form.multi_items()) != len(form):
+                raise ValueError("Duplicate upload field")
             file = form.get("file")
             if not isinstance(file, UploadFile):
                 raise HTTPException(400, "Choose a recording.")
