@@ -1,3 +1,4 @@
+import { recordingBody } from './uploadForm.ts';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Line } from 'react-chartjs-2';
 import {
@@ -160,8 +161,7 @@ function UploadCard() {
       setError('Recording exceeds 1 MB.');
       return;
     }
-    const data = new FormData(event.currentTarget);
-    data.set('file', file, file.name.toLowerCase().endsWith('.txt') ? 'strip.txt' : 'strip.csv');
+    const data = recordingBody(file, event.currentTarget.elements, manual);
     setBusy(true);
     try {
       const response = await fetch(BACKEND + '/api/upload', {

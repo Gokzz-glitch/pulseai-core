@@ -25,8 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Validate snapshot revision handling
-        run: node --test frontend_runtime/tests/frame.test.mjs
+      - name: Validate snapshot revisions and recording upload privacy
+        run: node --test frontend_runtime/tests/frame.test.mjs frontend/tests/uploadForm.test.mjs
       - name: Compile check
         run: python -m compileall -q backend scripts tests
       - name: Check reviewed source and private deployment settings
