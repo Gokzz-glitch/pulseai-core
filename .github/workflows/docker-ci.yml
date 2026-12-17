@@ -18,6 +18,8 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify named build inputs
+        run: python3 -I -B scripts/check_build_inputs.py
       - name: Build backend image
         run: docker build -t pulseai-backend-ci ./backend
 

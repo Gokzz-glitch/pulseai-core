@@ -48,10 +48,11 @@ framework integration are inspected statically, not exercised end to end.
 | Replay gateway | Exact loopback-origin validator rejects remote hosts, credentials, paths, queries and omitted ports. Exact dispatcher denies missing cookie, wrong Host/Origin, upload/source/audit routes and replay POST without Origin. Source pins server headers, no redirect following, no environment proxies, no access log and loopback bind. | This is a local replay helper, not a deployed identity gateway. It allows replay start with correct Origin and expected query keys, and forwards WebSocket text. A cookie is session possession, not individual identity. HTTP loopback is intentional. |
 | Network exposure | `docker-compose.prod.yml` binds API/UI to loopback; research overlay points the browser at one gateway origin. | No authenticated gateway is provisioned. One shared buffer/session per instance; all authorized viewers can receive the same stream and identifiers. Isolate synthetic sessions. |
 
-`frontend_runtime/.dockerignore` excludes only basic files and `.env`; it lacks
-`.env.*`, `*.key` and `*.pem` exclusions. That dormant build is **excluded from
-the reviewed release path**. Do not substitute it for `frontend` without fixing
-its build-context exclusions and reviewing its server configuration.
+All three build contexts use named inputs. Run `python3 -I -B scripts/check_build_inputs.py`
+before building. Both web clients exclude local environment files and keys.
+Production Compose selects `frontend`. The secondary viewer still requires its own
+server and gateway review before deployment. The backend includes the checked-in
+replay pack. Keep builds private and exclude operator recordings and audit logs.
 
 ## Acceptance tests still required before any deployment
 

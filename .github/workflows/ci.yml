@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Check explicit Docker inputs before sending build contexts
+        run: python3 -I -B scripts/check_build_inputs.py
       - name: Validate snapshot revisions and recording upload privacy
         run: node --test frontend_runtime/tests/frame.test.mjs frontend/tests/uploadForm.test.mjs
       - name: Compile check

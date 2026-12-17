@@ -27,7 +27,7 @@ def pinned(name, expected):
 
 def load_review():
     previous = pinned("pulse_checks.py", "9a9cd50abe45972d4175c792c2de3b0675b4fc1cdd842e93f2382ffb341aed52")
-    manifest = pinned("current_sources.json", "3214cc7de77deff9b0c8720a6c2bb4a7c5d2de81ea9b7ca84911553ecc2f9335")
+    manifest = pinned("current_sources.json", "d63a7d0ee9cd7e64ce8fee6b1aa5d7fe9e21d81053f0f8236fccf479f743fbf3")
     review = ModuleType("historical_checks")
     review.__file__ = str(HERE / "pulse_checks.py")
     exec(compile(previous, review.__file__, "exec"), review.__dict__)
