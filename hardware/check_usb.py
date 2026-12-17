@@ -19,15 +19,32 @@ def timing_limit(rate, timeout_ms, tolerance_ms):
     return tolerance_ms
 
 
-def observe(stream, seconds, rate, now=time.monotonic, *, timeout_ms=1000, tolerance_ms=None):
+def synchronize(stream):
+    # The first read can begin mid-frame. Require a boundary before priming.
+    if not stream.read_until(b'\n', 24).endswith(b'\n'):
+        raise ValueError('No initial frame boundary')
+    levels = []
+    for _ in range(2):
+        raw = stream.read_until(b'\n', 24)
+        line = raw[:-2] if raw.endswith(b'\r\n') else raw[:-1]
+        if not raw.endswith(b'\n') or len(line) != 4 or not line.isdigit() or not 1800 <= int(line) <= 2050:
+            raise ValueError('Invalid synthetic pre-roll')
+        levels.append(int(line) - 1800)
+    direction = levels[1] - levels[0]
+    if abs(direction) != 1:
+        raise ValueError('Discontinuous synthetic pre-roll')
+    return levels[1], direction
+
+
+def observe(stream, seconds, rate, now=time.monotonic, *, timeout_ms=1000, tolerance_ms=None, initial=None):
     tolerance_ms = timing_limit(rate, timeout_ms, tolerance_ms)
     start = last = now()
     lead = lag = 0.0
     outside = 0
     count = malformed = discontinuities = 0
     worst = 0.0
-    phase = None
-    direction = reversals = 0
+    phase, direction = initial if initial is not None else (None, 0)
+    reversals = 0
     while now() - start < seconds:
         raw = stream.read_until(b'\n', 24)
         timestamp = now()
@@ -109,9 +126,9 @@ def main():
         with serial.Serial(cfg['serial_port'], cfg['serial_baud'], timeout=0.1) as device:
             time.sleep(2)
             device.reset_input_buffer()
-            device.read_until(b'\n', 24)
+            initial = synchronize(device)
             report = observe(device, args.seconds, cfg['sample_hz'],
-                             timeout_ms=timeout_ms, tolerance_ms=args.tolerance_ms)
+                             timeout_ms=timeout_ms, tolerance_ms=args.tolerance_ms, initial=initial)
         print(json.dumps(report, indent=2))
         return 0 if report['passed'] else 1
     except (ImportError, OSError, ValueError, KeyError):

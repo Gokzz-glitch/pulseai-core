@@ -139,3 +139,12 @@ clears its strip and result after each interruption. Confirm it never silently c
 another input. Record the OS, board variant, timeout, observed rate, interruptions and
 recovery outcome without retaining raw data or identifiers. Keep the device isolated from
 people. This is a software bench procedure only.
+
+### USB startup continuity
+
+After clearing the buffer, the checker requires a newline and two complete adjacent
+synthetic frames before starting the timed window. A missing boundary, invalid
+frame or discontinuity here returns exit code 2 without a measurement. The
+pre-roll is excluded from the count. Its direction and final level are carried
+into the window so a skipped sample or early reversal at the boundary fails
+the measurement (exit code 1). Host timing cannot prove firmware timing.
