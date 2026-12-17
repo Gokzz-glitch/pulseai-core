@@ -78,3 +78,48 @@ class AuditContinuity(unittest.TestCase):
         self.log.unlink()
         self.reject()
         self.assertFalse(self.log.exists())
+
+    def test_startup_with_valid_extension(self):
+        self.writer.append("synthetic", {"new": True})
+        log = AuditLogger(str(self.log), checkpoint=str(self.pin))
+        log.append("synthetic", {})
+        self.assertEqual(log.verify(), {"ok": True, "records": 5})
+
+    def test_startup_rejects_clean_truncation(self):
+        self.log.write_bytes(b"".join(self.log.read_bytes().splitlines(True)[:2]))
+        before = self.log.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "audit"):
+            AuditLogger(str(self.log), checkpoint=str(self.pin))
+        self.assertEqual(self.log.read_bytes(), before)
+
+    def test_startup_rejects_untrusted_receipt(self):
+        for invalid in (b"", b"null", b"{}",
+                        b'{"records":1,"records":2}', b"x" * 1025,
+                        self.old.replace(b'"records": 3', b'"records": true'),
+                        self.old.replace(b'"records": 3', b'"records": 4')):
+            self.pin.write_bytes(invalid)
+            with self.assertRaisesRegex(RuntimeError, "audit"):
+                AuditLogger(str(self.log), checkpoint=str(self.pin))
+
+    def test_startup_rejects_substituted_chain(self):
+        other = self.root / "other"
+        writer = AuditLogger(str(other))
+        for i in range(4):
+            writer.append("alternate", {"sample": i})
+        with self.assertRaisesRegex(RuntimeError, "audit"):
+            AuditLogger(str(other), checkpoint=str(self.pin))
+
+    def test_configured_missing_paths_cannot_bootstrap(self):
+        from unittest.mock import patch
+        import os
+        with patch.dict(os.environ, {"PULSEAI_AUDIT_LOG_PATH": str(self.next),
+                                     "PULSEAI_AUDIT_CHECKPOINT": str(self.pin)}):
+            with self.assertRaisesRegex(RuntimeError, "audit"):
+                AuditLogger.from_environment()
+            self.assertFalse(self.next.exists())
+            os.environ["PULSEAI_AUDIT_LOG_PATH"] = str(self.log)
+            self.assertTrue(AuditLogger.from_environment().verify()["ok"])
+            for invalid in ("", "relative.json", str(self.next)):
+                os.environ["PULSEAI_AUDIT_CHECKPOINT"] = invalid
+                with self.assertRaisesRegex(RuntimeError, "audit"):
+                    AuditLogger.from_environment()

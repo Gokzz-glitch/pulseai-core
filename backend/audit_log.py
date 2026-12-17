@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -8,15 +9,53 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field")
+    return fields
+
+
+def _load_receipt(path):
+    try:
+        receipt = Path(path)
+        if not receipt.is_absolute() or not receipt.is_file():
+            raise ValueError
+        with receipt.open("rb") as stream:
+            raw = stream.read(1025)
+        if len(raw) > 1024:
+            raise ValueError
+        obj = json.loads(raw.decode("ascii"), object_pairs_hook=_unique_fields)
+        if (type(obj) is not dict or set(obj) != {"format", "records", "sha256"}
+                or obj["format"] != "pulse-audit-v1"
+                or type(obj["records"]) is not int or obj["records"] < 1
+                or not isinstance(obj["sha256"], str)
+                or not re.fullmatch("[0-9a-f]{64}", obj["sha256"])):
+            raise ValueError
+        return obj["records"], obj["sha256"]
+    except (OSError, ValueError, RecursionError):
+        raise RuntimeError("Missing or invalid audit checkpoint") from None
+
+
 class AuditLogger:
     """Append-only audit log with hash chaining for tamper-evidence."""
 
-    def __init__(self, path: str = "audit/pulseai_audit.log") -> None:
+    @classmethod
+    def from_environment(cls):
+        return cls(os.getenv("PULSEAI_AUDIT_LOG_PATH", "audit/pulseai_audit.log"),
+                   checkpoint=os.getenv("PULSEAI_AUDIT_CHECKPOINT"))
+
+    def __init__(self, path: str = "audit/pulseai_audit.log", *, checkpoint=None) -> None:
+        self._checkpoint = _load_receipt(checkpoint) if checkpoint is not None else None
         root = Path(path)
         if not root.is_absolute():
             root = Path(__file__).resolve().parent.parent / root
         self.path = root
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self._checkpoint:
+            if self.path.is_symlink() or not self.path.is_file():
+                raise RuntimeError("Missing or invalid audit history")
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._stamp = self._file_stamp()
         result, self._last_hash = self._scan()
@@ -68,13 +107,16 @@ class AuditLogger:
     def _scan(self):
         prev = "0" * 64
         n = 0
+        prefix = hashlib.sha256()
         if self.path.exists():
             with self.path.open("rb") as fh:
                 for lineno, raw in enumerate(fh, 1):
                     try:
                         if not raw.endswith(b"\n"):
                             raise ValueError
-                        row = json.loads(raw.decode("utf-8"))
+                        if self._checkpoint and lineno <= self._checkpoint[0]:
+                            prefix.update(raw)
+                        row = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
                         if not isinstance(row, dict):
                             raise ValueError
                         stored = row.pop("hash", None)
@@ -84,6 +126,10 @@ class AuditLogger:
                         return {"ok": False, "records": n, "first_bad_line": lineno}, prev
                     prev = stored
                     n += 1
+        if self._checkpoint:
+            count, expected = self._checkpoint
+            if n < count or prefix.hexdigest() != expected:
+                return {"ok": False, "records": n, "reason": "checkpoint_mismatch"}, prev
         return {"ok": True, "records": n}, prev
 
     def recent(self, limit: int = 100) -> List[Dict[str, Any]]:

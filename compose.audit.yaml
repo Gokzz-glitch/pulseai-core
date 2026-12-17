@@ -1,0 +1,11 @@
+services:
+  backend:
+    environment:
+      PULSEAI_AUDIT_CHECKPOINT: /run/pulse/audit-receipt.json
+    volumes:
+      - type: bind
+        source: "${PULSEAI_TRUSTED_RECEIPT:?provide the absolute path of a verified receipt}"
+        target: /run/pulse/audit-receipt.json
+        read_only: true
+        bind:
+          create_host_path: false

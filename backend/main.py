@@ -122,7 +122,7 @@ class State:
             "hampel_enabled": False,
             "clip_enabled": False,
         }
-        self.audit_logger = AuditLogger(os.getenv("PULSEAI_AUDIT_LOG_PATH", "audit/pulseai_audit.log"))
+        self.audit_logger = AuditLogger.from_environment()
         self.active_viewers: Dict[str, Dict[str, str]] = {}
         # Offline replay of a public recording (ADR-0002); None when no replay has run.
         self.replay: Optional[dict] = None
