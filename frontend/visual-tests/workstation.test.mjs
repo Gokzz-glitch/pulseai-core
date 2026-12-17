@@ -31,7 +31,7 @@ function harness(health = {}, response = { ok: true, json: async () => ({ new_so
     pollEpoch, resetStrip, usbRef: { current: 'inactive' },
     applyUsb: value => { state.usb = value; },
     acceptWindow: revision => acceptWindow(revision, streamRef, resetStrip, setters.setReplay, () => {}),
-    ...setters, BACKEND: 'http://synthetic.invalid', apiHeaders: () => ({}),
+    ...setters, session: new AbortController(), BACKEND: 'http://synthetic.invalid', apiHeaders: () => ({}),
     enqueueEcgSnapshot: data => { state.samples = data; },
     fetch: async url => {
       calls.push(url);
@@ -187,4 +187,44 @@ test('missing source revision cannot confirm a live switch', async () => {
   await h.switch('HTTP');
   assert.equal(h.state.dataSource, 'SERIAL');
   assert.match(h.state.sourceError, /revision/);
+});
+
+test('ending a view aborts outstanding work and replaces the session', () => {
+  const session = new AbortController();
+  let ended = 0;
+  const body = source.split('const endViewing = () => {')[1].split('\n  };')[0];
+  new Function('session', 'onEnd', body)(session, () => {
+    assert.ok(session.signal.aborted);
+    ended++;
+  });
+  assert.equal(ended, 1);
+  assert.match(source, /ViewingSession key=\{generation\} onEnd=.*setGeneration/);
+  assert.equal(source.match(/signal: session.signal/g).length, 5);
+  assert.ok(source.includes('AbortSignal.any([signal, AbortSignal.timeout(30000)])'));
+  assert.ok(source.includes('signal={session.signal}'));
+});
+
+test('an already queued reconnect cannot reopen a closed workstation', () => {
+  const effect = source.slice(source.indexOf('let closedManually'), source.indexOf('}, [consentGiven]);', source.indexOf('let closedManually')))
+    .replace(' as PredictionPayload', '');
+  const session = new AbortController();
+  const sockets = [];
+  let retry;
+  class Socket {
+    constructor() { sockets.push(this); }
+    close() { this.closed = true; this.onclose(); }
+  }
+  const env = {
+    window: { setTimeout(fn) { retry = fn; return 1; } }, session,
+    setConnectionState() {}, resetStrip() {}, WebSocket: Socket, WS_URL: 'synthetic',
+    wsRef: {}, pingRef: {}, reconnectRef: {}, usbRef: { current: 'inactive' },
+    clearTimeout() {},
+  };
+  const cleanup = new Function(...Object.keys(env), effect)(...Object.values(env));
+  sockets[0].onclose();
+  assert.equal(typeof retry, 'function');
+  cleanup();
+  retry();
+  assert.equal(sockets.length, 1);
+  assert.ok(sockets[0].closed && session.signal.aborted);
 });

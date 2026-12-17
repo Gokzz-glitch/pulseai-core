@@ -145,7 +145,7 @@ function Decision({ lastPrediction }: { lastPrediction: PredictionPayload | null
 
 type UploadResult = PredictionPayload & { input: { format: string; fs: number; seconds: number } };
 
-function UploadCard() {
+function UploadCard({ signal }: { signal: AbortSignal }) {
   const [file, setFile] = useState<File | null>(null);
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -166,7 +166,7 @@ function UploadCard() {
     try {
       const response = await fetch(BACKEND + '/api/upload', {
         method: 'POST', body: data, headers: apiHeaders(), redirect: 'error', cache: 'no-store',
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
       });
       const body = await response.json();
       if (!response.ok) {
@@ -220,6 +220,16 @@ function UploadCard() {
 }
 
 function App() {
+  const [generation, setGeneration] = useState(0);
+  return <ViewingSession key={generation} onEnd={() => setGeneration(n => n + 1)} />;
+}
+
+function ViewingSession({ onEnd }: { onEnd: () => void }) {
+  const [session] = useState(() => new AbortController());
+  const endViewing = () => {
+    session.abort();
+    onEnd();
+  };
   const [uploadEnabled, setUploadEnabled] = useState(false);
   const [sampleRate, setSampleRate] = useState<number | null>(null);
   const [availableSources, setAvailableSources] = useState<string[] | null>(null);
@@ -310,8 +320,8 @@ function App() {
       const epoch = ++pollEpoch.current;
       try {
         const [ecgRes, healthRes] = await Promise.all([
-          fetch(`${BACKEND}/api/ecg`, { headers: apiHeaders() }),
-          fetch(`${BACKEND}/api/health`, { headers: apiHeaders() }),
+          fetch(`${BACKEND}/api/ecg`, { headers: apiHeaders(), signal: session.signal }),
+          fetch(`${BACKEND}/api/health`, { headers: apiHeaders(), signal: session.signal }),
         ]);
         const ecgJson = await ecgRes.json();
         const healthJson = await healthRes.json();
@@ -352,7 +362,7 @@ function App() {
     };
     void pollHealthAndStrip();
     const poll = setInterval(pollHealthAndStrip, 2000);
-    return () => clearInterval(poll);
+    return () => { ++pollEpoch.current; clearInterval(poll); };
   }, [consentGiven]);
 
   useEffect(() => {
@@ -360,12 +370,13 @@ function App() {
     let closedManually = false;
 
     const connect = () => {
+      if (closedManually || session.signal.aborted) return;
       setConnectionState('connecting');
       const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (closedManually || ws !== wsRef.current) return;
+        if (closedManually || session.signal.aborted || ws !== wsRef.current) return;
         streamRef.current = null;
         resetStrip('Awaiting ECG stream...');
         setConnectionState('connected');
@@ -378,7 +389,7 @@ function App() {
       ws.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data) as PredictionPayload;
-          if (closedManually || ws !== wsRef.current || !acceptWindow(payload.stream_revision)) return;
+          if (closedManually || session.signal.aborted || ws !== wsRef.current || !acceptWindow(payload.stream_revision)) return;
           if (payload.type === 'window_reset') return;
           if (payload.type === 'usb') { applyUsb(payload.usb_state); return; }
           if (payload.type === 'leads_off') { setLeadsOff(true); return; }
@@ -403,7 +414,7 @@ function App() {
       ws.onclose = () => {
         if (ws !== wsRef.current) return;
         if (pingRef.current) clearInterval(pingRef.current);
-        if (closedManually) return;
+        if (closedManually || session.signal.aborted) return;
         resetStrip('Stream unavailable');
         if (usbRef.current !== 'inactive') applyUsb('disconnected');
         setConnectionState('offline');
@@ -414,6 +425,7 @@ function App() {
     connect();
     return () => {
       closedManually = true;
+      session.abort();
       if (reconnectRef.current) clearTimeout(reconnectRef.current);
       if (pingRef.current) clearInterval(pingRef.current);
       wsRef.current?.close();
@@ -422,7 +434,7 @@ function App() {
 
   useEffect(() => {
     if (!consentGiven) return;
-    fetch(`${BACKEND}/api/replay`, { headers: apiHeaders() })
+    fetch(`${BACKEND}/api/replay`, { headers: apiHeaders(), signal: session.signal })
       .then(r => (r.ok ? r.json() : null))
       .then(body => { if (body?.records) setCatalogue(body); })
       .catch(() => {});
@@ -431,7 +443,7 @@ function App() {
   const startReplay = async (name: string) => {
     try {
       const r = await fetch(`${BACKEND}/api/replay/start?record=${encodeURIComponent(name)}&speed=${replaySpeed}`,
-        { method: 'POST', headers: apiHeaders() });
+        { method: 'POST', headers: apiHeaders(), signal: session.signal });
       if (!r.ok) return;
       const body = await r.json();
       if (!acceptWindow(body.stream_revision)) return;
@@ -451,7 +463,7 @@ function App() {
     setSourceBusy(true);
     try {
       const response = await fetch(`${BACKEND}/api/source?source=${encodeURIComponent(source)}`,
-        { method: 'POST', headers: apiHeaders() });
+        { method: 'POST', headers: apiHeaders(), signal: session.signal });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         setSourceError(typeof body?.detail === 'string' ? body.detail : `Source switch rejected (${response.status}).`);
@@ -673,6 +685,8 @@ function App() {
         </header>
 
         <div className="workstation-notice">
+          <button type="button" onClick={endViewing} aria-describedby="end-scope">End viewing</button>
+          <p id="end-scope">Clears this tab and disconnects it. Server acquisition may continue. Saved records remain.</p>
           <p><strong>Research prototype · clinician review required.</strong> Not a medical device. Not for emergencies.</p>
           <p>Privacy: ECG goes to the configured backend. Pseudonymous summaries may go to Firebase if configured; raw ECG is never sent there.</p>
           <p>Uploads: {uploadEnabled ? 'enabled · synthetic files only · digest and summary retained in server audit' : 'unavailable · disabled or server not verified'}.</p>
@@ -808,7 +822,7 @@ function App() {
                 </p>
               </div>
             )}
-            {uploadEnabled && <UploadCard key={windowKey} />}
+            {uploadEnabled && <UploadCard key={windowKey} signal={session.signal} />}
           </div>
 
           <div className="right-col">
