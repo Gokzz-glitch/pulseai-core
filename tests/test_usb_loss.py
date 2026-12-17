@@ -143,3 +143,43 @@ def test_unplug_and_reconnect_only_to_configured_port(monkeypatch):
             await asyncio.gather(task, return_exceptions=True)
             await ing.stop()
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("gap_ms, expected", [(99, [1234, 8]), (100, [8]), (150, [8])])
+def test_partial_frame_while_already_silent(monkeypatch, gap_ms, expected):
+    """A second pause must not splice two fragments into a synthetic reading."""
+    cable = Cable()
+    cable.data = b""
+    stamp = 0
+    accepted = []
+    events = []
+    frames = iter([(125, b"12"), (125 + gap_ms, b"34\n8\n")])
+
+    def state(value):
+        if device.usb_state != value:
+            events.append(value)
+            device.usb_state = value
+
+    def accept(raw, *, usb):
+        assert usb
+        accepted.append(int(raw))
+        state("streaming")
+        return True
+
+    async def tick(_delay):
+        nonlocal stamp
+        try:
+            stamp, cable.data = next(frames)
+        except StopIteration:
+            device.is_running = False
+
+    device = SimpleNamespace(
+        is_running=True, active_source="SERIAL", _usb_epoch=1, _serial_conn=cable,
+        usb_state="waiting", bench=SimpleNamespace(timeout_ms=100),
+        _accept_device_line=accept, _usb_change=state,
+    )
+    monkeypatch.setattr(ingestion, "time", SimpleNamespace(monotonic=lambda: stamp / 1000))
+    monkeypatch.setattr(ingestion, "asyncio", SimpleNamespace(sleep=tick))
+    asyncio.run(ingestion.DataIngestor._run_serial(device))
+    assert accepted == expected
+    assert events == ["silent", "streaming"]

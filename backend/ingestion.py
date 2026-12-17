@@ -444,6 +444,7 @@ class DataIngestor:
         """Read from direct USB connection."""
         pending = bytearray()
         discard = False
+        partial_started = None
         epoch = self._usb_epoch
         last_valid = time.monotonic()
 
@@ -480,6 +481,11 @@ class DataIngestor:
                     discard = discard or bool(pending)
                     pending.clear()
                     self._usb_change("silent")
+                # A partial frame can begin after the first silence notification.
+                # Expire it independently so a later suffix cannot become a sample.
+                if pending and time.monotonic() >= partial_started + self.bench.timeout_ms / 1000:
+                    pending.clear()
+                    discard = True
                 chunk = conn.read(min(8192, conn.in_waiting))
                 for byte in chunk:
                     if byte == 10:
@@ -488,6 +494,8 @@ class DataIngestor:
                         pending.clear()
                         discard = False
                     elif len(pending) < 128:
+                        if not pending:
+                            partial_started = time.monotonic()
                         pending.append(byte)
                     else:
                         discard = True
