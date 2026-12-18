@@ -1,5 +1,6 @@
 """Synthetic data only. No uploaded file or filename should persist."""
 import hashlib
+import json
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -220,3 +221,40 @@ def test_duplicate_upload_fields_rejected_before_analysis(private, monkeypatch, 
     result = private.post("/api/upload", files=fields)
     assert result.status_code == 400
     assert "123" not in result.text and "sample.csv" not in result.text
+
+
+@pytest.mark.parametrize("category", sorted(main.rhythm.CATEGORIES))
+def test_upload_report_and_audit_contract(private, tmp_path, monkeypatch, category):
+    """Cover response routing independently of rhythm classifier accuracy."""
+    label = main.rhythm.CATEGORIES[category]
+    monkeypatch.setattr(main.rhythm, "analyze_strip", lambda *args, **kwargs: {
+        "classification": label, "category": category, "r_peaks": [1, 2, 3],
+    })
+    data = recording()
+    response = upload(private, data)
+    assert response.status_code == 200
+    out = response.json()
+    assert out["category"] == category
+    assert out["clinical_decision_support_only"] is True
+    assert out["requires_clinician_review"] is True
+    assert "r_peaks" not in out
+    if category == "POSSIBLE_AF":
+        report = out["fhir_report"]
+        assert report["resourceType"] == "DiagnosticReport"
+        assert report["status"] == "preliminary"
+        assert report["subject"] == {"reference": "Patient/upload"}
+        assert report["conclusion"] == label
+        assert report["conclusionCode"] == [{"text": label}]
+    else:
+        assert "fhir_report" not in out
+
+    records = [json.loads(line) for line in (tmp_path / "events.log").read_text().splitlines()]
+    assert len(records) == 1
+    assert set(records[0]) == {"ts", "event_type", "payload", "prev_hash", "hash"}
+    assert records[0]["event_type"] == "upload_analysed"
+    assert records[0]["payload"] == {
+        "format": "apple", "fs": 512, "seconds": 30, "category": category,
+        "sha256": hashlib.sha256(data).hexdigest()[:12],
+    }
+    for marker in ("Test Person", "2000-01-01", "Test Person.csv", "samples_uV"):
+        assert marker not in response.text + json.dumps(records)
