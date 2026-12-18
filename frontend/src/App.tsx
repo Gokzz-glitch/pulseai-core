@@ -233,6 +233,8 @@ function ViewingSession({ onEnd }: { onEnd: () => void }) {
   const [uploadEnabled, setUploadEnabled] = useState(false);
   const [sampleRate, setSampleRate] = useState<number | null>(null);
   const [availableSources, setAvailableSources] = useState<string[] | null>(null);
+  const [replayError, setReplayError] = useState('');
+  const replayRequest = useRef(0);
   const [sourceError, setSourceError] = useState('');
   const [sourceBusy, setSourceBusy] = useState(false);
   const [consentGiven, setConsentGiven] = useState(false);
@@ -441,24 +443,36 @@ function ViewingSession({ onEnd }: { onEnd: () => void }) {
   }, [consentGiven]);
 
   const startReplay = async (name: string) => {
+    const request = ++replayRequest.current;
+    setReplayError('');
     try {
       const r = await fetch(`${BACKEND}/api/replay/start?record=${encodeURIComponent(name)}&speed=${replaySpeed}`,
         { method: 'POST', headers: apiHeaders(), signal: session.signal });
-      if (!r.ok) return;
+      if (session.signal.aborted || request !== replayRequest.current) return;
+      if (!r.ok) {
+        setReplayError(r.status === 409
+          ? 'The stream changed before replay started. Check the current source before trying again.'
+          : 'Replay could not start. Check your connection and access, then try again.');
+        return;
+      }
       const body = await r.json();
-      if (!acceptWindow(body.stream_revision)) return;
+      if (session.signal.aborted || request !== replayRequest.current || !acceptWindow(body.stream_revision)) return;
       ecgJitterQueueRef.current = [];
       setEcgData([]);
       setLastPrediction(null);
       setDiagnostic({ status: `Replaying ${name}…` });
       setDataSource('REPLAY');
       setReplay({ type: 'replay', ...body });
-    } catch (e) {
-      console.error('Replay failed to start:', e);
+    } catch {
+      if (!session.signal.aborted && request === replayRequest.current) {
+        setReplayError('Replay could not be confirmed. Check the current source and connection.');
+      }
     }
   };
 
   const handleSourceChange = async (source: string) => {
+    replayRequest.current++;
+    setReplayError('');
     setSourceError('');
     setSourceBusy(true);
     try {
@@ -812,6 +826,7 @@ function ViewingSession({ onEnd }: { onEnd: () => void }) {
                     </button>
                   ))}
                 </div>
+                {replayError && <p role="alert" className="source-error">{replayError}</p>}
                 <div className="replay-status" data-testid="replay-status" aria-live="polite">
                   {!replay?.record ? 'Pick a recording. Its 30 s strip streams into the live view and is analysed when the strip is full.'
                     : !replayDone ? `Replaying ${replay.record} (dataset label: ${LABEL_SHORT[replay.label || ''] || replay.label})…`

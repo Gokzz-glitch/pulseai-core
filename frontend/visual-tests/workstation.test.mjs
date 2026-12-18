@@ -15,7 +15,7 @@ function harness(health = {}, response = { ok: true, json: async () => ({ new_so
   const state = { dataSource: 'SERIAL', sourceError: '', sourceBusy: false };
   const setters = Object.fromEntries([
     'UploadEnabled', 'SampleRate', 'AvailableSources', 'LeadsOff', 'Diagnostic',
-    'LastPrediction', 'DataSource', 'SourceError', 'SourceBusy', 'Replay',
+    'LastPrediction', 'DataSource', 'SourceError', 'SourceBusy', 'Replay', 'ReplayError',
   ].map(name => [`set${name}`, value => { state[name[0].toLowerCase() + name.slice(1)] = value; }]));
   const calls = [];
   const pollEpoch = { current: 0 };
@@ -28,7 +28,7 @@ function harness(health = {}, response = { ok: true, json: async () => ({ new_so
   const windowBody = source.split('const acceptWindow = (revision?: number) => {')[1].split('\n  };')[0];
   const acceptWindow = new Function('revision', 'streamRef', 'resetStrip', 'setReplay', 'setWindowKey', windowBody);
   const bindings = {
-    pollEpoch, resetStrip, usbRef: { current: 'inactive' },
+    replayRequest: { current: 0 }, pollEpoch, resetStrip, usbRef: { current: 'inactive' },
     applyUsb: value => { state.usb = value; },
     acceptWindow: revision => acceptWindow(revision, streamRef, resetStrip, setters.setReplay, () => {}),
     ...setters, session: new AbortController(), BACKEND: 'http://synthetic.invalid', apiHeaders: () => ({}),
@@ -228,3 +228,27 @@ test('an already queued reconnect cannot reopen a closed workstation', () => {
   assert.equal(sockets.length, 1);
   assert.ok(sockets[0].closed && session.signal.aborted);
 });
+
+test('replay conflict explains the change without replacing live data or echoing server details', async () => {
+  const h = harness({}, { ok: false, status: 409, json: async () => ({ detail: 'secret' }) });
+  h.state.samples = [12];
+  await h.replay();
+  assert.match(h.state.replayError, /stream changed/i);
+  assert.doesNotMatch(h.state.replayError, /secret/);
+  assert.equal(h.state.dataSource, 'SERIAL');
+  assert.deepEqual(h.state.samples, [12]);
+});
+
+for (const next of ['live', 'replay']) {
+  test('late replay error stays silent after another ' + next + ' request', async () => {
+    let finish;
+    const h = harness({}, () => finish
+      ? { ok: true, json: async () => ({ stream_revision: 4, new_source: 'HTTP', record: 'sample' }) }
+      : new Promise(resolve => { finish = resolve; }));
+    const stale = h.replay();
+    await (next === 'live' ? h.switch('HTTP') : h.replay());
+    finish({ ok: false, status: 409 });
+    await stale;
+    assert.equal(h.state.replayError, '');
+  });
+}
