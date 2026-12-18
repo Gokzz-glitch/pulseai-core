@@ -19,6 +19,30 @@ API="${PULSEAI_API_PORT:-8000}"
 GATEWAY="${PULSEAI_REPLAY_PORT:-18081}"
 export VITE_BACKEND_URL="http://127.0.0.1:$GATEWAY"
 umask 077
+PY="${PYTHON:-python3}"
+case "${BUILD-1}" in
+  0)
+    if [ -z "${PYTHON:-}" ] && [ -x .venv-demo/bin/python ]; then
+      PY=.venv-demo/bin/python
+    fi
+    # Fail before touching .env, starting services or attempting any installs.
+    if ! "$PY" -B scripts/demo/check_recorder.py; then
+      echo "Offline recorder unavailable. Prepare Python, Chromium and video support before rehearsal." >&2
+      exit 2
+    fi
+    ;;
+  1)
+    if ! "$PY" -c 'import playwright, aiohttp' 2>/dev/null; then
+      if [ ! -x .venv-demo/bin/python ]; then
+        python3 -m venv .venv-demo
+      fi
+      .venv-demo/bin/pip install -q playwright aiohttp
+      .venv-demo/bin/python -m playwright install chromium
+      PY=.venv-demo/bin/python
+    fi
+    ;;
+  *) echo "BUILD must be 0 or 1" >&2; exit 2 ;;
+esac
 if [ ! -f .env ]; then
   python3 - <<'PYTHON'
 from pathlib import Path
@@ -46,18 +70,9 @@ fi
 
 # shellcheck disable=SC2086
 COMPOSE=(docker compose -f docker-compose.prod.yml ${COMPOSE_EXTRA:-})
-if [ "${BUILD:-1}" = 1 ]; then "${COMPOSE[@]}" up --build -d --wait; else "${COMPOSE[@]}" up --no-build -d --wait; fi
+if [ "${BUILD:-1}" = 1 ]; then "${COMPOSE[@]}" up --build -d --wait; else "${COMPOSE[@]}" up --no-build --pull never -d --wait; fi
 cleanup() { [ "${KEEP:-0}" = 1 ] && echo "Containers retained. The private replay session closes with the browser." || "${COMPOSE[@]}" down; }
 trap cleanup EXIT
 
-PY="${PYTHON:-python3}"
-if ! "$PY" -c 'import playwright, aiohttp' 2>/dev/null; then
-  if [ ! -x .venv-demo/bin/python ]; then
-    python3 -m venv .venv-demo
-  fi
-  .venv-demo/bin/pip install -q playwright aiohttp
-  .venv-demo/bin/python -m playwright install chromium
-  PY=.venv-demo/bin/python
-fi
 "$PY" scripts/demo/replay_demo.py --dashboard "$VITE_BACKEND_URL" --ui "http://127.0.0.1:$UI" --backend "http://127.0.0.1:$API" \
   --runs "$RUNS" --video out/demo --shots out/shots --out out/demo/run.json

@@ -75,8 +75,12 @@ bash scripts/demo/run_demo.sh
 For a disconnected rehearsal, first verify that the images and Chromium are
 installed and the selected interpreter can import Playwright and aiohttp.
 If setup created the project virtual environment, use the command below.
-Otherwise set PYTHON to the interpreter you prepared. BUILD=0 skips the image
-build. Missing Python packages can still trigger an installation attempt.
+Otherwise set PYTHON to the interpreter you prepared. BUILD=0 tests local Chromium video
+recording first, skips dependency installation and forbids Compose image pulls.
+Use a local Docker engine with Compose support for --pull never. If the
+recorder check fails, no services are started. A missing image must be
+prepared during setup. For full network isolation disconnect the host during
+the rehearsal.
 
 ```bash
 PYTHON=.venv-demo/bin/python BUILD=0 RUNS=5 bash scripts/demo/run_demo.sh
