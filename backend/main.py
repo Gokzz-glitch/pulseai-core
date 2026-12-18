@@ -708,7 +708,13 @@ async def replay_start(record: str, speed: float = 1.0,
         "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     state.audit_logger.append("replay_started", {"record": rec["name"], "speed": speed})
-    await manager.broadcast(json.dumps({"type": "replay", **state.replay}))
+    pending = state.replay
+    await manager.broadcast(json.dumps({"type": "replay", **pending}))
+    # A slow viewer can yield control to another source or replay request.
+    if state.replay is not pending or pending["stream_revision"] != state.stream_revision:
+        if state.replay is pending:
+            pending["status"] = "stopped"
+        raise HTTPException(status_code=409, detail="Stream changed during replay startup.")
     state.replay_task = asyncio.create_task(_play_strip(samples, speed))
     return {"status": "playing", **state.replay}
 

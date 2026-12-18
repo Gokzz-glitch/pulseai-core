@@ -99,3 +99,48 @@ def test_switching_source_stops_a_replay(monkeypatch):
 def test_rhythm_version_matches_pack():
     # A new algorithm version must rebuild the pack (scripts/build_replay_pack.py) on purpose.
     assert PACK["algorithm_at_build"] == rhythm.ALGORITHM_VERSION
+
+
+@pytest.mark.parametrize("replacement", ["SERIAL", "REPLAY"])
+def test_pending_replay_cannot_override_new_source(monkeypatch, replacement):
+    import asyncio
+    from device_config import Bench
+
+    monkeypatch.setattr(main, "state", main.State())
+    monkeypatch.setattr(main, "manager", main.ConnectionManager())
+    monkeypatch.setattr(main.ingestor, "bench", Bench("COM42", 230400, 500, "", None))
+    monkeypatch.setattr(main.ingestor, "active_source", "SERIAL")
+    monkeypatch.setattr(main, "API_KEY", "")
+
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        played = []
+
+        async def notify(message):
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+
+        async def play(samples, speed):
+            played.append(speed)
+
+        monkeypatch.setattr(main.manager, "broadcast", notify)
+        monkeypatch.setattr(main, "_play_strip", play)
+        first = asyncio.create_task(main.replay_start("A08144", 1))
+        await asyncio.wait_for(entered.wait(), 2)
+        if replacement == "SERIAL":
+            await main.set_source("SERIAL")
+        else:
+            await main.replay_start("A08144", 2)
+        winner = main.state.replay_task
+        release.set()
+        with pytest.raises(main.HTTPException) as exc:
+            await first
+        assert exc.value.status_code == 409
+        assert main.state.replay_task is winner
+        assert main.state.replay["status"] == ("stopped" if replacement == "SERIAL" else "playing")
+        if winner is not None:
+            await winner
+        assert played == ([] if replacement == "SERIAL" else [2])
+
+    asyncio.run(scenario())
