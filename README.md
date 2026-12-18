@@ -62,12 +62,33 @@ provenance.
   stream. `faculty_demo.html` is a scripted walkthrough with preset results and the
   old labels; it never calls the backend.
 
-## Demo (offline, one command)
+## Rehearse the public recording demo
+
+Allow network access during setup for container images, Python packages and
+Chromium. Use Docker Compose v2, Bash and Python 3. Keep the local demo key
+private. The first command builds the stack and records a run in Chromium.
 
 ```bash
-bash scripts/demo/run_demo.sh            # build, start, replay 4 public recordings in Chromium, record, stop
-KEEP=1 bash scripts/demo/run_demo.sh     # same, then leave the dashboard up on http://localhost:8080
+bash scripts/demo/run_demo.sh
 ```
+
+For a disconnected rehearsal, first verify that the images and Chromium are
+installed and the selected interpreter can import Playwright and aiohttp.
+If setup created the project virtual environment, use the command below.
+Otherwise set PYTHON to the interpreter you prepared. BUILD=0 skips the image
+build. Missing Python packages can still trigger an installation attempt.
+
+```bash
+PYTHON=.venv-demo/bin/python BUILD=0 RUNS=5 bash scripts/demo/run_demo.sh
+```
+
+Check `out/demo/run.json` for each run's result and blocked requests. Review
+the recordings in `out/demo` and screenshots in `out/shots` before presenting.
+Keep a verified recording available in case the live rehearsal fails.
+
+By default, the script stops the stack on exit. Setting `KEEP=1` retains
+the containers for a rerun. The private replay session ends when the browser
+closes. Run the script again to open a new session.
 
 The dashboard's **Replay a public recording** panel streams one of 8 PhysioNet/CinC
 2017 held-out strips through the same buffer and analysis as the sensor, and shows
