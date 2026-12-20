@@ -28,6 +28,8 @@ jobs:
         run: pip install numpy==1.26.4 scipy==1.13.1 "pandas<3" matplotlib
       - name: Compile check
         run: python -m compileall -q backend scripts
+      - name: Offline reliability and FHIR subset tests
+        run: python -m unittest discover -s tests -v
       - name: Claims check (no unsupported accuracy or compliance claims)
         run: python scripts/check_claims.py
       - name: Confidence labels and FHIR status
