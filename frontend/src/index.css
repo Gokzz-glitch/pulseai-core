@@ -1189,3 +1189,31 @@ body {
   padding: 8px 0;
   letter-spacing: 0.05em;
 }
+
+
+/* Clinical workstation override: opaque high-contrast surfaces, no gradients/glass.
+   Maintains existing component markup while eliminating decorative treatment. */
+:root {
+  --bg: #f4f7fa; --bg-2: #ffffff;
+  --surface: #ffffff; --surface-2: #eef3f7; --surface-hover: #e5edf3;
+  --border: #a8b8c7; --border-bright: #6c8194;
+  --text: #142332; --text-2: #354b60; --text-3: #465a6c;
+  --cyan: #005f70; --violet: #174a72; --amber: #784600;
+  --rose: #a21b36; --emerald: #17683b;
+  --cyan-dim: #d9eff2; --violet-dim: #e1ecf6; --amber-dim: #fff2d6;
+  --rose-dim: #fce6ea; --emerald-dim: #dff4e8;
+  --shadow-glass: none; --shadow-glow-cyan: none; --shadow-glow-rose: none;
+}
+body, .header-title, .logo-bg, .glass::before, .scanline,
+.chart-grid-overlay { background-image: none !important; }
+.header-title { color: var(--text) !important; -webkit-text-fill-color: currentColor !important; }
+.app-header, .glass, .source-selector-wrap, .chart-container {
+  background: #fff !important; backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important; box-shadow: none !important;
+  border-color: var(--border) !important;
+}
+.chart-container { background: #f7fafc !important; }
+.chart-container canvas { filter: none !important; }
+#particle-canvas, .scanline { display: none !important; }
+* { text-shadow: none !important; }
+:focus-visible { outline: 3px solid #005f70 !important; outline-offset: 2px; }
