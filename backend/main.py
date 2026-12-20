@@ -400,46 +400,72 @@ def _apply_sqi_gate(result: dict, sqi: float) -> dict:
 
 
 async def predict_logic(window: list, pid: str, sqi: float | None = None) -> dict:
+    """Bounded cloud -> local CNN -> rules fallback, without an inference outage."""
     result: dict = {}
+    tier = "local"
+    failure = None
+    # Invalid window: never send data to an external inference service.
+    if not window or any(not isinstance(v, (int, float)) or
+                         not __import__("math").isfinite(v) for v in window):
+        return {"is_arrhythmia": False, "classification": "Invalid ECG Window - Review",
+                "confidence": None, "confidence_source": "rule",
+                "confidence_calibrated": False, "inference_tier": "abstain",
+                "needs_manual_review": True, "signal_quality": "poor"}
     if COLAB_INFERENCE_URL:
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=2.0) as client:
                 resp = await client.post(
                     f"{COLAB_INFERENCE_URL}/predict",
                     json={"ecg_window": window, "patient_id": pid},
                     headers={"bypass-tunnel-reminder": "true"}
                 )
                 resp.raise_for_status()
-                json_data = resp.json()
-                if isinstance(json_data, dict):
-                    result = json_data
-                    # We cannot see how a remote endpoint produced its score.
+                candidate = resp.json()
+                if (isinstance(candidate, dict)
+                    and isinstance(candidate.get("classification"), str)
+                    and isinstance(candidate.get("is_arrhythmia"), bool)
+                    and candidate.get("confidence") is not None
+                    and isinstance(candidate["confidence"], (float, int))
+                    and not isinstance(candidate["confidence"], bool)
+                    and __import__("math").isfinite(candidate["confidence"])
+                    and 0 <= candidate["confidence"] <= 1):
+                    result = candidate
                     result["confidence_source"] = "remote_unverified"
                     result["confidence_calibrated"] = False
-        except Exception:
-            result = {}
-        if not result:
+                    tier = "cloud_unverified"
+                else:
+                    failure = "invalid_cloud_response"
+        except (httpx.HTTPError, ValueError, TypeError):
+            failure = "cloud_unavailable"
+    if not result:
+        try:
             result = predict_arrhythmia(window)
-    else:
-        result = predict_arrhythmia(window)
-
+            tier = ("local_cnn" if result.get("confidence_source") == "model_output"
+                    else "heuristic")
+        except Exception:
+            # If local model and heuristic both fail, abstain without stopping monitoring.
+            result = {"is_arrhythmia": False, "classification": "Inference Unavailable - Review",
+                      "confidence": None, "confidence_source": "rule",
+                      "confidence_calibrated": False, "needs_manual_review": True}
+            tier = "abstain"
+    result["inference_tier"] = tier
+    if failure is not None:
+        result["fallback_reason"] = failure
     if sqi is not None:
         result = _apply_sqi_gate(result, sqi)
-
     result = _apply_uncertainty_guard(result)
     result = _apply_clinical_advisory(result)
-
     if result.get("is_arrhythmia"):
         raw_conf = result.get("confidence")
-        result.update({
-            "fhir_report": generate_fhir_diagnostic_report(
-                patient_id=pid,
-                classification=str(result.get("classification", "Unknown")),
-                confidence=float(raw_conf) if isinstance(raw_conf, (int, float)) else None,
-                explainability_map=result.get("explainability_map"),
-                confidence_source=str(result.get("confidence_source", "unknown")),
-            )
-        })
+        result["fhir_report"] = generate_fhir_diagnostic_report(
+            patient_id=pid,
+            classification=str(result.get("classification", "Unknown")),
+            confidence=float(raw_conf) if isinstance(raw_conf, (int, float)) and
+                       not isinstance(raw_conf, bool) and
+                       __import__("math").isfinite(raw_conf) and 0 <= raw_conf <= 1 else None,
+            explainability_map=result.get("explainability_map"),
+            confidence_source=str(result.get("confidence_source", "unknown")),
+        )
     return result
 
 @app.websocket("/ws")
