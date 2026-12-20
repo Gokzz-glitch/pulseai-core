@@ -26,75 +26,59 @@ available. No claim of a clean working tree is made.
 - CI already had robustness, confidence provenance, claims and compile checks.
 - Frontend CSS used gradients, translucent panels, blur and ornamental animation.
 
-## Changes in this branch
-- `backend/capture_reliability.py`: explicit admission decisions and omission
-  receipts, uncertainty threshold, reconnect settling interval, measured quiet
-  duration and finite-input checks; bounded expiring sequence-gap repair leases.
-  **Pure Python policy reference only**: firmware must still implement and
-  instrument these operations; no on-device behavior is claimed.
-- `backend/main.py`: bounded 2 s remote request, validate essential response
-  fields, local fallback with tier/failure provenance and abstention on invalid
-  windows or total inference failure. No runtime internet needed for tests.
-- `backend/fhir_generator.py`: FHIR-id, nonempty label, finite bounded score,
-  and confidence-source validation; timezone-aware issued/effective timestamps.
-- `frontend/src/index.css`: high-contrast opaque clinical styling overrides
-  for primary panels and chart areas. Full per-component accessibility and
-  decorative CSS audit remains necessary.
-- `tests/test_capture_reliability.py`: 11 deterministic admission/lease cases.
-- `tests/test_signal_synthetic.py`: 3 synthetic DSP/SQI cases.
-- `tests/test_fhir_r4_subset.py`: 5 structural and negative-input cases.
-- `.github/workflows/ci.yml`: unittest discover gate for these cases.
-- Explainability remains rule-based segments only; **no genuine model gradient
-  attribution/validated saliency has been added**.
+## Offline recorded-data follow-up
 
-## Verification status
-The connected GitHub tool cannot execute commands or attach to a checkout.
-**No tests or build checks were executed in the target sandbox in this pass**.
-All new tests are proposed regression checks, not passing test evidence.
-The `python -m unittest` CI step is configured, but its result is pending.
-No runtime downloads or hardware measurements were used.
+See [research/README.md](research/README.md) for manifests, citations, CPU
+commands, model JSON, per-record metrics and caveats. The experimental
+ventricular ectopy screen used 9,262 training, 3,223 validation and 5,220
+test windows. Test sensitivity 54.7%, specificity 93.1%, precision 78.2%,
+ROC AUC 0.874. With the exploratory rejector, 888 of 1,634 positives were
+flagged, 22 rejected and 724 missed among admitted windows. Of 1,350 later
+noise windows, 9 passed and none triggered a flag. Keep both models offline.
 
-Execute in a CPU-only, network-isolated checkout with dependencies preinstalled:
+Fetched source files via GitHub into an empty sandbox without .git metadata.
+Local git status/log unavailable. Ran Python compileall on staged sources,
+25 unittest cases with PULSEAI_RECORDS, confidence-label checks, five
+synthetic robustness scenarios and a C++ host test. No TensorFlow, full
+frontend build, physical device, or end-to-end FastAPI service test.
+Run the research commands plus:
 
 ```sh
-git status --short
-git log -n 10 --oneline
 python -m compileall -q backend scripts tests
-python -m unittest discover -s tests -v
 python test_confidence_labels.py
 python test_robustness_artifacts.py
-python scripts/check_claims.py
-cd frontend && npm run build
+g++ -std=c++11 -Wall -Werror tests/quiet_serial.cpp -o /tmp/quiet && /tmp/quiet
 ```
 
-The frontend build requires existing local `node_modules`; do not run
-`npm install` in a strictly offline sandbox. Backend ML inference tests should
-avoid downloading TensorFlow weights or ECG datasets.
+* Routing rejects invalid/poor windows before cloud requests, limits remote
+  fields and falls back on connection failures. Recorded replay exercises a
+  mocked service, local logistic scoring, real heuristic and cloud recovery.
+  Keras binary outputs now map positives to Other Arrhythmia. No trained
+  Transformer or validated AF model. Existing heuristics still need review.
+* FHIR export removes the Device performer and rejects invalid IDs and
+  nonfinite attribution. Closed Draft 7 schema tests cover the emitted R4
+  subset and negative mutations. No official HL7 validator, terminology
+  resolution, extension definitions or ABDM profile conformance verified.
+* CSS removes gradients and backdrop blur from the main stylesheet. Check
+  both frontend variants, inline colors and keyboard contrast on a full build.
+* hardware/QuietSerial is an optional USB bench sketch for classic ESP32,
+  GPIO32 and leads 34/35. It never enables radios. It samples controller
+  state and elapsed quiet time, not RF power. It bounds scheduling delay
+  through ADC completion, not absolute clock error. Forty-ms packets repeat
+  one previous block for recovery before a 120 ms receiver deadline.
+  Unrecoverable gaps reset the signal buffer. Omission messages are best
+  effort when UART space is limited. Original MQTT firmware remains separate.
+  capture_reliability.py holds general admission and repair policy tests.
 
-### FHIR / ABDM
-The structural subset test is **not** strict HL7 FHIR R4 schema validation.
-Use locally vendored official HL7 FHIR R4 StructureDefinitions (and an offline
-validator) to validate positive and negative examples and target ABDM profiles.
-Do **not** label this export ABDM compliant. References to Device and Patient
-also require resolvable integration resources and terminology checks.
-Score-source and saliency URLs are prototype-specific extensions.
+## Remaining hardware and validation work
 
-### Hardware-in-the-loop blockers
-1. Port admission policy to ESP32 and test reconnection/brownout settling with
-   actual AD8232 lead-off and ADC measurements; calibrate ADC/clock bounds.
-2. Replace blocking `reconnect_mqtt` with nonblocking connectivity and buffered,
-   time-stamped/sequence-numbered capture; ensure samples do not halt on Wi-Fi loss.
-3. Measure RF noise and scheduling jitter with Wi-Fi/Bluetooth active/inactive;
-   tune quiet-window length from observed metrics rather than assumptions.
-4. Persist bounded omission receipts and repair-lease expiry across transport
-   gaps; test loss, duplication, sequence rollover and power cycles.
-5. Clinically validate ECG morphologies, model labels, patient-disjoint metrics
-   and attribution against held-out recordings before any medical claim.
-6. Re-run full UI visual/accessibility checks; validate with official offline
-   FHIR R4 and ABDM profiles and clinician review.
-
-## Patient safety
-Research prototype only; no autonomous diagnosis, clinical certification,
-ABDM integration or clinically calibrated confidence. Existing README documents
-poor held-out performance (CNN AUC 0.355). Do not deploy for patient monitoring
-without engineering verification, external validation and appropriate regulatory review.
+1. Compile on the target ESP32 Arduino core. Use an isolated ECG simulator,
+   verify pin levels, gain, rails, lead reconnection, brownouts and settling.
+2. Measure jitter, clock drift and ADC noise with RF instrumentation and
+   transport backpressure. Tune timing limits and verify omission persistence.
+3. Exercise burst loss, corruption, duplicate, stale and wrapped sequences.
+   Add integrity checks to quiet serial and validate timestamp continuity.
+   Replace blocking MQTT reconnect before wireless use.
+4. Validate on new patient-disjoint and wearable data including mixed noise,
+   compare decoder with WFDB, validate attribution and run official FHIR R4
+   plus target ABDM checks. Research only. Do not deploy for patient monitoring.

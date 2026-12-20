@@ -49,7 +49,7 @@ def process_ecg(raw_signal_buffer: list, fs: int = FS, filter_config: dict[str, 
       3. Bandpass (0.5–40 Hz) — retains clinically relevant ECG band
     Returns a float list of the same length as input.
     """
-    if len(raw_signal_buffer) < 10:
+    if len(raw_signal_buffer) < 16:
         return raw_signal_buffer
 
     cfg = filter_config or {}
@@ -100,12 +100,10 @@ def compute_signal_quality_index(raw_signal: list, cleaned_signal: list) -> floa
     raw = np.asarray(raw_signal, dtype=np.float64)
     clean = np.asarray(cleaned_signal, dtype=np.float64)
 
-    if clean.size < 16:
+    if (clean.ndim != 1 or raw.shape != clean.shape or clean.size < 16
+            or not np.isfinite(raw).all() or not np.isfinite(clean).all()
+            or np.ptp(raw) < 1e-6 or np.ptp(clean) < 1e-6):
         return 0.0
-
-    finite_ratio = float(np.mean(np.isfinite(clean)))
-    if finite_ratio < 0.95:
-        return max(0.0, finite_ratio - 0.2)
 
     amp_span = float(np.percentile(clean, 95) - np.percentile(clean, 5))
     slope_energy = float(np.mean(np.abs(np.diff(clean)))) if clean.size > 1 else 0.0

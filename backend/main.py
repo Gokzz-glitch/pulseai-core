@@ -5,7 +5,7 @@ import asyncio
 import time
 from datetime import datetime
 import collections
-import httpx  # type: ignore
+from routing import route
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header  # type: ignore
 from pydantic import BaseModel  # type: ignore
 from signal_processing import process_ecg, extract_beat_window, compute_signal_quality_index, classify_signal_quality, FS, SEGMENT_LEN  # type: ignore
@@ -38,7 +38,7 @@ COLAB_INFERENCE_URL: Optional[str] = os.getenv("COLAB_INFERENCE_URL", "").strip(
 if COLAB_INFERENCE_URL:
     logger.info(f"☁️  Colab inference bridge active: {COLAB_INFERENCE_URL}")
 else:
-    logger.info("💻 Local HCTG-Net mode active.")
+    logger.info("💻 Local inference mode active.")
 
 DEPLOYMENT_ENV = os.getenv("PULSEAI_DEPLOYMENT_ENV", "development").strip().lower() or "development"
 STRICT_SAFETY = os.getenv("PULSEAI_STRICT_SAFETY", "1").strip().lower() not in ("0", "false", "no")
@@ -147,6 +147,9 @@ def on_raw_sample(val: float):
 
 def on_status_change(is_on: bool):
     """Update leads off status and broadcast to clients."""
+    if not is_on:
+        state.ecg_buffer.clear()
+        state.prediction_history.clear()
     if state.leads_off == (not is_on): return
     state.leads_off = not is_on
     manager.broadcast_from_thread(json.dumps({
@@ -308,7 +311,8 @@ def stabilize_prediction(result: dict) -> dict:
         out = dict(result)
         out["is_arrhythmia"] = False
         out["classification"] = "Subtle Rhythm Irregularity (Review)"
-        out["model_used"] = f"{out.get('model_used', 'unknown')}+stream-stabilizer"
+        out.pop("fhir_report", None)
+        out["needs_manual_review"] = True
         return out
 
     return result
@@ -400,57 +404,11 @@ def _apply_sqi_gate(result: dict, sqi: float) -> dict:
 
 
 async def predict_logic(window: list, pid: str, sqi: float | None = None) -> dict:
-    """Bounded cloud -> local CNN -> rules fallback, without an inference outage."""
-    result: dict = {}
-    tier = "local"
-    failure = None
-    # Invalid window: never send data to an external inference service.
-    if not window or any(not isinstance(v, (int, float)) or
-                         not __import__("math").isfinite(v) for v in window):
-        return {"is_arrhythmia": False, "classification": "Invalid ECG Window - Review",
-                "confidence": None, "confidence_source": "rule",
-                "confidence_calibrated": False, "inference_tier": "abstain",
-                "needs_manual_review": True, "signal_quality": "poor"}
-    if COLAB_INFERENCE_URL:
-        try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                resp = await client.post(
-                    f"{COLAB_INFERENCE_URL}/predict",
-                    json={"ecg_window": window, "patient_id": pid},
-                    headers={"bypass-tunnel-reminder": "true"}
-                )
-                resp.raise_for_status()
-                candidate = resp.json()
-                if (isinstance(candidate, dict)
-                    and isinstance(candidate.get("classification"), str)
-                    and isinstance(candidate.get("is_arrhythmia"), bool)
-                    and candidate.get("confidence") is not None
-                    and isinstance(candidate["confidence"], (float, int))
-                    and not isinstance(candidate["confidence"], bool)
-                    and __import__("math").isfinite(candidate["confidence"])
-                    and 0 <= candidate["confidence"] <= 1):
-                    result = candidate
-                    result["confidence_source"] = "remote_unverified"
-                    result["confidence_calibrated"] = False
-                    tier = "cloud_unverified"
-                else:
-                    failure = "invalid_cloud_response"
-        except (httpx.HTTPError, ValueError, TypeError):
-            failure = "cloud_unavailable"
-    if not result:
-        try:
-            result = predict_arrhythmia(window)
-            tier = ("local_cnn" if result.get("confidence_source") == "model_output"
-                    else "heuristic")
-        except Exception:
-            # If local model and heuristic both fail, abstain without stopping monitoring.
-            result = {"is_arrhythmia": False, "classification": "Inference Unavailable - Review",
-                      "confidence": None, "confidence_source": "rule",
-                      "confidence_calibrated": False, "needs_manual_review": True}
-            tier = "abstain"
-    result["inference_tier"] = tier
-    if failure is not None:
-        result["fallback_reason"] = failure
+    result = await route(window, pid, sqi, MIN_SQI_FOR_DIAGNOSIS,
+                         COLAB_INFERENCE_URL, predict_arrhythmia)
+    if result["inference_tier"] == "abstain":
+        result["hold_still_required"] = result.get("signal_quality") == "poor"
+        return _apply_clinical_advisory(result)
     if sqi is not None:
         result = _apply_sqi_gate(result, sqi)
     result = _apply_uncertainty_guard(result)

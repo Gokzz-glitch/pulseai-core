@@ -229,11 +229,15 @@ class ArrhythmiaEngine:
         try:
             # Cast to Any to bypass strict type checking on the model object which might be seen as NoneType
             probs = np.array(cast(Any, model).predict(x, verbose=0)).reshape(-1)
+            if not np.isfinite(probs).all() or np.any(probs < 0) or np.any(probs > 1):
+                return None
+            if probs.size not in (1, 3) or (probs.size == 3 and not np.isclose(probs.sum(), 1)):
+                return None
             if probs.size == 1:
-                af_prob = float(np.clip(probs[0], 0.0, 1.0))
-                class_idx = 1 if af_prob >= self.binary_decision_threshold else 0
-                confidence = af_prob if class_idx == 1 else 1.0 - af_prob
-                probs_out = [1.0 - af_prob, af_prob, 0.0]
+                abnormal_prob = float(np.clip(probs[0], 0.0, 1.0))
+                class_idx = 2 if abnormal_prob >= self.binary_decision_threshold else 0
+                confidence = abnormal_prob if class_idx == 2 else 1.0 - abnormal_prob
+                probs_out = [1.0 - abnormal_prob, 0.0, abnormal_prob]
             else:
                 probs = probs / max(np.sum(probs), 1e-6)
                 class_idx = int(np.argmax(probs))

@@ -18,7 +18,7 @@ def validate_r4_subset(report):
     assert isinstance(report, dict)
     assert report["resourceType"] == "DiagnosticReport"
     assert report["status"] == "preliminary"
-    assert re.fullmatch(r"[A-Za-z0-9\\-.]{1,64}", report["id"])
+    assert re.fullmatch(r"[A-Za-z0-9.-]{1,64}", report["id"])
     assert report["subject"]["reference"].startswith("Patient/")
     assert isinstance(report["code"], dict)
     assert report["code"].get("coding")

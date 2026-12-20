@@ -45,7 +45,7 @@ def generate_fhir_diagnostic_report(
       heuristics, not Grad-CAM: no gradient attribution is computed.
     - It has not been validated against ABDM or any FHIR profile.
     """
-    if not re.fullmatch(r"[A-Za-z0-9\\-.]{1,64}", patient_id):
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
         raise ValueError("Patient reference ID must be a valid FHIR id")
     if not isinstance(classification, str) or not classification.strip():
         raise ValueError("classification must be nonempty")
@@ -96,12 +96,6 @@ def generate_fhir_diagnostic_report(
         },
         "effectiveDateTime": now,
         "issued": now,
-        "performer": [
-            {
-                "reference": "Device/PulseAI-Engine",
-                "display": "PulseAI rhythm engine (unvalidated)"
-            }
-        ],
         "conclusion": classification,
         "conclusionCode": [_conclusion_code(classification)],
         "extension": extensions,
@@ -111,7 +105,7 @@ def generate_fhir_diagnostic_report(
         # Rule-based segment of interest from the signal heuristics, for review.
         fhir_report["extension"].append({
             "url": f"{EXT_BASE}/saliency-window",
-            "valueString": json.dumps(explainability_map)
+            "valueString": json.dumps(explainability_map, allow_nan=False)
         })
 
     return fhir_report

@@ -345,6 +345,8 @@ class DataIngestor:
 
     async def _run_serial(self):
         """Read from direct USB connection."""
+        from quiet_serial import Receiver
+        receiver = Receiver()
         count = 0
         while self.is_running:
             if self.active_source == "SERIAL":
@@ -373,6 +375,7 @@ class DataIngestor:
                             await asyncio.sleep(2)
                             continue
                             
+                        receiver = Receiver()
                         self._serial_conn = serial.Serial(target_port, self.serial_baud, timeout=0.1)
                         self._serial_missing_since = None
                         logger.info(f"🔌 Serial connected on {target_port}")
@@ -381,7 +384,15 @@ class DataIngestor:
                     if conn is not None and conn.in_waiting > 0:
                         line = conn.readline().decode('utf-8', errors='ignore').strip()
                         if line:
-                            if line == "LEADS_OFF":
+                            if line.startswith(("ECG,", "OMIT,")):
+                                reset, samples = receiver.accept(line, time.monotonic_ns() // 1000000)
+                                if reset:
+                                    self._update_status(False)
+                                if samples:
+                                    self._update_status(True)
+                                    for sample in samples:
+                                        self.on_data(sample)
+                            elif line == "LEADS_OFF":
                                 self._update_status(False)
                             else:
                                 packet_val = self._decode_packetized_sample(line)
@@ -396,6 +407,7 @@ class DataIngestor:
                                 except ValueError:
                                     pass
                 except Exception as e:
+                    self._update_status(False)
                     logger.warning(f"Serial Ingestion Error: {e}")
                     self._serial_conn = None
                     if self._serial_missing_since is None:
@@ -447,7 +459,15 @@ class DataIngestor:
                             break
                         line = data.decode().strip()
                         if line:
-                            if line == "LEADS_OFF":
+                            if line.startswith(("ECG,", "OMIT,")):
+                                reset, samples = receiver.accept(line, time.monotonic_ns() // 1000000)
+                                if reset:
+                                    self._update_status(False)
+                                if samples:
+                                    self._update_status(True)
+                                    for sample in samples:
+                                        self.on_data(sample)
+                            elif line == "LEADS_OFF":
                                 self._update_status(False)
                             else:
                                 try:
