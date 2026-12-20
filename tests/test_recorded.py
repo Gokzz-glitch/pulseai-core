@@ -77,7 +77,9 @@ class SerialBlocks(unittest.TestCase):
         from quiet_serial import Receiver
         rx = Receiver()
         def packet(seq):
-            return f"ECG,{seq},"+"0801"*20+","+"0800"*20
+            from binascii import crc_hqx
+            body = f"ECG,{seq},"+"0801"*20+","+"0800"*20
+            return f"{body},{crc_hqx(body.encode(), 0xffff):04x}"
         self.assertTrue(rx.accept(packet(1), 0)[0])
         reset, samples = rx.accept(packet(3), 80)
         self.assertFalse(reset)
@@ -89,3 +91,8 @@ class SerialBlocks(unittest.TestCase):
         self.assertEqual(len(samples), 20)
         self.assertEqual(rx.accept("OMIT,6,clock", 240), (True, []))
         self.assertTrue(rx.accept(packet(7), 280)[0])
+        self.assertEqual(rx.accept(packet(6), 300), (False, []))
+        self.assertEqual(rx.accept(packet(8).replace("0801", "0802", 1), 320), (True, []))
+        self.assertTrue(rx.accept(packet(2**32-1), 360)[0])
+        self.assertFalse(rx.accept(packet(0), 400)[0])
+        self.assertEqual(rx.accept(packet(1)[:-5], 440), (True, []))

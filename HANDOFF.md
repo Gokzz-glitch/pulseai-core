@@ -77,8 +77,29 @@ g++ -std=c++11 -Wall -Werror tests/quiet_serial.cpp -o /tmp/quiet && /tmp/quiet
 2. Measure jitter, clock drift and ADC noise with RF instrumentation and
    transport backpressure. Tune timing limits and verify omission persistence.
 3. Exercise burst loss, corruption, duplicate, stale and wrapped sequences.
-   Add integrity checks to quiet serial and validate timestamp continuity.
+   Verify quiet serial integrity checks and validate timestamp continuity.
    Replace blocking MQTT reconnect before wireless use.
 4. Validate on new patient-disjoint and wearable data including mixed noise,
    compare decoder with WFDB, validate attribution and run official FHIR R4
    plus target ABDM checks. Research only. Do not deploy for patient monitoring.
+
+## Related-work implementation follow-up
+
+See [comparison, sources and experiment commands](research/RELATED_WORK.md).
+The context model improved on six original records and regressed on seven
+additional records. No live model promotion. Added 21 checksummed inputs
+to the research manifest, without committing raw signals. The recorded
+CPU comparison ran twice, with the second run adding review analysis.
+31 tests passed with PULSEAI_RECORDS set, including mocked socket/MQTT
+transports, stream resets, and a recorded scoring regression. Host C++,
+Python compileall, confidence checks and the synthetic robustness suite passed.
+
+QuietSerial firmware and receiver must be updated together. Data format is
+ECG,seq,current,previous,crc with four lowercase hex CRC-16/CCITT-FALSE
+digits over ASCII before the final comma. Old unchecked ECG blocks reset
+capture. OMIT messages remain fail-closed. Legacy raw serial and MQTT have
+no such integrity guarantee. Verify firmware compilation, UART timing and
+packet loss on hardware. Receiver tests use mocks, no physical connection.
+Pending cloud results are discarded after a stream reset or a newer result.
+Use isolated bench data only. The public MQTT configuration is unsuitable
+for patient data. Official FHIR and ABDM checks remain outstanding.

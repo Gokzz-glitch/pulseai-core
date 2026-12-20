@@ -1,4 +1,5 @@
 import logging
+from quiet_serial import Receiver
 import asyncio
 import sys
 import json
@@ -321,17 +322,26 @@ class DataIngestor:
             client.subscribe(self.mqtt_topic)  # type: ignore
             logger.info(f"✅ Ingestor MQTT Connected: {self.mqtt_topic}")
 
+        loop = asyncio.get_running_loop()
+
+        def deliver(payload):
+            if self.active_source != "MQTT" or not self.is_running:
+                return
+            if payload.strip() == b"LEADS_OFF":
+                self._update_status(False)
+                return
+            try:
+                value = float(payload)
+            except ValueError:
+                return
+            if math.isfinite(value):
+                self._update_status(True)
+                self.on_data(value)
+
         def on_message(client, userdata, msg):
-            if self.active_source == "MQTT":
-                try:
-                    payload = msg.payload.decode().strip()
-                    if payload == "LEADS_OFF":
-                        self._update_status(False)
-                    else:
-                        self._update_status(True)
-                        self.on_data(float(payload))
-                except Exception:
-                    pass
+            # Paho runs on its own thread. asyncio inference runs on the event loop.
+            if self.active_source == "MQTT" and self.is_running:
+                loop.call_soon_threadsafe(deliver, msg.payload)
 
         try:
             client = mqtt.Client(client_id=f"PulseAI-Ingestor-{random.randint(0,1000)}")  # type: ignore
@@ -345,7 +355,6 @@ class DataIngestor:
 
     async def _run_serial(self):
         """Read from direct USB connection."""
-        from quiet_serial import Receiver
         receiver = Receiver()
         count = 0
         while self.is_running:
@@ -447,6 +456,7 @@ class DataIngestor:
             if self.active_source == "SOCKET" or self.active_source == "WIRELESS":
                 try:
                     logger.info(f"📡 Attempting connection to Wireless Bridge at {self.socket_remote_host}:{self.socket_remote_port}...")
+                    receiver = Receiver()
                     reader, writer = await asyncio.open_connection(
                         self.socket_remote_host, self.socket_remote_port
                     )
@@ -455,7 +465,7 @@ class DataIngestor:
                     
                     while self.is_running and self.active_source in ["SOCKET", "WIRELESS"]:
                         data = await reader.readline()
-                        if not data:
+                        if not data or self.active_source not in ("SOCKET", "WIRELESS"):
                             break
                         line = data.decode().strip()
                         if line:
@@ -477,11 +487,15 @@ class DataIngestor:
                                 except ValueError:
                                     pass
                     
+                    if self.active_source in ("SOCKET", "WIRELESS"):
+                        self._update_status(False)
                     writer.close()
                     await writer.wait_closed()
                     logger.info("👋 Wireless connection closed.")
                     
                 except Exception as e:
+                    if self.active_source in ("SOCKET", "WIRELESS"):
+                        self._update_status(False)
                     logger.warning(f"Socket Connection Error: {e}. Retrying in 5s...")
                     await asyncio.sleep(5)
             else:

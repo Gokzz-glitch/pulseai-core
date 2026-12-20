@@ -1,7 +1,9 @@
+#include "../hardware/QuietSerial/Packet.h"
 #include "../hardware/QuietSerial/Admission.h"
 #include <cassert>
 #include <cstring>
 int main() {
+  assert(blockCrc("123456789") == 0x29b1);
   Admission g;
   assert(g.check(0,true,true,0,true));
   assert(!g.check(250000,true,true,500,true));

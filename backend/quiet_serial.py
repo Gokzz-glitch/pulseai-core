@@ -1,5 +1,6 @@
 """40 ms blocks. Previous block redundancy repairs only one bounded gap."""
 import re
+from binascii import crc_hqx
 
 
 class Receiver:
@@ -18,16 +19,27 @@ class Receiver:
         if line.startswith("OMIT,"):
             self.__init__()
             return True, []
-        _, seq, data, previous = line.split(",")
+        try:
+            body, checksum = line.rsplit(",", 1)
+            if checksum != f"{crc_hqx(body.encode('ascii'), 0xffff):04x}":
+                raise ValueError("Bad checksum")
+            prefix, seq, data, previous = body.split(",")
+            if prefix != "ECG" or not re.fullmatch(r"[0-9]{1,10}", seq):
+                raise ValueError("Bad block header")
+            if previous != "-":
+                self.decode(previous)
+            samples = self.decode(data)
+            if int(seq) >= 2**32:
+                raise ValueError("Sequence out of range")
+        except ValueError:
+            self.__init__()
+            return True, []
         seq = int(seq)
-        if not 0 <= seq < 2**32:
-            raise ValueError("Sequence out of range")
-        samples = self.decode(data)
         reset = self.last is None
         if not reset:
             delta = (seq-self.last) % 2**32
             elapsed = now_ms-self.at
-            if delta == 0:
+            if delta == 0 or (delta >= 2**31 and 0 <= elapsed < 120):
                 return False, []
             if delta == 2 and 0 <= elapsed < 120 and previous != "-":
                 samples = self.decode(previous) + samples

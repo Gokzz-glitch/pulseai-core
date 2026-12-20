@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 import collections
 from routing import route
+from stream_guard import StreamGuard
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header  # type: ignore
 from pydantic import BaseModel  # type: ignore
 from signal_processing import process_ecg, extract_beat_window, compute_signal_quality_index, classify_signal_quality, FS, SEGMENT_LEN  # type: ignore
@@ -131,6 +132,7 @@ class State:
         manager.broadcast_from_thread(json.dumps(payload))
 
 state = State()
+stream_guard = StreamGuard()
 
 # --- Data Ingestion Engine ---
 def on_raw_sample(val: float):
@@ -148,8 +150,7 @@ def on_raw_sample(val: float):
 def on_status_change(is_on: bool):
     """Update leads off status and broadcast to clients."""
     if not is_on:
-        state.ecg_buffer.clear()
-        state.prediction_history.clear()
+        stream_guard.reset(state)
     if state.leads_off == (not is_on): return
     state.leads_off = not is_on
     manager.broadcast_from_thread(json.dumps({
@@ -341,11 +342,15 @@ async def run_inference_cycle():
     
     patient = state.active_patient
     pid = patient.patient_id if patient else "pulseai-global"
-    cleaned = process_ecg(list(state.ecg_buffer), filter_config=state.filter_config)
-    sqi = compute_signal_quality_index(list(state.ecg_buffer), cleaned)
+    ticket = stream_guard.begin()
+    snapshot = list(state.ecg_buffer)
+    cleaned = process_ecg(snapshot, filter_config=state.filter_config)
+    sqi = compute_signal_quality_index(snapshot, cleaned)
     window = extract_beat_window(cleaned)
     
     res = await predict_logic(window, pid, sqi=sqi)
+    if not stream_guard.accept(ticket):
+        return
     res = stabilize_prediction(res)
     state.latest_prediction = res
     if res.get("fhir_report"):
@@ -376,7 +381,7 @@ async def run_inference_cycle():
         "type": "prediction",
         "patient_id": pid,
         **res,
-        "ecg_snapshot": [*state.ecg_buffer]
+        "ecg_snapshot": snapshot
     }))
     state.audit_logger.append("prediction_emitted", {
         "patient_id": pid,
@@ -463,6 +468,7 @@ async def set_source(source: str, x_api_key: Optional[str] = Header(default=None
     _enforce_api_key(x_api_key)
     if REALTIME_ONLY and source.upper() == "SIMULATION":
         raise HTTPException(status_code=403, detail="Realtime-only policy is enabled. SIMULATION source is blocked.")
+    stream_guard.reset(state)
     ingestor.set_source(source)
     return {"status": "success", "new_source": ingestor.active_source}
 
@@ -512,8 +518,7 @@ async def set_simulation_mode(mode: str, x_api_key: Optional[str] = Header(defau
     
     # Flush buffer + block inference for 2s so stale disease samples don't
     # produce false positives right after switching to Normal / another mode
-    state.ecg_buffer.clear()
-    state._eval_counter = 0
+    stream_guard.reset(state)
     state.transition_until = time.time() + 2.0  # 2 second transition grace period
     return {"status": "success", "mode": mode}
 
@@ -527,6 +532,7 @@ async def ingest_data(value: float, x_api_key: Optional[str] = Header(default=No
 @app.post("/api/patient")
 async def register_patient(patient: PatientSession, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     _enforce_api_key(x_api_key)
+    stream_guard.reset(state)
     state.active_patient = patient
     if ALLOW_PHI_LOGS:
         logger.info(f"Patient registered: {patient.patient_id} — {patient.name}, age {patient.age}")

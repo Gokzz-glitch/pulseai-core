@@ -67,15 +67,21 @@ def annotations(data):
     raise ValueError("Incomplete annotation file")
 
 
-def prepare(path):
-    signal = read_signal(path)
-    labels = [set() for _ in range(len(signal)//720)]
+def window_labels(path, length):
+    labels = [set() for _ in range(length//720)]
     noise = path.parent.name == "noise"
     if not noise:
         for t, kind in annotations(path.with_suffix(".atr").read_bytes()):
             if 0 <= t//720 < len(labels) and kind in {*range(1,17), 30, 34, 35, 38, 41}:
                 labels[t//720].add(kind)
-    x, y, rejected = [], [], 0
+    return labels
+
+
+def prepare(path, with_indices=False):
+    signal = read_signal(path)
+    labels = window_labels(path, len(signal))
+    noise = path.parent.name == "noise"
+    x, y, rejected, indices = [], [], 0, []
     for j, kinds in enumerate(labels):
         if not noise and (not kinds or kinds - {1, 5}):
             continue
@@ -84,9 +90,11 @@ def prepare(path):
         if compute_signal_quality_index(raw, clean) < .45:
             rejected += 1
             continue
+        indices.append(j)
         x.append(clean)
         y.append(int(5 in kinds))
-    return np.asarray(x), np.asarray(y), rejected
+    result = np.asarray(x), np.asarray(y), rejected
+    return (*result, indices) if with_indices else result
 
 
 def metrics(y, p, threshold):

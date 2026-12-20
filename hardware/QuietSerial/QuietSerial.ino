@@ -4,6 +4,7 @@
 #include <esp_timer.h>
 #include <esp32-hal-bt.h>
 #include "Admission.h"
+#include "Packet.h"
 
 Admission gate;
 int64_t due;
@@ -40,7 +41,9 @@ void loop() {
     if (Serial.availableForWrite() >= 48) Serial.printf("OMIT,%lu,%s\n", (unsigned long)seq, omission);
     strcpy(previous, "-");
   } else {
-    Serial.printf("ECG,%lu,%s,%s\n", (unsigned long)seq, current, previous);
+    char body[180];
+    snprintf(body, sizeof(body), "ECG,%lu,%s,%s", (unsigned long)seq, current, previous);
+    Serial.printf("%s,%04x\n", body, (unsigned)blockCrc(body));
     strcpy(previous, current);
   }
   ++seq;
