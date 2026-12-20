@@ -1,4 +1,6 @@
 import uuid
+import math
+import re
 from datetime import datetime
 import json
 from typing import Optional
@@ -43,7 +45,18 @@ def generate_fhir_diagnostic_report(
       heuristics, not Grad-CAM: no gradient attribution is computed.
     - It has not been validated against ABDM or any FHIR profile.
     """
-    now = datetime.utcnow().isoformat() + "Z"
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
+        raise ValueError("Patient reference ID must be a valid FHIR id")
+    if not isinstance(classification, str) or not classification.strip():
+        raise ValueError("classification must be nonempty")
+    if confidence is not None and (
+        isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+        or not math.isfinite(confidence) or not 0 <= confidence <= 1
+    ):
+        raise ValueError("confidence must be a finite score in [0,1]")
+    if confidence_source not in {"rule", "model_output", "remote_unverified", "unknown"}:
+        raise ValueError("unknown confidence source")
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
     report_id = str(uuid.uuid4())
 
     extensions = [
@@ -83,12 +96,6 @@ def generate_fhir_diagnostic_report(
         },
         "effectiveDateTime": now,
         "issued": now,
-        "performer": [
-            {
-                "reference": "Device/PulseAI-Engine",
-                "display": "PulseAI rhythm engine (unvalidated)"
-            }
-        ],
         "conclusion": classification,
         "conclusionCode": [_conclusion_code(classification)],
         "extension": extensions,
@@ -98,7 +105,7 @@ def generate_fhir_diagnostic_report(
         # Rule-based segment of interest from the signal heuristics, for review.
         fhir_report["extension"].append({
             "url": f"{EXT_BASE}/saliency-window",
-            "valueString": json.dumps(explainability_map)
+            "valueString": json.dumps(explainability_map, allow_nan=False)
         })
 
     return fhir_report

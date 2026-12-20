@@ -1,14 +1,20 @@
+from contextlib import asynccontextmanager
 import logging
+import math
+import re
 import json
 import os
 import asyncio
 import time
 from datetime import datetime
 import collections
-import httpx  # type: ignore
+from routing import route
+from monitoring import LatestWorker, CloudRetry, Episodes
+from signal_processing import normalize_request, detector_agreement
+from stream_guard import StreamGuard
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header  # type: ignore
 from pydantic import BaseModel  # type: ignore
-from signal_processing import process_ecg, extract_beat_window, compute_signal_quality_index, classify_signal_quality, FS, SEGMENT_LEN  # type: ignore
+from signal_processing import process_ecg, compute_signal_quality_index, classify_signal_quality, FS, SEGMENT_LEN  # type: ignore
 from ml_model import predict_arrhythmia, get_model_status  # type: ignore
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
@@ -20,7 +26,17 @@ from audit_log import AuditLogger, stable_client_id  # type: ignore
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="PulseAI Edge-Cloud Platform", version="2.1.0")
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        await startup_event()
+        yield
+    finally:
+        await shutdown_event()
+
+
+app = FastAPI(title="PulseAI Edge-Cloud Platform", version="2.1.0", lifespan=lifespan)
+api_slots = asyncio.Semaphore(max(1, int(os.getenv("PULSEAI_API_CONCURRENCY", "2"))))
 
 cors_origins = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
 allow_origins = [o.strip() for o in cors_origins.split(",") if o.strip()] or ["*"]
@@ -38,7 +54,7 @@ COLAB_INFERENCE_URL: Optional[str] = os.getenv("COLAB_INFERENCE_URL", "").strip(
 if COLAB_INFERENCE_URL:
     logger.info(f"☁️  Colab inference bridge active: {COLAB_INFERENCE_URL}")
 else:
-    logger.info("💻 Local HCTG-Net mode active.")
+    logger.info("💻 Local inference mode active.")
 
 DEPLOYMENT_ENV = os.getenv("PULSEAI_DEPLOYMENT_ENV", "development").strip().lower() or "development"
 STRICT_SAFETY = os.getenv("PULSEAI_STRICT_SAFETY", "1").strip().lower() not in ("0", "false", "no")
@@ -131,10 +147,17 @@ class State:
         manager.broadcast_from_thread(json.dumps(payload))
 
 state = State()
+stream_guard = StreamGuard()
+worker = LatestWorker()
+cloud_retry = CloudRetry()
+episodes = Episodes()
 
 # --- Data Ingestion Engine ---
 def on_raw_sample(val: float):
     """Callback for every raw sample received from ANY source."""
+    if not math.isfinite(val):
+        on_status_change(False)
+        return
     state.ecg_buffer.append(val)
     
     state._eval_counter += 1
@@ -143,10 +166,13 @@ def on_raw_sample(val: float):
         # Skip inference during the 2-second transition window after a mode switch
         if time.time() < state.transition_until:
             return
-        asyncio.create_task(run_inference_cycle())
+        worker.submit(run_inference_cycle, stream_guard.begin(), list(state.ecg_buffer),
+                      time.monotonic())
 
 def on_status_change(is_on: bool):
     """Update leads off status and broadcast to clients."""
+    if not is_on:
+        stream_guard.reset(state)
     if state.leads_off == (not is_on): return
     state.leads_off = not is_on
     manager.broadcast_from_thread(json.dumps({
@@ -203,14 +229,13 @@ class ConnectionManager:
             state.audit_logger.append("viewer_disconnected", {"viewer_id": str(viewer_id)})
 
     async def broadcast(self, message: str):
-        dead = []
-        for ws in self.active_connections:
+        async def send(ws):
             try:
-                await ws.send_text(message)
+                await asyncio.wait_for(ws.send_text(message), timeout=1.0)
             except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(ws)
+                self.disconnect(ws)
+
+        await asyncio.gather(*(send(ws) for ws in tuple(self.active_connections)))
 
     def broadcast_from_thread(self, message: str):
         loop = self._loop
@@ -235,6 +260,8 @@ def _startup_safety_checks() -> None:
         if COLAB_INFERENCE_URL and not COLAB_INFERENCE_URL.lower().startswith("https://"):
             raise RuntimeError("COLAB_INFERENCE_URL must use HTTPS in production.")
 
+    if not 0 <= MIN_SQI_FOR_DIAGNOSIS <= 1:
+        raise RuntimeError("Invalid SQI threshold")
     if STRICT_SAFETY and MIN_SQI_FOR_DIAGNOSIS < 0.40:
         raise RuntimeError("PULSEAI_MIN_SQI_FOR_DIAGNOSIS is too low for strict safety mode.")
 
@@ -286,6 +313,9 @@ def _apply_uncertainty_guard(result: dict) -> dict:
 
 def stabilize_prediction(result: dict) -> dict:
     """Smooth noisy per-window decisions using a short rolling consensus."""
+    if result.get("inference_tier") == "abstain":
+        state.prediction_history.clear()
+        return result
     if not STABILIZER_ENABLED:
         return result
 
@@ -308,12 +338,12 @@ def stabilize_prediction(result: dict) -> dict:
         out = dict(result)
         out["is_arrhythmia"] = False
         out["classification"] = "Subtle Rhythm Irregularity (Review)"
-        out["model_used"] = f"{out.get('model_used', 'unknown')}+stream-stabilizer"
+        out.pop("fhir_report", None)
+        out["needs_manual_review"] = True
         return out
 
     return result
 
-@app.on_event("startup")
 async def startup_event():
     manager.set_loop(asyncio.get_running_loop())
     try:
@@ -321,31 +351,34 @@ async def startup_event():
         await ingestor.start()
         logger.info(f"🚀 PulseAI Ingestion Engine started (Active Source: {ingestor.active_source})")
         # Start Firebase Service in a separate thread/background
-        state.firebase_service.start()
+        if state.firebase_service.key_path:
+            state.firebase_service.start()
     except Exception as exc:
         logger.error(f"Ingestion Engine failed to start: {exc}")
+        raise
 
-@app.on_event("shutdown")
 async def shutdown_event():
     logger.info("👋 Shutting down PulseAI platform...")
     await ingestor.stop()
+    await worker.stop()
+    stream_guard.reset(state)
     state.firebase_service.stop()
 
-async def run_inference_cycle():
+async def run_inference_cycle(ticket, snapshot, captured_at):
     """Trigger AI processing and broadcast results."""
-    if len(state.ecg_buffer) < SEGMENT_LEN: return
+    if ticket[0] != stream_guard.epoch:
+        return
     
     patient = state.active_patient
     pid = patient.patient_id if patient else "pulseai-global"
-    cleaned = process_ecg(list(state.ecg_buffer), filter_config=state.filter_config)
-    sqi = compute_signal_quality_index(list(state.ecg_buffer), cleaned)
-    window = extract_beat_window(cleaned)
-    
-    res = await predict_logic(window, pid, sqi=sqi)
+    res = await analyze_samples(snapshot, pid, state.filter_config)
+    if not stream_guard.accept(ticket):
+        return
     res = stabilize_prediction(res)
+    episodes.annotate(res, *ticket, captured_at)
+    state.latest_diagnostic = res.get("fhir_report")
     state.latest_prediction = res
     if res.get("fhir_report"):
-        state.latest_diagnostic = res["fhir_report"]
         state.audit_logger.append("critical_alert_generated", {
             "patient_id": pid,
             "classification": str(res.get("classification", "Unknown")),
@@ -355,7 +388,7 @@ async def run_inference_cycle():
             "active_viewers": list(state.active_viewers.keys()),
         })
 
-    state.firebase_service.push_prediction_event({
+    firebase_payload = {
         "patient_id": pid,
         "classification": str(res.get("classification", "Unknown")),
         "confidence": float(res.get("confidence", 0.0) or 0.0),
@@ -366,13 +399,14 @@ async def run_inference_cycle():
         "subtle_anomaly_flag": bool(res.get("subtle_anomaly_flag", False)),
         "subtle_anomaly_score": float(res.get("subtle_anomaly_score", 0.0) or 0.0),
         "timestamp": datetime.now().isoformat(),
-    })
-    
+        "episode": res.get("episode"),
+    }
+
     manager.broadcast_from_thread(json.dumps({
         "type": "prediction",
         "patient_id": pid,
         **res,
-        "ecg_snapshot": [*state.ecg_buffer]
+        "ecg_snapshot": snapshot
     }))
     state.audit_logger.append("prediction_emitted", {
         "patient_id": pid,
@@ -382,6 +416,10 @@ async def run_inference_cycle():
         "model_used": str(res.get("model_used", "unknown")),
         "active_viewers": list(state.active_viewers.keys()),
     })
+
+    if state.firebase_service.app is not None:
+        await asyncio.to_thread(state.firebase_service.push_prediction_event, firebase_payload)
+
 
 def _apply_sqi_gate(result: dict, sqi: float) -> dict:
     out = dict(result)
@@ -399,47 +437,35 @@ def _apply_sqi_gate(result: dict, sqi: float) -> dict:
     return out
 
 
-async def predict_logic(window: list, pid: str, sqi: float | None = None) -> dict:
-    result: dict = {}
-    if COLAB_INFERENCE_URL:
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(
-                    f"{COLAB_INFERENCE_URL}/predict",
-                    json={"ecg_window": window, "patient_id": pid},
-                    headers={"bypass-tunnel-reminder": "true"}
-                )
-                resp.raise_for_status()
-                json_data = resp.json()
-                if isinstance(json_data, dict):
-                    result = json_data
-                    # We cannot see how a remote endpoint produced its score.
-                    result["confidence_source"] = "remote_unverified"
-                    result["confidence_calibrated"] = False
-        except Exception:
-            result = {}
-        if not result:
-            result = predict_arrhythmia(window)
-    else:
-        result = predict_arrhythmia(window)
+async def analyze_samples(raw, pid, filters):
+    window = process_ecg(raw, filter_config=filters)[-SEGMENT_LEN:]
+    sqi = compute_signal_quality_index(raw[-SEGMENT_LEN:], window)
+    result = await predict_logic(window, pid, sqi=sqi)
+    result["beat_agreement"] = detector_agreement(window)
+    return result
 
+
+async def predict_logic(window: list, pid: str, sqi: float | None = None) -> dict:
+    result = await route(window, pid, sqi, MIN_SQI_FOR_DIAGNOSIS,
+                         COLAB_INFERENCE_URL, predict_arrhythmia, retry=cloud_retry)
+    if result["inference_tier"] == "abstain":
+        result["hold_still_required"] = result.get("signal_quality") == "poor"
+        return _apply_clinical_advisory(result)
     if sqi is not None:
         result = _apply_sqi_gate(result, sqi)
-
     result = _apply_uncertainty_guard(result)
     result = _apply_clinical_advisory(result)
-
     if result.get("is_arrhythmia"):
         raw_conf = result.get("confidence")
-        result.update({
-            "fhir_report": generate_fhir_diagnostic_report(
-                patient_id=pid,
-                classification=str(result.get("classification", "Unknown")),
-                confidence=float(raw_conf) if isinstance(raw_conf, (int, float)) else None,
-                explainability_map=result.get("explainability_map"),
-                confidence_source=str(result.get("confidence_source", "unknown")),
-            )
-        })
+        result["fhir_report"] = generate_fhir_diagnostic_report(
+            patient_id=pid,
+            classification=str(result.get("classification", "Unknown")),
+            confidence=float(raw_conf) if isinstance(raw_conf, (int, float)) and
+                       not isinstance(raw_conf, bool) and
+                       __import__("math").isfinite(raw_conf) and 0 <= raw_conf <= 1 else None,
+            explainability_map=result.get("explainability_map"),
+            confidence_source=str(result.get("confidence_source", "unknown")),
+        )
     return result
 
 @app.websocket("/ws")
@@ -467,6 +493,8 @@ async def health():
         "active_source": ingestor.active_source,
         "leads_off": state.leads_off,
         "buffer_samples": len(state.ecg_buffer),
+        "stream": {"coalesced_windows": worker.coalesced, "worker_errors": worker.errors,
+                   "cloud_skips": cloud_retry.skipped, "pending": worker.pending is not None},
         "active_patient": patient.patient_id if patient else None,
         "filter_config": state.filter_config,
         "realtime_only": REALTIME_ONLY,
@@ -479,7 +507,11 @@ async def set_source(source: str, x_api_key: Optional[str] = Header(default=None
     _enforce_api_key(x_api_key)
     if REALTIME_ONLY and source.upper() == "SIMULATION":
         raise HTTPException(status_code=403, detail="Realtime-only policy is enabled. SIMULATION source is blocked.")
-    ingestor.set_source(source)
+    try:
+        ingestor.set_source(source)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    stream_guard.reset(state)
     return {"status": "success", "new_source": ingestor.active_source}
 
 @app.post("/api/config/wireless")
@@ -500,6 +532,7 @@ async def get_filter_config(x_api_key: Optional[str] = Header(default=None, alia
 async def set_filter_config(config: FilterConfig, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     _enforce_api_key(x_api_key)
     mains = 60 if int(config.mains_hz) == 60 else 50
+    stream_guard.reset(state)
     state.filter_config = {
         "mains_hz": mains,
         "notch_enabled": bool(config.notch_enabled),
@@ -528,8 +561,7 @@ async def set_simulation_mode(mode: str, x_api_key: Optional[str] = Header(defau
     
     # Flush buffer + block inference for 2s so stale disease samples don't
     # produce false positives right after switching to Normal / another mode
-    state.ecg_buffer.clear()
-    state._eval_counter = 0
+    stream_guard.reset(state)
     state.transition_until = time.time() + 2.0  # 2 second transition grace period
     return {"status": "success", "mode": mode}
 
@@ -543,6 +575,9 @@ async def ingest_data(value: float, x_api_key: Optional[str] = Header(default=No
 @app.post("/api/patient")
 async def register_patient(patient: PatientSession, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     _enforce_api_key(x_api_key)
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient.patient_id):
+        raise HTTPException(status_code=422, detail="Invalid patient ID")
+    stream_guard.reset(state)
     state.active_patient = patient
     if ALLOW_PHI_LOGS:
         logger.info(f"Patient registered: {patient.patient_id} — {patient.name}, age {patient.age}")
@@ -567,17 +602,29 @@ async def get_latest_diagnostic(x_api_key: Optional[str] = Header(default=None, 
 @app.post("/api/predict")
 async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     _enforce_api_key(x_api_key)
-    ecg_window = payload.get("ecg_window")
-    if not ecg_window or len(ecg_window) < 10:
-        raise HTTPException(status_code=400, detail="'ecg_window' must have at least 10 samples.")
+    if api_slots.locked():
+        raise HTTPException(status_code=429, detail="Inference capacity reached",
+                            headers={"Retry-After": "1"})
+    async with api_slots:
+        return await analyze_request(payload)
 
-    pid     = str(payload.get("patient_id", "pulseai-api"))
-    request_filter_cfg = payload.get("filter_config") if isinstance(payload, dict) else None
-    active_cfg = request_filter_cfg if isinstance(request_filter_cfg, dict) else state.filter_config
-    cleaned = process_ecg(ecg_window, filter_config=active_cfg)
-    sqi = compute_signal_quality_index(ecg_window, cleaned)
-    window  = extract_beat_window(cleaned)
-    result = await predict_logic(window, pid, sqi=sqi)
+
+async def analyze_request(payload):
+    rate = payload.get("sample_rate_hz", FS)
+    pid = payload.get("patient_id", "pulseai-api")
+    if not isinstance(pid, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", pid):
+        raise HTTPException(status_code=422, detail="Invalid patient ID")
+    try:
+        ecg_window = normalize_request(payload.get("ecg_window"), rate)
+        cfg = payload.get("filter_config", {})
+        if not isinstance(cfg, dict) or cfg.get("mains_hz", 50) not in (50, 60):
+            raise ValueError("Expected filter settings with 50 or 60 Hz mains")
+        active_cfg = FilterConfig(**{**state.filter_config, **cfg}).model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result = await analyze_samples(ecg_window, pid, active_cfg)
+    result["sample_rate_hz"] = FS
+    result["input_rate_hz"] = rate
     state.audit_logger.append("api_predict_call", {
         "patient_id": pid,
         "classification": str(result.get("classification", "Unknown")),

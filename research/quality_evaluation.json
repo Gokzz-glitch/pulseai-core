@@ -1,0 +1,60 @@
+{
+  "bw": {
+    "total": 450,
+    "admitted": 4,
+    "flags_before": 116,
+    "flags_after": 0
+  },
+  "em": {
+    "total": 450,
+    "admitted": 2,
+    "flags_before": 104,
+    "flags_after": 0
+  },
+  "ma": {
+    "total": 450,
+    "admitted": 3,
+    "flags_before": 20,
+    "flags_after": 0
+  },
+  "retained_ecg": {
+    "n": 5118,
+    "tn": 3259,
+    "fp": 247,
+    "fn": 724,
+    "tp": 888,
+    "sensitivity": 0.5508684863523573,
+    "specificity": 0.9295493439817456,
+    "precision": 0.7823788546255507,
+    "auc": 0.8750445885748501,
+    "average_precision": 0.7986783086589243
+  },
+  "rejected_ecg": {
+    "total": 102,
+    "positive": 22
+  },
+  "overall_sensitivity": 0.543451652386781,
+  "first_retained_flag": {
+    "test_index": 3,
+    "true_label": 1,
+    "attribution": {
+      "method": "median_occlusion",
+      "target": "V_present",
+      "score": 0.8522405665697814,
+      "delta_per_200ms": [
+        -0.0334562451484659,
+        -0.026103145979192943,
+        -0.1375780633058198,
+        0.029424112632304045,
+        -0.14775691418894865,
+        -0.14775943044977446,
+        -0.13804677153826217,
+        -0.02498820031243487,
+        -0.0015875347202515266,
+        -0.1313721183050358
+      ],
+      "start_ms": 600,
+      "end_ms": 800
+    }
+  }
+}

@@ -25,9 +25,13 @@ jobs:
         with:
           python-version: "3.10"
       - name: Install signal-processing dependencies
-        run: pip install numpy==1.26.4 scipy==1.13.1 "pandas<3" matplotlib
+        run: pip install numpy==1.26.4 scipy==1.13.1 "pandas<3" matplotlib jsonschema httpx==0.27.0 fastapi==0.111.0 pydantic==2.7.4
+      - name: Bench capture checks
+        run: g++ -std=c++11 -Wall -Werror tests/quiet_serial.cpp -o /tmp/quiet && /tmp/quiet
       - name: Compile check
         run: python -m compileall -q backend scripts
+      - name: Offline reliability and FHIR subset tests
+        run: python -m unittest discover -s tests -v
       - name: Claims check (no unsupported accuracy or compliance claims)
         run: python scripts/check_claims.py
       - name: Confidence labels and FHIR status

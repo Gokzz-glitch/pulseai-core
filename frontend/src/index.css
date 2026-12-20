@@ -69,10 +69,7 @@ html, body, #root {
 
 /* ─── Animated Background ───────────────── */
 body {
-  background-image:
-    radial-gradient(ellipse 80% 50% at 15% 60%, rgba(0,245,212,0.06) 0%, transparent 60%),
-    radial-gradient(ellipse 60% 80% at 85% 20%, rgba(167,139,250,0.07) 0%, transparent 60%),
-    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(244,63,94,0.04) 0%, transparent 50%);
+  background-image: none;
   background-attachment: fixed;
 }
 
@@ -119,8 +116,8 @@ body {
   justify-content: space-between;
   padding: 14px 22px;
   background: rgba(6, 14, 31, 0.8);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--border-bright);
   border-radius: var(--r-xl);
   box-shadow: var(--shadow-glass);
@@ -149,7 +146,7 @@ body {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: linear-gradient(135deg, rgba(0,245,212,0.15), rgba(167,139,250,0.1));
+  background: var(--cyan-dim);
   border: 1px solid rgba(0,245,212,0.3);
   display: flex;
   align-items: center;
@@ -163,9 +160,9 @@ body {
   font-family: 'Outfit', sans-serif;
   font-size: 1.55rem;
   font-weight: 900;
-  background: linear-gradient(120deg, #00f5d4 0%, #a78bfa 55%, #f43f5e 100%);
+  background: var(--cyan-dim);
   -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  -webkit-text-fill-color: var(--text);
   background-clip: text;
   letter-spacing: -0.5px;
   line-height: 1;
@@ -289,8 +286,8 @@ body {
    ═══════════════════════════════════════════ */
 .glass {
   background: var(--surface);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--border);
   border-radius: var(--r-xl);
   box-shadow: var(--shadow-glass);
@@ -305,7 +302,7 @@ body {
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
+  background: var(--cyan-dim);
 }
 
 .glass:hover {
@@ -375,9 +372,7 @@ body {
 .chart-grid-overlay {
   position: absolute;
   inset: 0;
-  background-image:
-    linear-gradient(rgba(0,245,212,0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0,245,212,0.03) 1px, transparent 1px);
+  background-image: none;
   background-size: 40px 40px;
   z-index: 1;
   pointer-events: none;
@@ -399,7 +394,7 @@ body {
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+  background: var(--cyan-dim);
   opacity: 0.6;
   z-index: 10;
   pointer-events: none;
@@ -407,7 +402,7 @@ body {
 }
 
 .glass.alert-active .scanline {
-  background: linear-gradient(90deg, transparent, var(--rose), transparent);
+  background: var(--cyan-dim);
 }
 
 @keyframes scanHoriz {
@@ -491,7 +486,7 @@ body {
   transform: translateX(-50%);
   width: 2px;
   height: calc(100% - 44px);
-  background: linear-gradient(to bottom, var(--cyan) 0%, transparent 100%);
+  background: var(--cyan-dim);
   box-shadow: 0 0 14px var(--cyan-glow);
   opacity: 0.85;
 }
@@ -544,7 +539,7 @@ body {
   animation: dangerBlink 0.5s infinite alternate;
 }
 .robot-alert .laser-beam {
-  background: linear-gradient(to bottom, var(--rose) 0%, transparent 100%);
+  background: var(--cyan-dim);
   box-shadow: 0 0 18px var(--rose-glow);
   width: 3px;
 }
@@ -642,10 +637,10 @@ body {
   height: 2px;
 }
 
-.stat-card.cyan::before   { background: linear-gradient(90deg, transparent, var(--cyan), transparent); }
-.stat-card.violet::before { background: linear-gradient(90deg, transparent, var(--violet), transparent); }
-.stat-card.amber::before  { background: linear-gradient(90deg, transparent, var(--amber), transparent); }
-.stat-card.emerald::before { background: linear-gradient(90deg, transparent, var(--emerald), transparent); }
+.stat-card.cyan::before   { background: var(--cyan-dim); }
+.stat-card.violet::before { background: var(--cyan-dim); }
+.stat-card.amber::before  { background: var(--cyan-dim); }
+.stat-card.emerald::before { background: var(--cyan-dim); }
 
 .stat-label {
   font-size: 0.62rem;
@@ -758,7 +753,7 @@ body {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--cyan-dim), var(--violet-dim));
+  background: var(--cyan-dim);
   border: 2px solid rgba(0,245,212,0.25);
   display: flex;
   align-items: center;
@@ -981,8 +976,8 @@ body {
   max-width: 520px;
   width: 100%;
   background: var(--surface);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--border-bright);
   border-radius: var(--r-xl);
   box-shadow: var(--shadow-glass), 0 0 80px rgba(0,245,212,0.06);
@@ -1001,7 +996,7 @@ body {
   width: 72px;
   height: 72px;
   border-radius: 20px;
-  background: linear-gradient(135deg, rgba(0,245,212,0.15), rgba(167,139,250,0.1));
+  background: var(--cyan-dim);
   border: 2px solid rgba(0,245,212,0.3);
   display: flex;
   align-items: center;
@@ -1032,9 +1027,9 @@ body {
   font-family: 'Outfit', sans-serif;
   font-size: 2.1rem;
   font-weight: 900;
-  background: linear-gradient(120deg, var(--cyan), var(--violet));
+  background: var(--cyan-dim);
   -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  -webkit-text-fill-color: var(--text);
   background-clip: text;
   margin-bottom: 6px;
   letter-spacing: -0.5px;
@@ -1108,7 +1103,7 @@ body {
   padding: 15px;
   border-radius: var(--r-lg);
   border: none;
-  background: linear-gradient(135deg, var(--cyan), #0ea5e9);
+  background: var(--cyan-dim);
   color: #000;
   font-weight: 800;
   font-family: 'Outfit', sans-serif;
@@ -1189,3 +1184,34 @@ body {
   padding: 8px 0;
   letter-spacing: 0.05em;
 }
+
+
+/* Clinical workstation override: opaque high-contrast surfaces, no gradients/glass.
+   Maintains existing component markup while eliminating decorative treatment. */
+:root {
+  --bg: #f4f7fa; --bg-2: #ffffff;
+  --surface: #ffffff; --surface-2: #eef3f7; --surface-hover: #e5edf3;
+  --border: #a8b8c7; --border-bright: #6c8194;
+  --text: #142332; --text-2: #354b60; --text-3: #465a6c;
+  --cyan: #005f70; --violet: #174a72; --amber: #784600;
+  --rose: #a21b36; --emerald: #17683b;
+  --cyan-dim: #d9eff2; --violet-dim: #e1ecf6; --amber-dim: #fff2d6;
+  --rose-dim: #fce6ea; --emerald-dim: #dff4e8;
+  --shadow-glass: none; --shadow-glow-cyan: none; --shadow-glow-rose: none;
+}
+body, .header-title, .logo-bg, .glass::before, .scanline,
+.chart-grid-overlay { background-image: none !important; }
+.header-title { color: var(--text) !important; -webkit-text-fill-color: currentColor !important; }
+.app-header, .glass, .source-selector-wrap, .chart-container {
+  background: #fff !important; backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important; box-shadow: none !important;
+  border-color: var(--border) !important;
+}
+.chart-container { background: #f7fafc !important; }
+.chart-container canvas { filter: none !important; }
+#particle-canvas, .scanline { display: none !important; }
+* { text-shadow: none !important; }
+:focus-visible { outline: 3px solid #005f70 !important; outline-offset: 2px; }
+
+.consent-btn { background: var(--cyan); color: white; }
+.consent-modal, .stat-card { background: var(--surface); }
