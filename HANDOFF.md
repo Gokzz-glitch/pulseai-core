@@ -103,3 +103,55 @@ packet loss on hardware. Receiver tests use mocks, no physical connection.
 Pending cloud results are discarded after a stream reset or a newer result.
 Use isolated bench data only. The public MQTT configuration is unsuitable
 for patient data. Official FHIR and ABDM checks remain outstanding.
+
+## CPU runtime and bounded-history experiments
+
+[Runtime setup and API changes](backend/OPERATIONS.md) describe the optional
+lite install, source prerequisites, overload behavior and one-stream deployment.
+The Docker default is one worker. API clients need complete 2–10 second windows.
+Streaming and request inference now use the most recent two seconds. The two
+detectors provide advisory agreement. No experimental threshold is enabled live.
+
+### Verification
+
+42 tests passed with staged recordings. Without records, 39 passed and 3
+recording-specific cases skipped. The API tests used in-process HTTP requests
+and included a real 360 Hz record. A stalled-worker test submitted 1,000 more
+snapshots, processed the latest and counted 999 replacements. The outage test
+used two mocked remote calls across four decisions and observed local fallback
+and recovery. Also passed compileall, five synthetic robustness scenarios,
+confidence checks and host C++ tests. No Docker engine, full dependency install,
+physical device, external service test or official profile validation in this run.
+
+On this sandbox, filtering 100 consecutive 2 s blocks from MLII record 116,
+resampled to 500 Hz, 60 Hz notch, median of five passes, took 1.186 ms/window
+before and 0.466 ms/window after caching filter coefficients. The arrays matched
+exactly. This measures filtering only and is not an ESP32 latency measurement.
+
+### Offline model decision
+
+Use the same recorded inputs and Python environment as research/RELATED_WORK.md.
+Training needs scikit-learn. Both candidates use block-local resampling and up
+to eight seconds of history, with no data beyond the decision block. Within
+the block the filters are bidirectional. The relative variant uses 22 selected
+features, larger leaves and equal total training weight per recording.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/rolling_benchmark.py "$PULSEAI_RECORDS" /tmp/pulse-bench --workers 4
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/rolling_benchmark.py "$PULSEAI_RECORDS" /tmp/pulse-bench --workers 4 --relative
+```
+
+Default to one process by omitting --workers. Results include false positives,
+quality rejections and per-record counts. Models regenerate in the output directory.
+The standard experiment reproduced identical results on a second run.
+
+| Candidate | Original 6 sensitivity | Additional 7 sensitivity | Additional 7 false positives |
+|---|---:|---:|---:|
+| Existing logistic benchmark | 54.7% | 74.2% | 112 |
+| [Rolling](research/rolling_results.json) | 92.5% | 38.6% | 394 |
+| [Relative](research/relative_results.json) | 91.5% | 50.1% | 611 |
+
+These are ventricular ectopy screening windows from previously inspected records,
+not AF labels or external validation. Neither candidate meets the case for
+promotion. Full raw signals and experimental weights are excluded from this
+change. Use an independent cohort before further deployment decisions.

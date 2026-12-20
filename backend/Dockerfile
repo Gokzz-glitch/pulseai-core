@@ -13,9 +13,10 @@ RUN apt-get update \
 RUN groupadd --system appgroup \
     && useradd --system --gid appgroup --create-home appuser
 
-COPY requirements.txt .
+ARG REQUIREMENTS=requirements.txt
+COPY requirements.txt requirements-lite.txt ./
 RUN pip install --upgrade pip \
-    && pip install -r requirements.txt
+    && pip install -r "$REQUIREMENTS"
 
 COPY --chown=appuser:appgroup . .
 
@@ -27,4 +28,4 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD curl -f http://localhost:8000/health || exit 1
 
 ENTRYPOINT ["tini", "--"]
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

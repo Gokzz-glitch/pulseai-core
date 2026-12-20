@@ -1,3 +1,4 @@
+from functools import lru_cache
 import numpy as np  # type: ignore
 from scipy import signal as sp_signal  # type: ignore
 from typing import Any
@@ -9,6 +10,12 @@ def _bandpass_coeffs(lowcut=0.5, highcut=40.0, fs=FS, order=4):
     nyq = 0.5 * fs
     return sp_signal.butter(order, [lowcut / nyq, highcut / nyq], btype='band')
 
+@lru_cache(maxsize=16)
+def _filter_sos(fs, cutoff, kind):
+    return sp_signal.butter(4, cutoff / (fs / 2.0), btype=kind, output="sos")
+
+
+@lru_cache(maxsize=16)
 def _notch_coeffs(freq=50.0, fs=FS, Q=30):
     """50Hz (India) powerline noise notch."""
     return sp_signal.iirnotch(freq / (fs / 2.0), Q)
@@ -65,7 +72,7 @@ def process_ecg(raw_signal_buffer: list, fs: int = FS, filter_config: dict[str, 
     data = np.array(raw_signal_buffer, dtype=np.float64)
 
     if hp_enabled:
-        sos_hp = sp_signal.butter(4, 0.5 / (fs / 2.0), btype='high', output='sos')
+        sos_hp = _filter_sos(fs, 0.5, 'high')
         data = sp_signal.sosfiltfilt(sos_hp, data)
 
     if notch_enabled:
@@ -73,7 +80,7 @@ def process_ecg(raw_signal_buffer: list, fs: int = FS, filter_config: dict[str, 
         data = sp_signal.filtfilt(b_n, a_n, data)
 
     if lp_enabled:
-        sos_lp = sp_signal.butter(4, 40.0 / (fs / 2.0), btype='low', output='sos')
+        sos_lp = _filter_sos(fs, 40.0, 'low')
         data = sp_signal.sosfiltfilt(sos_lp, data)
 
     if median_enabled:
@@ -175,3 +182,46 @@ def extract_beat_window(cleaned_signal: list, r_peak_idx: int | None = None) -> 
 
     # Return the raw window so models can evaluate amplitude severity.
     return window.tolist()
+
+
+def normalize_request(samples, sample_rate=FS):
+    """Bound API inference to a complete 2–10 second single lead."""
+    if type(sample_rate) is not int or not 125 <= sample_rate <= 1000:
+        raise ValueError("sample_rate_hz must be an integer from 125 to 1000")
+    if (not isinstance(samples, list) or not 2*sample_rate <= len(samples) <= 10*sample_rate
+            or any(type(v) not in (int, float) for v in samples)):
+        raise ValueError("Provide 2 to 10 seconds of numeric ECG samples")
+    try:
+        raw = np.asarray(samples, dtype=float)
+    except OverflowError as exc:
+        raise ValueError("ECG value out of range") from exc
+    if not np.isfinite(raw).all():
+        raise ValueError("Nonfinite ECG sample")
+    if sample_rate != FS:
+        raw = sp_signal.resample_poly(raw, FS, sample_rate, padtype="line")
+    return raw.tolist()
+
+
+def detector_agreement(cleaned):
+    """Advisory beat agreement only. No rhythm label or suppression threshold."""
+    x = np.asarray(cleaned, dtype=float)
+    if x.ndim != 1 or x.size < SEGMENT_LEN or not np.isfinite(x).all() or np.ptp(x) < 1e-6:
+        return None
+    amplitude = abs(x - np.median(x))
+    slope = np.convolve(np.diff(x, prepend=x[0])**2, np.ones(40), "same")
+    a, b = [sp_signal.find_peaks(v, distance=int(.24*FS),
+                                  height=.5*np.percentile(v, 98))[0]
+            for v in (amplitude, slope)]
+    i = j = matched = 0
+    while i < len(a) and j < len(b):
+        if abs(a[i]-b[j]) <= .08*FS:
+            matched += 1
+            i += 1
+            j += 1
+        elif a[i] < b[j]:
+            i += 1
+        else:
+            j += 1
+    total = len(a)+len(b)
+    return {"amplitude_peaks": len(a), "slope_peaks": len(b), "matched": matched,
+            "agreement": round(2*matched/total, 4) if total else None}

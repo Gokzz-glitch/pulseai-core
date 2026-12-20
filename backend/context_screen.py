@@ -50,7 +50,7 @@ def context_features(raw, fs=360):
 def predict_scores(model, features):
     """Evaluate exported depth-limited trees without sklearn or pickle."""
     x = np.asarray(features, dtype=np.float32)
-    if x.ndim != 2 or x.shape[1] != 31 or not np.isfinite(x).all():
+    if x.ndim != 2 or x.shape[1] != model.get("feature_count", 31) or not np.isfinite(x).all():
         raise ValueError("Invalid context features")
     logits = np.full(len(x), model["bias"], dtype=float)
     for tree in model["trees"]:
