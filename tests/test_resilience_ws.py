@@ -146,10 +146,11 @@ def test_disconnect_is_idempotent(mgr):
         def count():
             return sum(1 for r in main.state.audit_logger.recent(1000)
                        if r["event_type"] == "viewer_disconnected" and r["payload"].get("viewer_id") == vid)
+        base = count()                        # the audit file outlives test runs
         mgr.disconnect(ws)
-        once = count()
+        once = count() - base
         mgr.disconnect(ws)                    # e.g. an eviction followed by the endpoint's own cleanup
-        return ws, once, count()
+        return ws, once, count() - base
     ws, once, twice = run(go())
     assert ws not in mgr.active_connections
     assert once == 1 and twice == 1           # one audit record, not two
