@@ -21,6 +21,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,12 +40,21 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def fetch(url: str, dest: Path) -> None:
+def fetch(url: str, dest: Path, attempts: int = 4) -> None:
+    """Download with retries: PhysioNet answers an occasional 502 that a retry clears."""
     tmp = dest.with_suffix(dest.suffix + ".part")
-    print(f"downloading {url}")
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=600) as resp, open(tmp, "wb") as out:
-        shutil.copyfileobj(resp, out, 1 << 20)
-    tmp.replace(dest)
+    for i in range(1, attempts + 1):
+        print(f"downloading {url} (attempt {i}/{attempts})")
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=600) as resp, open(tmp, "wb") as out:
+                shutil.copyfileobj(resp, out, 1 << 20)
+            tmp.replace(dest)
+            return
+        except OSError as exc:  # URLError and HTTPError are OSError subclasses
+            print(f"  failed: {exc}")
+            if i == attempts:
+                raise SystemExit(f"could not download {url}")
+            time.sleep(3 * i)
 
 
 def safe_extract(zpath: Path, dest: Path) -> None:
