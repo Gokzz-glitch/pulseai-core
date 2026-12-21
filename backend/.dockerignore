@@ -1,12 +1,26 @@
+# Keep the build context small and keep secrets, local data and tests out of the image.
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 *.log
 .venv/
+venv/
 .env
+.env.*
+!.env.example
 .git/
+.gitignore
 .ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+audit/
+consent/
+receipts/
+tests/
 hctg_net_model.h5
 ml_model.py
 scripts/
