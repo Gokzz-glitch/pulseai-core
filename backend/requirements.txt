@@ -1,11 +1,27 @@
 # API runtime. TensorFlow/Keras were removed with the legacy CNN (ADR-0001).
-fastapi==0.111.0
-uvicorn==0.30.1
-pydantic==2.7.4
+# Every line is an exact pin. The hash-pinned, fully resolved set is backend/requirements.lock;
+# install from the lock (pip install --require-hashes -r backend/requirements.lock) for anything
+# that ships. Policy and update procedure: docs/security/dependency-management.md.
+# Register of every component and why it is here: docs/regulatory/soup-register.md.
+
+# --- Web/API stack (bumped 2026-12-21 to clear starlette advisories, see soup-register.md) ---
+fastapi==0.162.5
+uvicorn==0.54.0
+pydantic==2.14.4
+# uvicorn serves the /ws WebSocket through the `websockets` package. fastapi no longer pulls
+# uvicorn[standard], so it is pinned explicitly (without it WebSocket upgrades are refused).
+websockets==16.1.1
+
+# --- Signal path. FROZEN: do not change without re-running the rhythm and replay tests AND the
+# reference reproduction (the published AF and QRS numbers belong to these exact versions). ---
 numpy==1.26.4
 scipy==1.13.1
+
+# --- Transport / device I/O ---
+# paho-mqtt 2.x changed the callback API; the 1.6.1 code path is what the tests exercise.
 paho-mqtt==1.6.1
-python-dotenv==1.0.1
 pyserial==3.5
+python-dotenv==1.2.4
+
 # Optional: Firebase summaries, off unless FIREBASE_KEY_PATH and FIREBASE_DB_URL are set.
 firebase-admin==6.5.0
