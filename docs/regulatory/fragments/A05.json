@@ -1,0 +1,79 @@
+{
+  "requirements": [
+    {
+      "id": "REQ-A05-1",
+      "text": "The audit hash chain stays verifiable across rotated segments; verification reports an edited, deleted, inserted, reordered or missing record or segment.",
+      "standards": ["ISO 13485 4.2.5"],
+      "tests": [
+        "tests/test_audit_receipts.py::test_edit_in_place_detected",
+        "tests/test_audit_receipts.py::test_deleted_record_detected",
+        "tests/test_audit_receipts.py::test_inserted_record_detected",
+        "tests/test_audit_receipts.py::test_reordered_records_detected",
+        "tests/test_audit_rotation_retention.py::test_size_rotation_keeps_the_chain_verifiable",
+        "tests/test_audit_rotation_retention.py::test_deleted_middle_segment_detected",
+        "tests/test_audit_rotation_retention.py::test_swapped_segments_detected"
+      ]
+    },
+    {
+      "id": "REQ-A05-2",
+      "text": "HMAC-keyed prefix receipts are written to a separate path; verification detects tail truncation, a re-chained rewrite and forged, reordered or deleted receipts. A rewrite by someone holding the key and both files is NOT detected (documented).",
+      "standards": ["ISO 13485 4.2.5", "OWASP ASVS 4.0 V7 (log integrity)"],
+      "tests": [
+        "tests/test_audit_receipts.py::test_tail_truncation_is_caught_by_receipts_not_by_the_chain",
+        "tests/test_audit_receipts.py::test_rewrite_with_recomputed_hashes_is_caught_by_receipts",
+        "tests/test_audit_receipts.py::test_forged_receipt_detected",
+        "tests/test_audit_receipts.py::test_deleted_receipt_tail_and_file_detected_through_the_chain",
+        "tests/test_audit_receipts.py::test_documented_limit_attacker_holding_key_and_both_files_is_not_detected"
+      ]
+    },
+    {
+      "id": "REQ-A05-3",
+      "text": "The audit chain and receipts are verified at startup; production refuses to start on a mismatch or on receipt misconfiguration, development logs a loud error.",
+      "standards": ["ISO 13485 4.2.5", "IEC 81001-5-1"],
+      "tests": [
+        "tests/test_audit_startup.py::test_production_refuses_to_start_on_a_broken_chain",
+        "tests/test_audit_startup.py::test_production_refuses_to_start_when_receipts_show_truncation",
+        "tests/test_audit_startup.py::test_development_warns_loudly_and_keeps_running",
+        "tests/test_audit_startup.py::test_production_misconfiguration_is_fatal"
+      ]
+    },
+    {
+      "id": "REQ-A05-4",
+      "text": "Retention deletes only whole rotated segments older than the retention period, never below 180 days, and logs the purge in the chain before deleting.",
+      "standards": ["CERT-In Directions 2022 (180-day logs)", "ISO 13485 4.2.5"],
+      "tests": [
+        "tests/test_audit_rotation_retention.py::test_retention_floor_is_180_days",
+        "tests/test_audit_rotation_retention.py::test_retention_purges_only_whole_expired_segments",
+        "tests/test_audit_rotation_retention.py::test_retention_never_touches_the_active_segment_or_young_segments",
+        "tests/test_audit_rotation_retention.py::test_purge_is_logged_before_files_are_removed"
+      ]
+    },
+    {
+      "id": "REQ-A05-5",
+      "text": "An offline, stdlib-only CLI verifies a directory of segments and receipts and exits 0 (verified), 1 (failed) or 2 (usage error).",
+      "standards": ["ISO 13485 4.2.5"],
+      "tests": [
+        "tests/test_audit_cli.py::test_clean_directory_exits_zero_and_reports_json",
+        "tests/test_audit_cli.py::test_tampered_segment_exits_one",
+        "tests/test_audit_cli.py::test_truncation_needs_receipts_to_be_seen"
+      ]
+    }
+  ],
+  "hazards": [
+    {
+      "id": "HAZ-A05-1",
+      "title": "Audit trail truncated, rewritten or silently lost (operator error, host compromise, disk failure)",
+      "module": "api/audit",
+      "severity": 2,
+      "controls": ["REQ-A05-1", "REQ-A05-2", "REQ-A05-3", "REQ-A05-4", "REQ-A05-5"],
+      "gaps": ["GAP-09"]
+    }
+  ],
+  "gap_updates": [
+    {
+      "id": "GAP-09",
+      "status": "closed in software",
+      "note": "Receipts (HMAC, separate path), rotation, retention with a 180-day floor, startup verification and an offline verifier now exist. They detect tail truncation and re-chained rewrites only if the receipt file is kept somewhere the attacker cannot rewrite; they do not detect an attacker who holds the key and can rewrite both files, a consistent rollback of both, or records lost since the last receipt. Not done: providing the off-host or append-only sink (operator), choosing the retention period with counsel (180 is the figure cited in GAP-09, not checked against the Directions' text), public-key or third-party timestamps, incremental startup verification."
+    }
+  ]
+}
