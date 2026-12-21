@@ -11,6 +11,7 @@ from pydantic import BaseModel  # type: ignore
 from signal_processing import FS  # type: ignore
 import rhythm  # type: ignore
 import replay  # type: ignore
+import frames  # type: ignore  # --- A02 --- frame-v2 timing (GAP-04)
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
 from typing import List, Optional, Dict
@@ -158,7 +159,16 @@ def on_status_change(is_on: bool):
         state.latest_prediction = res
         manager.broadcast_from_thread(json.dumps({"type": "prediction", **res}))
 
-ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_status_change)
+# --- A02 --- frame-v2 strips arrive here already timing-checked (frames.py), on the event loop.
+def on_timed_strip(timed) -> None:
+    try:
+        asyncio.get_running_loop().create_task(run_inference_cycle(timed))
+    except RuntimeError:
+        logger.error("timed strip dropped: no running event loop")
+
+ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_status_change,
+                        on_strip_callback=on_timed_strip, strip_seconds=STRIP_SECONDS,
+                        analyse_every_seconds=ANALYSE_EVERY_SECONDS)
 
 # WebSocket manager
 class ConnectionManager:
@@ -250,6 +260,7 @@ def _finalise(result: dict) -> dict:
                        "or emergencies; it does not detect heart attack, VT or VF. A clinician "
                        "must confirm any result on a 12-lead ECG.")
     out.pop("r_peaks", None)  # internal detail, not sent to clients
+    out.setdefault("timing_verified", False)  # --- A02 --- only device frames v2 set this True (frames.apply_timing)
     return out
 
 
@@ -288,13 +299,22 @@ def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> 
     return res
 
 
-async def run_inference_cycle():
-    """Analyse the latest full strip and broadcast the result."""
-    if len(state.ecg_buffer) < BUFFER_SIZE:
+async def run_inference_cycle(timed=None):
+    """Analyse the latest full strip and broadcast the result.
+
+    `timed` (--- A02 ---): a frames.TimedStrip from device frames v2. It carries its own sample rate
+    and timing verdict; a strip that broke the timing rule has no samples and comes out as
+    POOR_RECORDING with the timing reason. Every gate added to this function covers both paths.
+    """
+    if timed is None and len(state.ecg_buffer) < BUFFER_SIZE:
         return
     patient = state.active_patient
     pid = patient.patient_id if patient else "pulseai-global"
-    res = _analyse(list(state.ecg_buffer), pid, leads_off=state.leads_off)
+    if timed is None:
+        res = _analyse(list(state.ecg_buffer), pid, leads_off=state.leads_off)
+    else:
+        res = _analyse(timed.samples, pid, fs=timed.fs)
+    frames.apply_timing(res, timed)
     state.latest_prediction = res
     if res.get("fhir_report"):
         state.latest_diagnostic = res["fhir_report"]
@@ -321,7 +341,8 @@ async def run_inference_cycle():
         "type": "prediction",
         "patient_id": pid,
         **res,
-        "ecg_snapshot": [*state.ecg_buffer][-int(FS * 5):],
+        "ecg_snapshot": ([*state.ecg_buffer][-int(FS * 5):] if timed is None
+                         else timed.samples[-int(timed.fs * 5):]),
     }))
     state.audit_logger.append("prediction_emitted", {
         "patient_ref": pseudonymous_id(pid),
@@ -359,6 +380,8 @@ async def health():
         "active_source": ingestor.active_source,
         "leads_off": state.leads_off,
         "buffer_samples": len(state.ecg_buffer),
+        "timing_verified": (state.latest_prediction or {}).get("timing_verified"),  # --- A02 --- None until a result exists
+        "frames": ingestor.frame_health(),                                          # --- A02 ---
         "active_patient": patient.patient_id if patient else None,
         "filter_config": state.filter_config,
         "realtime_only": REALTIME_ONLY,

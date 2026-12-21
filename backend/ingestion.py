@@ -15,6 +15,7 @@ from typing import Callable, Optional, List, Any
 from paho.mqtt import client as mqtt # pyre-ignore[21]
 import numpy as np  # type: ignore
 from scipy.signal import resample  # type: ignore
+import frames  # type: ignore  # --- A02 --- frame v2 parser / stream tracker
 try:
     import bleak # pyre-ignore[21]
 except ImportError:
@@ -60,6 +61,16 @@ def _cobs_decode(data: bytes) -> bytes:
             out.append(0)
     return bytes(out)
 
+# --- A02 --- the ONE place a v2 frame's sender is authenticated. backend/device_auth.py (A14) replaces
+# this body: verify frame.mac with the per-device key (canonical string: frames.canonical_message) and
+# return (False, "<reason>") on any failure. Until that exists the default fails closed in production,
+# because nothing here proves who sent the batch; development accepts so the demo keeps working.
+def device_auth_hook(frame) -> "tuple[bool, str]":
+    if frames.is_production():
+        return False, "device_auth_not_configured"
+    return True, "dev_unauthenticated"
+
+
 # Free public test brokers. Anything published there is readable and writable by anyone.
 PUBLIC_MQTT_BROKERS = {
     "broker.hivemq.com", "test.mosquitto.org", "broker.emqx.io", "mqtt.eclipseprojects.io",
@@ -72,9 +83,14 @@ class DataIngestor:
     Unified ingestion engine for PulseAI.
     Subscribes to multiple sources and emits a unified stream of ECG samples.
     """
-    def __init__(self, on_data_callback: Callable[[float], None], on_status_callback: Optional[Callable[[bool], None]] = None):
+    def __init__(self, on_data_callback: Callable[[float], None], on_status_callback: Optional[Callable[[bool], None]] = None,
+                 on_strip_callback: Optional[Callable[[Any], None]] = None,
+                 strip_seconds: float = 30.0, analyse_every_seconds: float = 5.0):
         self.on_data = on_data_callback
         self.on_status = on_status_callback # True = leads on, False = leads off
+        # --- A02 --- v2 frames: validated, timing-checked strips are handed to on_strip (a frames.TimedStrip).
+        self.on_strip = on_strip_callback
+        self.frames = frames.FrameReceiver(frames.TimingConfig.from_env(strip_seconds, analyse_every_seconds))
         self.realtime_only = os.getenv("PULSEAI_REALTIME_ONLY", "1").strip().lower() not in ("0", "false", "no")
         default_source = os.getenv("PULSEAI_DEFAULT_SOURCE", "SERIAL").strip().upper() or "SERIAL"
         if self.realtime_only and default_source == "SIMULATION":
@@ -134,6 +150,58 @@ class DataIngestor:
         problems = self.mqtt_transport_problems()
         if problems:
             raise RuntimeError("Unsafe MQTT settings: " + "; ".join(problems))
+
+    # --- A02 --- frame v2 + legacy single-sample policy -------------------------------------------
+    def _legacy_allowed(self, source: str) -> bool:
+        """Legacy single-sample input carries no timing evidence. Refused in production unless
+        PULSEAI_ALLOW_LEGACY_SAMPLES=1 (contract C2); always counted when refused."""
+        if frames.legacy_samples_allowed():
+            return True
+        self.frames.legacy_refused += 1
+        n = self.frames.legacy_refused
+        if n == 1 or n % 1000 == 0:
+            logger.warning("legacy single-sample input refused in production (source %s, count %d)", source, n)
+        return False
+
+    def frame_health(self) -> dict:
+        return self.frames.health()
+
+    def handle_mqtt_message(self, topic: str, payload: bytes) -> None:
+        """One MQTT message. Runs on the event loop (see _run_mqtt), never on paho's network thread,
+        so the stream trackers and the analysis callbacks are single-threaded."""
+        if self.active_source != "MQTT":
+            return
+        if payload[:1] == b"{":
+            # A payload that starts like a v2 frame is never read as a legacy sample, valid or not.
+            try:
+                frame = frames.parse_frame(payload, topic_dev=frames.topic_device(topic))
+            except frames.FrameError as exc:
+                self.frames.reject(exc.code)
+                return
+            ok, why = device_auth_hook(frame)
+            if not ok:
+                self.frames.reject(f"auth:{why}")
+                return
+            out = self.frames.receive(frame)
+            if out.status != "accepted":
+                return
+            if out.lo is not None:
+                self._update_status(not out.lo)
+            if out.strip is not None and self.on_strip is not None:
+                self.on_strip(out.strip)
+            return
+        if not self._legacy_allowed("MQTT"):
+            return
+        try:
+            text = payload.decode().strip()
+            if text == "LEADS_OFF":
+                self._update_status(False)
+            else:
+                value = float(text)
+                self._update_status(True)
+                self.on_data(value)
+        except (ValueError, UnicodeDecodeError):
+            pass
 
     def _decode_packetized_sample(self, line: str) -> Optional[float]:
         """Decode a binary packet in CB:<hex> format with COBS + CRC16.
@@ -222,6 +290,8 @@ class DataIngestor:
     async def ingest_http(self, value: float):
         """Manual ingestion via HTTP POST."""
         if self.active_source == "HTTP" or self.active_source == "REMOTE":
+            if not self._legacy_allowed("HTTP"):   # --- A02 ---
+                return
             self.on_data(value)
 
     def _ensure_recorded_real_loaded(self) -> bool:
@@ -356,17 +426,16 @@ class DataIngestor:
             client.subscribe(self.mqtt_topic)  # type: ignore
             logger.info(f"✅ Ingestor MQTT Connected: {self.mqtt_topic}")
 
+        loop = asyncio.get_running_loop()  # --- A02 ---
+
         def on_message(client, userdata, msg):
-            if self.active_source == "MQTT":
-                try:
-                    payload = msg.payload.decode().strip()
-                    if payload == "LEADS_OFF":
-                        self._update_status(False)
-                    else:
-                        self._update_status(True)
-                        self.on_data(float(payload))
-                except Exception:
-                    pass
+            # paho calls this on its own network thread. asyncio.create_task() in the sample callback
+            # raises there (no running loop) and used to be swallowed, so MQTT samples never reached
+            # the analysis. Hand every message to the event loop instead.
+            try:
+                loop.call_soon_threadsafe(self.handle_mqtt_message, msg.topic, bytes(msg.payload))
+            except RuntimeError:
+                pass  # loop already closed (shutdown)
 
         if self.mqtt_broker.lower() in PUBLIC_MQTT_BROKERS:
             logger.error("MQTT disabled: %s is a public broker. ECG must not travel over it.", self.mqtt_broker)
@@ -422,7 +491,7 @@ class DataIngestor:
                     conn = self._serial_conn
                     if conn is not None and conn.in_waiting > 0:
                         line = conn.readline().decode('utf-8', errors='ignore').strip()
-                        if line:
+                        if line and self._legacy_allowed("SERIAL"):  # --- A02 ---
                             if line == "LEADS_OFF":
                                 self._update_status(False)
                             else:
@@ -488,7 +557,7 @@ class DataIngestor:
                         if not data:
                             break
                         line = data.decode().strip()
-                        if line:
+                        if line and self._legacy_allowed("SOCKET"):  # --- A02 ---
                             if line == "LEADS_OFF":
                                 self._update_status(False)
                             else:
