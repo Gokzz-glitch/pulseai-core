@@ -17,6 +17,7 @@ from typing import List, Optional, Dict
 from ingestion import DataIngestor  # type: ignore
 from firebase_service import FirebaseService  # type: ignore
 from audit_log import AuditLogger, pseudonymous_id, stable_client_id  # type: ignore
+import privacy  # type: ignore  # --- A04: notice, consent, patient session, erasure, retention
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -41,7 +42,6 @@ if os.getenv("COLAB_INFERENCE_URL", "").strip():
     logger.warning("COLAB_INFERENCE_URL is set but ignored: remote inference is not part of the analysis path.")
 
 DEPLOYMENT_ENV = os.getenv("PULSEAI_DEPLOYMENT_ENV", "development").strip().lower() or "development"
-ALLOW_PHI_LOGS = os.getenv("PULSEAI_ALLOW_PHI_LOGS", "0").strip().lower() in ("1", "true", "yes")
 
 REALTIME_ONLY = os.getenv("PULSEAI_REALTIME_ONLY", "1").strip().lower() not in ("0", "false", "no")
 if REALTIME_ONLY:
@@ -57,11 +57,6 @@ else:
 # recording the AF screen was evaluated on; never less than rhythm.MIN_STRIP_S.
 STRIP_SECONDS = max(rhythm.MIN_STRIP_S, float(os.getenv("PULSEAI_STRIP_SECONDS", "30")))
 ANALYSE_EVERY_SECONDS = max(1.0, float(os.getenv("PULSEAI_ANALYSE_EVERY_SECONDS", "5")))
-
-class PatientSession(BaseModel):
-    patient_id: str
-    name: str
-    age: int
 
 class WirelessConfig(BaseModel):
     host: str
@@ -88,7 +83,7 @@ class State:
         self.latest_prediction: Optional[dict] = None
         self.latest_diagnostic: Optional[dict] = None
         self.leads_off: bool = False
-        self.active_patient: Optional[PatientSession] = None
+        self.active_patient: Optional[privacy.PatientSession] = None
         self.transition_until: float = 0.0  # Timestamp after which inference is re-enabled
         self.filter_config: dict = {
             "mains_hz": 50,
@@ -260,6 +255,9 @@ async def startup_event():
     problems = ingestor.mqtt_transport_problems()
     if problems and ingestor.active_source == "MQTT":
         logger.warning("MQTT settings unsafe for patient data: %s", "; ".join(problems))
+    for warning in privacy_service.startup_warnings():  # A04
+        logger.warning("Privacy: %s", warning)
+    privacy_service.start()  # A04: session TTL + consent-ledger retention sweep
     try:
         await ingestor.start()
         logger.info(f"🚀 PulseAI Ingestion Engine started (Active Source: {ingestor.active_source})")
@@ -271,6 +269,7 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     logger.info("👋 Shutting down PulseAI platform...")
+    await privacy_service.stop()  # A04
     await ingestor.stop()
     state.firebase_service.stop()
 
@@ -306,7 +305,7 @@ async def run_inference_cycle():
             "active_viewers": list(state.active_viewers.keys()),
         })
 
-    state.firebase_service.push_prediction_event({
+    privacy_service.cloud_publisher(state.firebase_service.push_prediction_event)({  # A04: consent + acknowledgement gate
         "patient_ref": pseudonymous_id(pid),
         "category": res["category"],
         "heart_rate_bpm": res.get("heart_rate_bpm"),
@@ -434,15 +433,40 @@ async def ingest_data(value: float, x_api_key: Optional[str] = Header(default=No
     await ingestor.ingest_http(value)
     return {"status": "data_received"}
 
-@app.post("/api/patient")
-async def register_patient(patient: PatientSession, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+# --- A04: notice, consent ledger, patient session, erasure (backend/privacy.py) ---
+def _clear_session_data() -> None:
+    """Drop everything derived from the person's ECG: buffer, latest results, strip counter."""
+    state.ecg_buffer.clear()
+    state._eval_counter = 0
+    state.latest_prediction = None
+    state.latest_diagnostic = None
+
+
+def _on_session_start(session: "privacy.PatientSession") -> None:
+    state.active_patient = session
+    if ingestor.active_source != "REPLAY":  # a replay streams a public recording; leave it alone
+        _clear_session_data()  # never join one person's ECG to the next person's strip
+
+
+def _on_session_end(reason: str) -> None:
+    state.active_patient = None
+    _clear_session_data()
+    if reason != "replaced":
+        manager.broadcast_from_thread(json.dumps({"type": "session_ended", "reason": reason}))
+
+
+def _operator_guard(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
     _enforce_api_key(x_api_key)
-    state.active_patient = patient
-    if ALLOW_PHI_LOGS:
-        logger.info(f"Patient registered: {patient.patient_id} — {patient.name}, age {patient.age}")
-    else:
-        logger.info(f"Patient registered: {patient.patient_id} (PHI-redacted logging)")
-    return {"status": "registered", "patient_id": patient.patient_id}
+
+
+privacy_service = privacy.PrivacyService.from_env(
+    audit=state.audit_logger,
+    on_session_start=_on_session_start,
+    on_session_end=_on_session_end,
+    is_production=lambda: DEPLOYMENT_ENV == "production",
+)
+# admin_guard is the operator guard until auth.py supplies roles (POST /api/privacy/erase is admin-only in CONTRACTS C1).
+app.include_router(privacy.make_router(lambda: privacy_service, _operator_guard, _operator_guard))
 
 @app.get("/api/ecg")
 async def get_ecg(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
