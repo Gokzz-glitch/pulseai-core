@@ -17,6 +17,8 @@ from typing import List, Optional, Dict
 from ingestion import DataIngestor  # type: ignore
 from firebase_service import FirebaseService  # type: ignore
 from audit_log import AuditLogger, pseudonymous_id, stable_client_id  # type: ignore
+from resilience import (AnalysisBusy, AnalysisGate, AnalysisTimeout, LoopLagMonitor, RateLimiter,  # type: ignore
+                        StripBuffer, close_quietly, env_float, env_int, send_text_guarded)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -55,7 +57,8 @@ else:
 
 # Rhythm is analysed on whole strips (rhythm.py). 30 s matches the median CinC 2017
 # recording the AF screen was evaluated on; never less than rhythm.MIN_STRIP_S.
-STRIP_SECONDS = max(rhythm.MIN_STRIP_S, float(os.getenv("PULSEAI_STRIP_SECONDS", "30")))
+MAX_STRIP_SECONDS = 120.0  # same ceiling as /api/predict; bounds the live ring buffer whatever the env says
+STRIP_SECONDS = max(rhythm.MIN_STRIP_S, min(MAX_STRIP_SECONDS, float(os.getenv("PULSEAI_STRIP_SECONDS", "30"))))
 ANALYSE_EVERY_SECONDS = max(1.0, float(os.getenv("PULSEAI_ANALYSE_EVERY_SECONDS", "5")))
 
 class PatientSession(BaseModel):
@@ -83,7 +86,7 @@ EVAL_EVERY = int(FS * ANALYSE_EVERY_SECONDS)
 # Global buffers and state
 class State:
     def __init__(self):
-        self.ecg_buffer = collections.deque(maxlen=BUFFER_SIZE)
+        self.ecg_buffer = StripBuffer(maxlen=BUFFER_SIZE)  # bounded; counts clears (see resilience.StripBuffer)
         self._eval_counter = 0
         self.latest_prediction: Optional[dict] = None
         self.latest_diagnostic: Optional[dict] = None
@@ -141,7 +144,7 @@ def on_raw_sample(val: float):
         # Skip inference during the 2-second transition window after a mode switch
         if time.time() < state.transition_until:
             return
-        asyncio.create_task(run_inference_cycle())
+        _schedule_inference()
 
 def on_status_change(is_on: bool):
     """Update leads off status and broadcast to clients."""
@@ -158,19 +161,71 @@ def on_status_change(is_on: bool):
         state.latest_prediction = res
         manager.broadcast_from_thread(json.dumps({"type": "prediction", **res}))
 
+def on_discontinuity(reason: str):
+    """A device link dropped or samples were discarded: ECG before and after must never be joined."""
+    state.ecg_buffer.clear()
+    state._eval_counter = 0
+    logger.debug("Sample stream discontinuity (%s): strip restarted.", reason)  # the ingestor logs it, rate-limited
+
 ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_status_change)
+ingestor.on_discontinuity = on_discontinuity
+
+# --- A20: analysis runs off the event loop, bounded; live cycles never pile up ---
+analysis_gate = AnalysisGate.from_env()
+lag_monitor = LoopLagMonitor()
+live_counters = {"live_skipped_busy": 0, "live_skipped_overlap": 0, "stale_discarded": 0}
+_inference_tasks: set = set()  # strong references: the event loop keeps only weak ones to tasks
+
+
+def _spawn_inference() -> None:
+    if _inference_tasks:  # a cycle is still running; the next one starts from a newer buffer
+        live_counters["live_skipped_overlap"] += 1
+        return
+    task = asyncio.get_running_loop().create_task(run_inference_cycle())
+    _inference_tasks.add(task)
+    task.add_done_callback(_inference_tasks.discard)
+
+
+def _schedule_inference() -> None:
+    """Start an analysis cycle from the event loop or from a device thread.
+
+    paho's MQTT network thread has no running loop: the old `asyncio.create_task` raised there
+    and the exception was swallowed, so MQTT-fed strips were never analysed.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        loop = manager._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(_spawn_inference)
+        return
+    _spawn_inference()
+
 
 # WebSocket manager
 class ConnectionManager:
     def __init__(self):
         self.active_connections: List[WebSocket] = []
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        # A20: client cap, per-send timeout, inbound size cap; counters are shown in /health
+        self.max_clients = env_int("PULSEAI_MAX_WS_CLIENTS", 20, 1, 1000)
+        self.send_timeout_s = env_float("PULSEAI_WS_SEND_TIMEOUT_S", 2.0, 0.05, 60.0)
+        self.max_message_bytes = env_int("PULSEAI_WS_MAX_MESSAGE_BYTES", 1024, 16, 1 << 20)
+        self.counters = {"rejected_over_cap": 0, "evicted_slow": 0, "evicted_error": 0,
+                         "inbound_oversize": 0, "inbound_flood": 0}
 
     def set_loop(self, loop: asyncio.AbstractEventLoop):
         self._loop = loop
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, websocket: WebSocket) -> bool:
+        """Accept and send the snapshot. False = refused (over the client cap) or evicted at once."""
         await websocket.accept()
+        if len(self.active_connections) >= self.max_clients:
+            self.counters["rejected_over_cap"] += 1
+            logger.warning("WebSocket refused: %d clients already connected (cap %d).",
+                           len(self.active_connections), self.max_clients)
+            await close_quietly(websocket, 1013)  # 1013 = try again later
+            return False
         self.active_connections.append(websocket)
         logger.info(f"WebSocket connected. Active: {len(self.active_connections)}")
 
@@ -197,25 +252,70 @@ class ConnectionManager:
             "prediction": state.latest_prediction,
             "diagnostic": state.latest_diagnostic,
         }
-        await websocket.send_text(json.dumps(initial_state))
+        reason = await send_text_guarded(websocket, json.dumps(initial_state), self.send_timeout_s)
+        if reason:
+            await self._evict(websocket, reason)
+            return False
+        return True
 
     def disconnect(self, websocket: WebSocket):
+        """Idempotent: safe to call from the endpoint, from an eviction and from error paths."""
         if websocket in self.active_connections:
             self.active_connections.remove(websocket)
         viewer_id = getattr(websocket.state, "viewer_id", None)
         if viewer_id:
+            websocket.state.viewer_id = None
             state.active_viewers.pop(str(viewer_id), None)
             state.audit_logger.append("viewer_disconnected", {"viewer_id": str(viewer_id)})
 
+    async def _evict(self, websocket: WebSocket, reason: str):
+        self.counters["evicted_" + reason] += 1  # reason is "slow" or "error"
+        logger.warning("WebSocket client evicted (%s). Active: %d", reason, len(self.active_connections) - 1)
+        self.disconnect(websocket)
+        await close_quietly(websocket, 1013 if reason == "slow" else 1011)
+
     async def broadcast(self, message: str):
-        dead = []
-        for ws in self.active_connections:
-            try:
-                await ws.send_text(message)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(ws)
+        """Send to every client at once; one slow or dead client cannot delay the others or stall the loop."""
+        clients = list(self.active_connections)
+        if not clients:
+            return
+        reasons = await asyncio.gather(*(send_text_guarded(ws, message, self.send_timeout_s) for ws in clients))
+        for ws, reason in zip(clients, reasons):
+            if reason:
+                await self._evict(ws, reason)
+
+    async def serve(self, websocket: WebSocket):
+        """Read and discard client messages (the stream is server to client) under a size and rate cap.
+
+        Always cleans up, whatever ends the connection.
+        """
+        limiter = RateLimiter(rate_per_s=5.0, burst=20.0)
+        try:
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                payload = msg.get("text")
+                size = len(payload.encode("utf-8", "ignore")) if payload is not None else len(msg.get("bytes") or b"")
+                if size > self.max_message_bytes:
+                    self.counters["inbound_oversize"] += 1
+                    await close_quietly(websocket, 1009)  # 1009 = message too big
+                    break
+                if not limiter.allow():
+                    self.counters["inbound_flood"] += 1
+                    await close_quietly(websocket, 1008)  # 1008 = policy violation
+                    break
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        except Exception as exc:
+            logger.warning("WebSocket receive loop ended on error: %s", type(exc).__name__)
+        finally:
+            self.disconnect(websocket)
+
+    def stats(self) -> dict:
+        return {"clients": len(self.active_connections), "max_clients": self.max_clients,
+                "send_timeout_s": self.send_timeout_s, "max_message_bytes": self.max_message_bytes,
+                **self.counters}
 
     def broadcast_from_thread(self, message: str):
         loop = self._loop
@@ -256,6 +356,7 @@ def _finalise(result: dict) -> dict:
 @app.on_event("startup")
 async def startup_event():
     manager.set_loop(asyncio.get_running_loop())
+    lag_monitor.start()
     _startup_safety_checks()  # outside the try: unsafe production settings must stop startup
     problems = ingestor.mqtt_transport_problems()
     if problems and ingestor.active_source == "MQTT":
@@ -273,6 +374,8 @@ async def shutdown_event():
     logger.info("👋 Shutting down PulseAI platform...")
     await ingestor.stop()
     state.firebase_service.stop()
+    await lag_monitor.stop()
+    analysis_gate.shutdown()
 
 def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> dict:
     res = _finalise(rhythm.analyze_strip(strip, fs, leads_off=leads_off,
@@ -294,7 +397,21 @@ async def run_inference_cycle():
         return
     patient = state.active_patient
     pid = patient.patient_id if patient else "pulseai-global"
-    res = _analyse(list(state.ecg_buffer), pid, leads_off=state.leads_off)
+    epoch = state.ecg_buffer.epoch
+    try:
+        # A20: CPU-bound analysis runs in a bounded worker thread, not on the event loop. The live
+        # stream may use the slot that REST calls cannot (reserved=True).
+        res = await analysis_gate.run(_analyse, list(state.ecg_buffer), pid, leads_off=state.leads_off,
+                                      reserved=True)
+    except (AnalysisBusy, AnalysisTimeout) as exc:
+        live_counters["live_skipped_busy"] += 1
+        logger.warning("Live analysis cycle skipped (%s); the next cycle uses a newer strip.", exc)
+        return
+    if state.ecg_buffer.epoch != epoch:
+        # the strip was cleared (leads off, mode switch, replay start, link loss) while analysing:
+        # this result describes ECG that is no longer the current strip, so it is not published
+        live_counters["stale_discarded"] += 1
+        return
     state.latest_prediction = res
     if res.get("fhir_report"):
         state.latest_diagnostic = res["fhir_report"]
@@ -338,12 +455,9 @@ async def websocket_endpoint(websocket: WebSocket):
         if not secrets.compare_digest(supplied.encode(), API_KEY.encode()):
             await websocket.close(code=1008)
             return
-    await manager.connect(websocket)
-    try:
-        while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        manager.disconnect(websocket)
+    if not await manager.connect(websocket):  # A20: over the client cap or evicted while sending the snapshot
+        return
+    await manager.serve(websocket)
 
 @app.get("/health")
 @app.get("/api/health")  # the dashboard polls this path
@@ -363,6 +477,12 @@ async def health():
         "filter_config": state.filter_config,
         "realtime_only": REALTIME_ONLY,
         "replay": state.replay,
+        "resilience": {  # A20
+            "analysis": {**analysis_gate.stats(), **live_counters},
+            "websocket": manager.stats(),
+            "event_loop_lag": lag_monitor.snapshot(),
+            "links": ingestor.link_status(),
+        },
         "regulatory_status": "research prototype; not CDSCO-licensed, not FDA-cleared, not CE-marked",
     }
 
@@ -479,7 +599,12 @@ async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(de
     if len(samples) > int(fs * 120):
         raise HTTPException(status_code=413, detail="Strips longer than 120 s are not accepted.")
     pid = str(payload.get("patient_id", "pulseai-api"))
-    result = _analyse(samples, pid, fs=fs, leads_off=bool(payload.get("leads_off", False)))
+    try:
+        result = await analysis_gate.run(_analyse, samples, pid, fs=fs, leads_off=bool(payload.get("leads_off", False)))
+    except AnalysisBusy as exc:
+        raise HTTPException(status_code=503, detail="analysis_busy", headers={"Retry-After": str(exc.retry_after_s)})
+    except AnalysisTimeout as exc:
+        raise HTTPException(status_code=503, detail="analysis_timeout", headers={"Retry-After": str(exc.retry_after_s)})
     state.audit_logger.append("api_predict_call", {
         "patient_ref": pseudonymous_id(pid),
         "category": result["category"],
@@ -509,6 +634,8 @@ async def _play_strip(samples: list, speed: float) -> None:
             for v in samples[i:i + chunk]:
                 on_raw_sample(v)
             await asyncio.sleep(chunk / (FS * speed))
+        if _inference_tasks:  # A20: analysis runs in a worker thread now; wait for it before "finished"
+            await asyncio.wait(set(_inference_tasks), timeout=5.0)
         await asyncio.sleep(0.2)  # let the final strip analysis broadcast first
         if state.replay:
             state.replay["status"] = "finished"
