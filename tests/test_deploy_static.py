@@ -1,0 +1,356 @@
+"""Static checks for the deployment files: compose, Dockerfiles, .dockerignore, Caddyfiles.
+
+No Docker daemon is needed or used. These checks catch regressions in the hardening
+choices (REQ-A13-1..3); they do not prove an image builds or a container starts.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+yaml = pytest.importorskip("yaml", reason="PyYAML is needed for the compose checks (add to requirements-ci.txt)")
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE = ROOT / "docker-compose.prod.yml"
+OVERRIDE = ROOT / "deploy" / "compose.egress.yml"
+BACKEND_DOCKERFILE = ROOT / "backend" / "Dockerfile"
+FRONTEND_DOCKERFILE = ROOT / "frontend" / "Dockerfile"
+
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:-|:\?|-|\?)([^}]*))?\}")
+
+
+def interpolate(text: str) -> str:
+    """Resolve compose ${VAR:-default} with the default; required ${VAR:?msg} becomes REQUIRED."""
+    def sub(m):
+        op, arg = m.group(2), m.group(3)
+        if op in (":-", "-"):
+            return arg
+        if op in (":?", "?"):
+            return "REQUIRED"
+        return ""
+    return _VAR.sub(sub, text)
+
+
+def load(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def compose() -> dict:
+    return load(COMPOSE)
+
+
+def services(compose):
+    return compose["services"]
+
+
+# ---------------------------------------------------------------- compose ----
+
+def test_compose_parses_with_expected_services(compose):
+    assert set(services(compose)) == {"backend", "frontend", "broker"}
+    assert services(compose)["broker"]["profiles"] == ["with-broker"]
+    for name in ("backend", "frontend"):
+        assert "profiles" not in services(compose)[name]
+
+
+def test_every_service_has_the_hardening_keys(compose):
+    for name, svc in services(compose).items():
+        assert svc.get("read_only") is True, f"{name}: read_only rootfs"
+        assert svc.get("cap_drop") == ["ALL"], f"{name}: cap_drop ALL"
+        assert "no-new-privileges:true" in svc.get("security_opt", []), f"{name}: no-new-privileges"
+        assert "cap_add" not in svc, f"{name}: no capabilities added back"
+        assert svc.get("privileged") is not True, f"{name}: not privileged"
+        assert svc.get("mem_limit"), f"{name}: memory limit"
+        assert svc.get("cpus"), f"{name}: cpu limit"
+        assert svc.get("pids_limit"), f"{name}: pids limit"
+        assert svc.get("restart") == "unless-stopped", f"{name}: restart policy"
+        log = svc.get("logging", {})
+        assert log.get("driver") == "json-file" and "max-size" in log["options"] and "max-file" in log["options"], \
+            f"{name}: log rotation"
+        assert any(t.split(":")[0] == "/tmp" for t in svc.get("tmpfs", [])), f"{name}: /tmp tmpfs for the read-only rootfs"
+        assert svc.get("healthcheck"), f"{name}: healthcheck"
+
+
+def test_healthchecks_do_not_use_curl(compose):
+    for name, svc in services(compose).items():
+        assert "curl" not in " ".join(svc["healthcheck"]["test"]), name
+
+
+def test_images_are_tagged_and_never_latest(compose):
+    for name, svc in services(compose).items():
+        image = interpolate(svc["image"])
+        repo, _, tag = image.rpartition(":")
+        assert repo and tag and tag != "latest", f"{name}: image {image!r} needs an explicit non-latest tag"
+        assert "@" not in tag
+
+
+def test_required_secrets_fail_fast_when_unset():
+    text = COMPOSE.read_text(encoding="utf-8")
+    for var in ("PULSEAI_TOKEN_SECRET", "PULSEAI_ID_KEY", "PULSEAI_USERS_FILE_HOST"):
+        assert "${%s:?" % var in text, f"{var} must use ${{VAR:?message}}"
+
+
+def test_no_secret_literals_in_compose(compose):
+    secretish = re.compile(r"(SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|PRIVATE|ID_KEY)", re.I)
+    for name, svc in services(compose).items():
+        env = svc.get("environment", {})
+        assert isinstance(env, dict), "use the mapping form so this check can read it"
+        for key, value in env.items():
+            if secretish.search(key):
+                v = str(value)
+                assert v.startswith("${") or v.startswith("/run/secrets/") or v.endswith(".crt") or v == "", \
+                    f"{name}.{key} looks like a literal secret"
+        for arg, value in (svc.get("build", {}) or {}).get("args", {}).items():
+            assert not secretish.search(arg), f"{name}: build arg {arg} must not carry a secret"
+
+
+def test_networks_isolate_the_backend_and_broker(compose):
+    nets = compose["networks"]
+    assert nets["app"].get("internal") is True
+    assert nets["mq"].get("internal") is True
+    backend_nets = set(services(compose)["backend"]["networks"])
+    assert backend_nets == {"app", "mq"}, "backend must have no network with a route out by default"
+    assert set(services(compose)["frontend"]["networks"]) == {"front", "app"}
+    assert set(services(compose)["broker"]["networks"]) == {"mq", "devices"}
+    for name in backend_nets:
+        assert nets[name].get("internal") is True
+
+
+def test_only_frontend_and_broker_publish_ports_and_on_loopback(compose):
+    assert "ports" not in services(compose)["backend"], "the API is reachable only through the front door"
+    for name in ("frontend", "broker"):
+        for mapping in services(compose)[name]["ports"]:
+            assert interpolate(mapping).startswith("127.0.0.1:"), f"{name}: {mapping} must default to loopback"
+    # The container-side port of the dashboard is unprivileged (8080), not 80.
+    assert services(compose)["frontend"]["ports"][0].endswith(":8080")
+
+
+def test_state_lives_on_three_separate_named_volumes(compose):
+    mounts = [m for m in services(compose)["backend"]["volumes"] if isinstance(m, str)]
+    named = dict(m.split(":", 1) for m in mounts)
+    assert set(named) == {"pulseai-audit", "pulseai-consent", "pulseai-receipts"}
+    assert len(set(named.values())) == 3
+    for vol in named:
+        assert vol in compose["volumes"]
+        assert "name" in compose["volumes"][vol], "explicit names keep the backup scripts stable"
+    # The audit path must point into the audit volume only.
+    env = services(compose)["backend"]["environment"]
+    assert env["PULSEAI_AUDIT_LOG_PATH"].startswith(named["pulseai-audit"].split(":")[0])
+
+
+def test_backend_mounts_no_private_key_material(compose):
+    for m in services(compose)["backend"]["volumes"]:
+        if isinstance(m, dict) and m.get("type") == "bind":
+            assert m["source"].endswith("ca.crt") or "ca.crt" in m["source"], "only the broker CA certificate may be mounted"
+            assert m["read_only"] is True
+
+
+def test_broker_config_is_mounted_read_only(compose):
+    binds = [m for m in services(compose)["broker"]["volumes"] if isinstance(m, dict)]
+    targets = {m["target"] for m in binds}
+    assert {"/mosquitto/config/mosquitto.conf", "/mosquitto/config/acl.conf",
+            "/mosquitto/config/passwd", "/mosquitto/certs"} <= targets
+    for m in binds:
+        assert m["type"] == "bind" and m["read_only"] is True
+        assert m["source"].startswith("./deploy/mosquitto/")
+        assert m["bind"]["create_host_path"] is False, "a missing file must stop the deploy, not become a directory"
+    assert services(compose)["broker"]["image"].startswith("eclipse-mosquitto:2.")
+
+
+def test_frontend_secrets_are_not_baked_into_the_bundle(compose):
+    args = services(compose)["frontend"]["build"]["args"]
+    assert not [a for a in args if a.startswith("VITE_") and "KEY" in a], "no API key may reach the browser bundle"
+    assert "VITE_BACKEND_URL" in args
+
+
+def test_nginx_conf_dir_is_writable_tmpfs_for_the_template_render(compose):
+    tmpfs = services(compose)["frontend"]["tmpfs"]
+    assert any(t.startswith("/etc/nginx/conf.d:") and "uid=101" in t for t in tmpfs)
+
+
+def test_egress_override_only_adds_the_egress_network():
+    data = load(OVERRIDE)
+    assert set(data) == {"services"}
+    assert data["services"] == {"backend": {"networks": ["egress"]}}
+
+
+def _docker_compose_available() -> bool:
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "compose", "version"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+@pytest.mark.skipif(not _docker_compose_available(), reason="docker compose CLI not installed")
+def test_docker_compose_config_accepts_the_file_and_enforces_required_vars(tmp_path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / ".env").write_text("")
+    users = tmp_path / "users.json"
+    users.write_text("{}")
+    base_env = {k: v for k, v in os.environ.items() if not k.startswith(("PULSEAI_", "COMPOSE_", "DOCKER_HOST"))}
+    cmd = ["docker", "compose", "--project-directory", str(project), "-f", str(COMPOSE), "config", "-q"]
+
+    ok = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env={
+        **base_env, "PULSEAI_TOKEN_SECRET": "x", "PULSEAI_ID_KEY": "y", "PULSEAI_USERS_FILE_HOST": str(users)})
+    assert ok.returncode == 0, ok.stderr
+
+    missing = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=base_env)
+    assert missing.returncode != 0
+    assert "PULSEAI_TOKEN_SECRET" in missing.stderr
+
+
+# ------------------------------------------------------------ Dockerfiles ----
+
+def logical_lines(path: Path) -> list[str]:
+    """Dockerfile instructions with line continuations joined and comments dropped."""
+    out, cur = [], ""
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not cur and (not line or line.startswith("#")):
+            continue
+        if line.startswith("#"):
+            continue
+        cur += line.rstrip("\\").strip() + " "
+        if not raw.rstrip().endswith("\\"):
+            out.append(cur.strip())
+            cur = ""
+    return out
+
+
+def stages(path: Path) -> list[list[str]]:
+    result: list[list[str]] = []
+    for line in logical_lines(path):
+        if line.upper().startswith("FROM "):
+            result.append([line])
+        elif result:
+            result[-1].append(line)
+    return result
+
+
+DOCKERFILES = [BACKEND_DOCKERFILE, FRONTEND_DOCKERFILE]
+
+
+@pytest.mark.parametrize("path", DOCKERFILES, ids=lambda p: p.parent.name)
+def test_dockerfile_bases_are_pinned_and_not_latest(path):
+    for stage in stages(path):
+        ref = re.split(r"\s+", stage[0])[1]
+        assert ":" in ref and not ref.endswith(":latest"), f"{path.name}: {ref} needs an explicit non-latest tag"
+
+
+@pytest.mark.parametrize("path", DOCKERFILES, ids=lambda p: p.parent.name)
+def test_dockerfile_runs_as_a_non_root_user(path):
+    users = [l.split(None, 1)[1] for l in logical_lines(path) if l.upper().startswith("USER ")]
+    assert users, "USER instruction required"
+    last = users[-1].split(":")[0]
+    assert last.isdigit() and int(last) > 0, f"final USER must be a numeric non-root id, got {users[-1]!r}"
+    final_stage = stages(path)[-1]
+    assert any(l.upper().startswith("USER ") for l in final_stage), "USER must be set in the final stage"
+
+
+@pytest.mark.parametrize("path", DOCKERFILES, ids=lambda p: p.parent.name)
+def test_dockerfile_has_no_pipe_to_shell_url_add_or_root_tricks(path):
+    text = "\n".join(logical_lines(path))
+    assert not re.search(r"(curl|wget)[^|]*\|\s*(sudo\s+)?(ba|z)?sh", text), "no curl|sh"
+    assert not re.search(r"^ADD\s+https?://", text, re.M | re.I), "no ADD from a URL"
+    assert not re.search(r"^ADD\s", text, re.M | re.I), "use COPY, not ADD"
+    assert "chmod 777" not in text and "chmod -R 777" not in text
+    assert "sudo " not in text
+    for line in logical_lines(path):
+        if "apt-get install" in line:
+            assert "--no-install-recommends" in line, line
+
+
+@pytest.mark.parametrize("path", DOCKERFILES, ids=lambda p: p.parent.name)
+def test_dockerfile_healthcheck_exists_and_avoids_curl(path):
+    checks = [l for l in logical_lines(path) if l.upper().startswith("HEALTHCHECK")]
+    assert len(checks) == 1
+    assert "curl" not in checks[0]
+
+
+@pytest.mark.parametrize("path", DOCKERFILES, ids=lambda p: p.parent.name)
+def test_dockerfile_has_oci_labels_from_build_args_and_no_secret_args(path):
+    text = "\n".join(logical_lines(path))
+    for arg in ("VERSION", "REVISION", "BUILD_DATE"):
+        assert re.search(rf"^ARG {arg}=", text, re.M)
+    for label in ("source", "revision", "version", "created"):
+        assert f"org.opencontainers.image.{label}" in text
+    for line in logical_lines(path):
+        if line.upper().startswith(("ARG ", "ENV ")):
+            assert not re.search(r"(SECRET|PASSWORD|TOKEN|API_KEY)", line, re.I), f"secret-like build/env value: {line}"
+
+
+def test_backend_runtime_has_no_build_tools_and_keeps_tini():
+    runtime = "\n".join(stages(BACKEND_DOCKERFILE)[-1])
+    assert len(stages(BACKEND_DOCKERFILE)) >= 2, "multi-stage: the build stage must not be the runtime"
+    for tool in ("build-essential", "gcc", "g++", "make", "git", "curl", "wget"):
+        assert not re.search(rf"\b{re.escape(tool)}\b", re.sub(r"#.*", "", runtime.split("HEALTHCHECK")[0])), \
+            f"{tool} must not be in the runtime stage"
+    assert "tini" in runtime and 'ENTRYPOINT ["/usr/bin/tini", "--"]' in runtime
+    assert "PYTHONHASHSEED=random" in runtime and "PYTHONDONTWRITEBYTECODE=1" in runtime
+    assert "--workers" in runtime and '"1"' in runtime, "single worker: state is in process memory"
+    assert re.search(r"useradd[^\n]*--uid 10001", runtime) and "USER 10001:10001" in runtime
+    assert "urllib.request" in runtime, "healthcheck uses python urllib"
+    assert "--from=builder" in runtime, "dependencies come from the build stage"
+
+
+def test_frontend_runtime_is_unprivileged_nginx_without_baked_secrets():
+    text = "\n".join(logical_lines(FRONTEND_DOCKERFILE))
+    assert re.search(r"^FROM nginxinc/nginx-unprivileged:\S+ ", text + " ", re.M)
+    assert not re.search(r"^FROM nginx:", text, re.M)
+    assert "EXPOSE 8080" in text and "EXPOSE 80 " not in text + " "
+    assert "VITE_PULSEAI_API_KEY" not in text
+    assert "ARG VITE_BACKEND_URL=" in text
+    assert "default.conf.template" in text and "NGINX_ENVSUBST_FILTER=^PULSEAI_" in text
+
+
+@pytest.mark.parametrize("path", [ROOT / "backend" / ".dockerignore", ROOT / "frontend" / ".dockerignore"],
+                         ids=lambda p: p.parent.name)
+def test_dockerignore_keeps_env_files_and_git_out(path):
+    lines = {l.strip() for l in path.read_text().splitlines()}
+    assert ".env" in lines and ".env.*" in lines and ".git/" in lines
+
+
+# -------------------------------------------------------------- Caddyfiles ----
+
+CADDY = ROOT / "deploy" / "caddy"
+
+
+def _caddy_text(name):
+    return re.sub(r"(?m)^\s*#.*$", "", (CADDY / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", ["Caddyfile", "Caddyfile.lan"])
+def test_caddyfile_is_balanced_proxies_one_upstream_and_never_skips_verification(name):
+    text = _caddy_text(name)
+    opens = len(re.findall(r"(?<!\{)\{(?!\$)", text))
+    closes = text.count("}") - len(re.findall(r"\{\$[^}]*\}", text))
+    assert opens == closes, "unbalanced braces"
+    assert "reverse_proxy {$PULSEAI_UPSTREAM:127.0.0.1:8080}" in text
+    assert "max_size" in text
+    for bad in ("skip_verify", "insecure", "tls_insecure_skip_verify", "http://:80"):
+        assert bad not in text
+
+
+def test_caddy_public_uses_automatic_https_and_lan_uses_internal_ca():
+    assert "tls internal" not in _caddy_text("Caddyfile")
+    assert "{$PULSEAI_DOMAIN}" in _caddy_text("Caddyfile")
+    assert "tls internal" in _caddy_text("Caddyfile.lan")
+
+
+def test_deploy_files_contain_no_secret_material():
+    pem = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+    token = re.compile(r"(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{30,})")
+    files = [COMPOSE, OVERRIDE, BACKEND_DOCKERFILE, FRONTEND_DOCKERFILE, ROOT / "frontend" / "nginx.conf"]
+    for sub in ("caddy", "scripts"):
+        files += [p for p in (ROOT / "deploy" / sub).rglob("*") if p.is_file()]
+    for f in files:
+        body = f.read_text(encoding="utf-8")
+        assert not pem.search(body) and not token.search(body), f
