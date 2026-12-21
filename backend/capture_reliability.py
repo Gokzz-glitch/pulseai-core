@@ -27,12 +27,21 @@ class CaptureReceipt:
                 "omission": not self.admitted}
 
 
+def _integer(value, minimum=0):
+    return type(value) is int and value >= minimum
+
+
+def _measurement(value):
+    return _integer(value) or (type(value) is float and isfinite(value) and value >= 0)
+
+
 class CaptureAdmission:
     """Fail-closed local preflight with explicit omission receipts."""
 
     def __init__(self, *, max_clock_uncertainty_ms=5.0,
                  adc_settling_ms=250, quiet_guard_ms=10):
-        if max_clock_uncertainty_ms < 0 or adc_settling_ms < 0 or quiet_guard_ms < 0:
+        if not all(_measurement(v) for v in
+                   (max_clock_uncertainty_ms, adc_settling_ms, quiet_guard_ms)):
             raise ValueError("admission limits must be nonnegative")
         self.max_clock_uncertainty_ms = max_clock_uncertainty_ms
         self.adc_settling_ms = adc_settling_ms
@@ -40,20 +49,25 @@ class CaptureAdmission:
         self.adc_connected_at_ms = None
 
     def adc_reconnected(self, at_ms: int) -> None:
-        if at_ms < 0:
+        self.adc_connected_at_ms = None
+        if not _integer(at_ms):
             raise ValueError("negative monotonic time")
         self.adc_connected_at_ms = at_ms
 
     def decide(self, capture_id: str, *, now_ms: int, duration_ms: int,
                clock_uncertainty_ms: float, radio_quiet_measured_ms: float,
                leads_on: bool, adc_connected: bool, transport_ready: bool) -> CaptureReceipt:
-        if not capture_id or now_ms < 0 or duration_ms <= 0:
-            raise ValueError("invalid capture identifier/time/duration")
-        if not all(isfinite(float(x)) and float(x) >= 0 for x in
-                   (clock_uncertainty_ms, radio_quiet_measured_ms)):
-            raise ValueError("invalid measured timing values")
-        if not adc_connected:
+        # A disconnect invalidates settling even when the rest of the frame is malformed.
+        if adc_connected is not True:
             self.adc_connected_at_ms = None
+        if any(type(flag) is not bool for flag in (leads_on, adc_connected, transport_ready)):
+            raise ValueError("expected boolean device status")
+        if not isinstance(capture_id, str) or not capture_id.strip():
+            raise ValueError("invalid capture identifier")
+        if not _integer(now_ms) or not _integer(duration_ms, 1):
+            raise ValueError("invalid capture timing")
+        if not all(_measurement(v) for v in (clock_uncertainty_ms, radio_quiet_measured_ms)):
+            raise ValueError("invalid measured timing values")
         reason = "admitted"
         if not leads_on:
             reason = "leads_off"
@@ -83,23 +97,24 @@ class GapRepair:
     """Bounded sequence-gap leases; late or duplicate packets cannot reopen gaps."""
 
     def __init__(self, ttl_ms: int = 1000, max_gap: int = 64):
-        if ttl_ms <= 0 or max_gap <= 0:
+        if not _integer(ttl_ms, 1) or not _integer(max_gap, 1):
             raise ValueError("lease limits must be positive")
         self.ttl_ms, self.max_gap = ttl_ms, max_gap
         self.highest_sequence = -1
         self.pending: dict[int, RepairLease] = {}
         self._generation = 0
+        self._last_ms = 0
 
     def observe(self, sequence: int, now_ms: int) -> list[RepairLease]:
-        if sequence < 0 or now_ms < 0:
-            raise ValueError("negative sequence/time")
+        if not _integer(sequence):
+            raise ValueError("invalid sequence")
         self.expire(now_ms)
         self.pending.pop(sequence, None)
         if sequence <= self.highest_sequence:
             return []
         gap = sequence - self.highest_sequence - 1
-        if gap > self.max_gap:
-            # Oversized gaps are omissions, not unbounded retransmit requests.
+        if len(self.pending) + gap > self.max_gap:
+            # On backlog overflow, invalidate every outstanding lease and resync.
             self.pending.clear()
             self.highest_sequence = sequence
             return []
@@ -113,8 +128,9 @@ class GapRepair:
         return created
 
     def expire(self, now_ms: int) -> list[int]:
-        if now_ms < 0:
-            raise ValueError("negative monotonic time")
+        if not _integer(now_ms, self._last_ms):
+            raise ValueError("invalid or decreasing monotonic time")
+        self._last_ms = now_ms
         expired = [seq for seq, lease in self.pending.items()
                    if now_ms >= lease.expires_at_ms]
         for seq in expired:
@@ -122,8 +138,8 @@ class GapRepair:
         return sorted(expired)
 
     def accept_repair(self, sequence: int, generation: int, now_ms: int) -> bool:
-        if now_ms < 0:
-            raise ValueError("negative monotonic time")
+        if not _integer(sequence) or not _integer(generation, 1):
+            raise ValueError("invalid repair identity")
         self.expire(now_ms)
         lease = self.pending.get(sequence)
         if lease is None or lease.generation != generation:

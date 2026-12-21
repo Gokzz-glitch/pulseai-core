@@ -49,6 +49,27 @@ class CaptureTests(unittest.TestCase):
             self.decide(clock_uncertainty_ms=float("nan"))
 
 
+    def test_invalid_limits_and_times(self):
+        for value in (float("nan"), float("inf"), True, "5", None):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    CaptureAdmission(max_clock_uncertainty_ms=value)
+                with self.assertRaises(ValueError):
+                    self.decide(duration_ms=value)
+                with self.assertRaises(ValueError):
+                    self.admission.adc_reconnected(value)
+
+    def test_invalid_disconnect_still_requires_reconnect(self):
+        with self.assertRaises(ValueError):
+            self.decide(adc_connected=False, duration_ms=0)
+        self.assertEqual(self.decide().reason, "adc_disconnected")
+
+    def test_status_requires_booleans(self):
+        for field in ("leads_on", "adc_connected", "transport_ready"):
+            with self.assertRaises(ValueError):
+                self.decide(**{field: "false"})
+
+
 class GapTests(unittest.TestCase):
     def test_gap_repair_before_expiry(self):
         gap = GapRepair(ttl_ms=100)
@@ -70,6 +91,32 @@ class GapTests(unittest.TestCase):
         gap.observe(0, 0)
         self.assertEqual(gap.observe(1000, 1), [])
         self.assertEqual(gap.pending, {})
+
+    def test_total_pending_is_bounded_across_small_gaps(self):
+        gap = GapRepair(max_gap=2)
+        gap.observe(0, 0)
+        first = gap.observe(3, 1)
+        self.assertEqual(gap.observe(5, 2), [])
+        self.assertEqual(gap.pending, {})
+        self.assertFalse(gap.accept_repair(1, first[0].generation, 3))
+        self.assertEqual([r.sequence for r in gap.observe(7, 4)], [6])
+
+    def test_rejects_time_reversal_and_invalid_ids(self):
+        gap = GapRepair()
+        gap.observe(0, 0)
+        lease = gap.observe(2, 10)[0]
+        for sequence, generation, now in [(1, 1, 9), (True, 1, 10), (1, True, 10),
+                                           (1, 1, float("nan"))]:
+            with self.assertRaises(ValueError):
+                gap.accept_repair(sequence, generation, now)
+        self.assertTrue(gap.accept_repair(1, lease.generation, 10))
+
+    def test_invalid_gap_limits(self):
+        for bad in (float("inf"), float("nan"), True, 1.5, "1"):
+            with self.assertRaises(ValueError):
+                GapRepair(max_gap=bad)
+            with self.assertRaises(ValueError):
+                GapRepair(ttl_ms=bad)
 
     def test_duplicates_do_not_reopen(self):
         gap = GapRepair()
