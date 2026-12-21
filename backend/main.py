@@ -10,6 +10,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Head
 from pydantic import BaseModel  # type: ignore
 from signal_processing import FS  # type: ignore
 import rhythm  # type: ignore
+import input_guard  # type: ignore  # A07: never-raise entry point to the frozen screen
 import replay  # type: ignore
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
@@ -275,7 +276,7 @@ async def shutdown_event():
     state.firebase_service.stop()
 
 def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> dict:
-    res = _finalise(rhythm.analyze_strip(strip, fs, leads_off=leads_off,
+    res = _finalise(input_guard.safe_analyze_strip(strip, fs, leads_off=leads_off,
                                          mains_hz=float(state.filter_config.get("mains_hz", 50))))
     if res["category"] == "POSSIBLE_AF":
         res["fhir_report"] = generate_fhir_diagnostic_report(
@@ -472,7 +473,7 @@ async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(de
     try:
         fs = float(payload.get("fs", FS))
         samples = [float(v) for v in ecg_window]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: JSON int beyond float range
         raise HTTPException(status_code=400, detail="'ecg_window' and 'fs' must be numeric.")
     if not 100.0 <= fs <= 2000.0:
         raise HTTPException(status_code=400, detail="'fs' must be between 100 and 2000 Hz.")
