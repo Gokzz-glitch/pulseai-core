@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Sequence, Tuple
@@ -242,6 +243,33 @@ REGULAR_TOL = 0.15
 AMPLITUDE_CV_MAX = 0.35     # pacing output is constant; random pops are not
 
 
+class _AdvisoryAudit:
+    """Rate limit for `paced_advisory_flagged` audit rows.
+
+    The live loop re-analyses every few seconds; a paced-looking strip would otherwise add
+    a row each time. The result itself always carries the flag; only the audit row is
+    limited to one per `min_interval_s`.
+    """
+
+    def __init__(self, min_interval_s: float = 60.0, clock=time.monotonic) -> None:
+        self.min_interval_s = min_interval_s
+        self._clock = clock
+        self._last: Optional[float] = None
+
+    def due(self) -> bool:
+        now = self._clock()
+        if self._last is not None and now - self._last < self.min_interval_s:
+            return False
+        self._last = now
+        return True
+
+    def reset(self) -> None:
+        self._last = None
+
+
+_advisory_audit = _AdvisoryAudit()
+
+
 def paced_advisory_enabled() -> bool:
     return os.getenv(PACED_ADVISORY_ENV, "0").strip().lower() in ("1", "true", "yes")
 
@@ -295,7 +323,7 @@ def paced_advisory(strip: Sequence[float], fs: float) -> Dict[str, Any]:
         fs = float(fs)
     except (TypeError, ValueError):
         return out
-    if x.ndim != 1 or x.size < int(2 * fs) or fs <= 0 or not np.all(np.isfinite(x)):
+    if not math.isfinite(fs) or fs <= 0 or x.ndim != 1 or x.size < int(2 * fs) or not np.all(np.isfinite(x)):
         return out
     pos, val = _spike_positions(x, fs)
     out["spike_count"] = int(pos.size)
@@ -325,6 +353,6 @@ def apply_paced_advisory(result: Dict[str, Any], strip: Sequence[float], fs: flo
         return result
     adv = paced_advisory(strip, fs)
     result["paced_advisory"] = adv
-    if adv["flag"] and audit_logger is not None:
+    if adv["flag"] and audit_logger is not None and _advisory_audit.due():
         audit_logger.append("paced_advisory_flagged", {"flag": adv["flag"], "spike_count": adv["spike_count"]})
     return result
