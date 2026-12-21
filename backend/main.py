@@ -18,7 +18,10 @@ from ingestion import DataIngestor  # type: ignore
 from firebase_service import FirebaseService  # type: ignore
 from audit_log import AuditLogger, pseudonymous_id, stable_client_id  # type: ignore
 
-logging.basicConfig(level=logging.INFO)
+# --- A12 --- JSON logs with redaction (replaces logging.basicConfig); PULSEAI_LOG_LEVEL / PULSEAI_LOG_FORMAT
+import observability as obs  # type: ignore
+obs.configure_logging()
+# --- /A12 ---
 logger = logging.getLogger(__name__)
 
 APP_VERSION = "3.0.0"
@@ -127,6 +130,7 @@ class State:
         manager.broadcast_from_thread(json.dumps(payload))
 
 state = State()
+obs.instrument_audit(state.audit_logger)  # --- A12 --- counts audit append failures for /metrics and /ready
 
 # --- Data Ingestion Engine ---
 def on_raw_sample(val: float):
@@ -158,6 +162,10 @@ def on_status_change(is_on: bool):
         state.latest_prediction = res
         manager.broadcast_from_thread(json.dumps({"type": "prediction", **res}))
 
+# --- A12 --- rebind so the ingestor AND the replay feeder see the instrumented callbacks
+on_raw_sample = obs.wrap_sample_callback(on_raw_sample)
+on_status_change = obs.wrap_status_callback(on_status_change)
+# --- /A12 ---
 ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_status_change)
 
 # WebSocket manager
@@ -330,6 +338,11 @@ async def run_inference_cycle():
         "algorithm": res["algorithm"],
         "active_viewers": list(state.active_viewers.keys()),
     })
+
+# --- A12 --- analysis metrics and in-flight tracking for /metrics and /ready
+_analyse = obs.instrument_analysis(_analyse)
+run_inference_cycle = obs.instrument_cycle(run_inference_cycle)
+# --- /A12 ---
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
@@ -574,6 +587,23 @@ async def get_recent_audit(limit: int = 100, x_api_key: Optional[str] = Header(d
         "count": len(rows),
         "records": rows,
     }
+
+# --- A12 --- request id + access log + metrics middleware, GET /metrics, GET /ready.
+# Keep this block AFTER every other app.add_middleware(...) call: the last one added is the
+# outermost layer (CONTRACTS C4: A12 outermost, then A01).
+def _a12_config_check() -> None:
+    """Re-run the production safety checks and make sure the fitted rhythm parameters loaded."""
+    _startup_safety_checks()
+    if not isinstance(rhythm.load_params().get("provenance"), dict):
+        raise RuntimeError("rhythm_params.json missing or unreadable: analysis would use unfitted defaults")
+
+
+obs.install(app, obs.Context(
+    get_state=lambda: state, get_ingestor=lambda: ingestor, get_manager=lambda: manager,
+    config_check=_a12_config_check, app_version=APP_VERSION, algorithm_version=rhythm.ALGORITHM_VERSION,
+    deployment_env=DEPLOYMENT_ENV, analyse_every_seconds=ANALYSE_EVERY_SECONDS))
+# --- /A12 ---
+
 if __name__ == "__main__":
     import uvicorn  # type: ignore
     uvicorn.run(app, host="127.0.0.1", port=8000)
