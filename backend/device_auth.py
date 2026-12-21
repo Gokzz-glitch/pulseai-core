@@ -248,6 +248,7 @@ class DeviceKeyStore:
             self._keys, self._sig = keys, sig
             self.error, self.loaded_ok = None, True
             self.reloads += 1
+            self._last_check = self._clock()
         logger.info("device key store loaded: %d device(s)", len(keys))
         return True
 
