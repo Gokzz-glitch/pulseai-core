@@ -268,7 +268,7 @@ def test_health_exposes_the_release_block_and_no_paths():
     for url in ("/health", "/api/health"):
         body = client.get(url).json()
         block = body["release"]
-        assert set(block) == {"algorithm_version", "manifest_present", "verified", "signature", "manifest_id"}
+        assert set(block) == {"algorithm_version", "manifest_present", "verified", "signature", "manifest_id", "key_id"}
         assert block["algorithm_version"] == main.rhythm.ALGORITHM_VERSION == body["algorithm"]
         assert block["manifest_present"] is True and block["verified"] is True
         assert str(ROOT) not in json.dumps(block) and "manifest.json" not in json.dumps(block)

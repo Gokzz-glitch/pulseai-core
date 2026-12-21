@@ -516,7 +516,8 @@ def health_block() -> dict:
     """The `release` object for /health. No paths, no file names: it is an open endpoint."""
     st = status()
     return {"algorithm_version": st["algorithm_version"], "manifest_present": st["manifest_present"],
-            "verified": st["verified"], "signature": st["signature"], "manifest_id": st["manifest_id"]}
+            "verified": st["verified"], "signature": st["signature"], "manifest_id": st["manifest_id"],
+            "key_id": st.get("key_id")}
 
 
 def startup_check(deployment_env: Optional[str] = None, *, environ: Optional[Mapping[str, str]] = None,

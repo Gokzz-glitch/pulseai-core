@@ -5,7 +5,8 @@
     python scripts/release_manifest.py --generate              # rewrite release/manifest.json
     python scripts/release_manifest.py --check --verify        # also verify the Ed25519 signature
 
-Owner-only, on a machine that holds the private key (never inside this repository):
+Actions run in this order: keygen, generate, check, sign, verify. Signing is skipped when an
+earlier step failed. Owner-only, on a machine that holds the private key (never inside this repository):
 
     python scripts/release_manifest.py --keygen --private-key ~/keys/pulseai-release.pem \\
         --public-key release/release_public_key.pem
@@ -228,12 +229,16 @@ def main(argv=None) -> int:
             status |= do_keygen(args.private_key, args.public_key, root)
         if args.generate:
             status |= do_generate(root, manifest_path)
+        if args.check:
+            status |= do_check(root, manifest_path)
         if args.sign:
             if not args.private_key:
                 raise UsageError("--sign needs --private-key")
-            status |= do_sign(manifest_path, args.private_key)
-        if args.check:
-            status |= do_check(root, manifest_path)
+            if status:
+                print("sign: skipped because an earlier step failed (never sign a manifest that does not match the tree)",
+                      file=sys.stderr)
+            else:
+                status |= do_sign(manifest_path, args.private_key)
         if args.verify:
             status |= do_verify(manifest_path, public_key, args.openssl)
     except UsageError as exc:

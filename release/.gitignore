@@ -1,0 +1,5 @@
+# Only the manifest, its signature and the PUBLIC key belong here. A private key must live offline.
+*.pem
+!release_public_key.pem
+*.key
+*private*

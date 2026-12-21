@@ -178,3 +178,16 @@ def test_verifier_agrees_with_openssl_on_fresh_keys(tmp_path):
                              capture_output=True, check=True).stdout
         assert rel.ed25519_verify(raw, sig, msg)
         assert not rel.ed25519_verify(raw, sig, msg + b"!")
+
+
+@needs_openssl
+def test_sign_is_skipped_when_the_manifest_does_not_match_the_tree(tmp_path):
+    from release_testlib import copy_tree
+    root = copy_tree(tmp_path / "repo")
+    priv, pub = tmp_path / "k.pem", tmp_path / "p.pem"
+    assert run_script("--keygen", "--private-key", priv, "--public-key", pub).returncode == 0
+    with open(root / "backend" / "rhythm_params.json", "ab") as fh:
+        fh.write(b" ")
+    res = run_script("--check", "--sign", "--root", root, "--private-key", priv)
+    assert res.returncode == 1 and "sign: skipped" in res.stderr
+    assert not (root / "release" / "manifest.json.sig").exists()
