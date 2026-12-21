@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 import collections
 import secrets
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header  # type: ignore
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header, Depends, Request  # type: ignore
 from pydantic import BaseModel  # type: ignore
 from signal_processing import FS  # type: ignore
 import rhythm  # type: ignore
@@ -17,12 +17,23 @@ from typing import List, Optional, Dict
 from ingestion import DataIngestor  # type: ignore
 from firebase_service import FirebaseService  # type: ignore
 from audit_log import AuditLogger, pseudonymous_id, stable_client_id  # type: ignore
+import auth  # type: ignore  # --- A01 ---
+import http_limits  # type: ignore  # --- A01 ---
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 APP_VERSION = "3.0.0"
-app = FastAPI(title="PulseAI single-lead rhythm review (research prototype)", version=APP_VERSION)
+# --- A01: every HTTP route goes through auth.enforce_policy (role table in auth.ROUTE_POLICY) ---
+app = FastAPI(title="PulseAI single-lead rhythm review (research prototype)", version=APP_VERSION,
+              dependencies=[Depends(auth.enforce_policy)], **auth.fastapi_kwargs())
+
+# --- A01: authentication service, security headers and request-body cap ---
+# Added before CORS so it sits inside it: a 413/401 still carries CORS headers the dashboard can read.
+app.state.auth = auth.AuthService(auth.AuthConfig.from_env())
+app.add_middleware(http_limits.HttpLimitsMiddleware)
+app.include_router(auth.router)
+# --- end A01 ---
 
 cors_origins = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
 allow_origins = [o.strip() for o in cors_origins.split(",") if o.strip()] or ["*"]
@@ -47,11 +58,13 @@ REALTIME_ONLY = os.getenv("PULSEAI_REALTIME_ONLY", "1").strip().lower() not in (
 if REALTIME_ONLY:
     logger.info("🛡️ Realtime-only policy enabled: synthetic simulation is blocked by default.")
 
-API_KEY = os.getenv("PULSEAI_API_KEY", "").strip()
-if API_KEY:
-    logger.info("🔐 API key protection enabled for sensitive endpoints.")
+# --- A01: authentication mode (details: docs/security/authn-authz.md) ---
+API_KEY = app.state.auth.config.api_key  # kept for older code that reads main.API_KEY; enforcement is in auth.py
+if app.state.auth.config.enabled:
+    logger.info("🔐 %s", auth.describe_mode(app.state.auth.config))
 else:
-    logger.warning("⚠️ PULSEAI_API_KEY not set. Sensitive endpoints are currently unprotected.")
+    logger.warning("⚠️ %s. Set PULSEAI_API_KEY or PULSEAI_USERS_FILE to protect the API.",
+                   auth.describe_mode(app.state.auth.config))
 
 # Rhythm is analysed on whole strips (rhythm.py). 30 s matches the median CinC 2017
 # recording the AF screen was evaluated on; never less than rhythm.MIN_STRIP_S.
@@ -127,6 +140,7 @@ class State:
         manager.broadcast_from_thread(json.dumps(payload))
 
 state = State()
+app.state.auth.audit = lambda event, payload: state.audit_logger.append(event, payload)  # --- A01 ---
 
 # --- Data Ingestion Engine ---
 def on_raw_sample(val: float):
@@ -169,8 +183,9 @@ class ConnectionManager:
     def set_loop(self, loop: asyncio.AbstractEventLoop):
         self._loop = loop
 
-    async def connect(self, websocket: WebSocket):
-        await websocket.accept()
+    async def connect(self, websocket: WebSocket, accept: bool = True):
+        if accept:  # --- A01: the auth handshake has already accepted the socket
+            await websocket.accept()
         self.active_connections.append(websocket)
         logger.info(f"WebSocket connected. Active: {len(self.active_connections)}")
 
@@ -226,17 +241,20 @@ manager = ConnectionManager()
 
 
 def _enforce_api_key(x_api_key: Optional[str]) -> None:
-    if API_KEY and not secrets.compare_digest((x_api_key or "").encode(), API_KEY.encode()):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    """Deprecated no-op, kept so endpoints written against the old shared-key check still run.
+
+    Authentication and the role check now happen for every route in auth.enforce_policy
+    (application-level dependency); a route missing from auth.ROUTE_POLICY needs admin.
+    """
+    return None
 
 
 def _startup_safety_checks() -> None:
     """Fail fast on unsafe production settings."""
     if DEPLOYMENT_ENV == "production":
-        if not API_KEY:
-            raise RuntimeError("PULSEAI_API_KEY is required in production.")
-        if "*" in allow_origins:
-            raise RuntimeError("CORS wildcard is not allowed in production.")
+        problems = auth.production_problems(app.state.auth.config, app.state.auth.users, allow_origins)  # --- A01 ---
+        if problems:
+            raise RuntimeError("Unsafe production configuration: " + " | ".join(problems))
         ingestor.assert_secure_transport()
 
 
@@ -333,24 +351,24 @@ async def run_inference_cycle():
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    if API_KEY:
-        supplied = websocket.query_params.get("api_key") or ""
-        if not secrets.compare_digest(supplied.encode(), API_KEY.encode()):
-            await websocket.close(code=1008)
-            return
-    await manager.connect(websocket)
+    # --- A01: first message must be {"type":"auth","token":...} (close 4401 otherwise); no secret in the URL ---
+    session = await auth.ws_handshake(websocket)
+    if session is None:
+        return
+    await manager.connect(websocket, accept=False)
     try:
-        while True:
-            await websocket.receive_text()
+        await auth.ws_pump(websocket, session)
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket)
 
 @app.get("/health")
 @app.get("/api/health")  # the dashboard polls this path
-async def health():
+async def health(request: Request):
     patient = state.active_patient
     prov = rhythm.load_params().get("provenance", {})
-    return {
+    return auth.shape_health(request, {  # --- A01: open route; anonymous callers get a minimal body
         "status": "ok",
         "version": APP_VERSION,
         "algorithm": rhythm.ALGORITHM_VERSION,
@@ -364,7 +382,7 @@ async def health():
         "realtime_only": REALTIME_ONLY,
         "replay": state.replay,
         "regulatory_status": "research prototype; not CDSCO-licensed, not FDA-cleared, not CE-marked",
-    }
+    })
 
 @app.post("/api/source")
 async def set_source(source: str, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
@@ -469,6 +487,8 @@ async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(de
     ecg_window = payload.get("ecg_window") if isinstance(payload, dict) else None
     if not isinstance(ecg_window, list) or len(ecg_window) < 10:
         raise HTTPException(status_code=400, detail="'ecg_window' must be a list of at least 10 samples.")
+    if len(ecg_window) > app.state.auth.config.max_predict_samples:  # --- A01: cap before any conversion work
+        raise HTTPException(status_code=413, detail="Too many samples in 'ecg_window'.")
     try:
         fs = float(payload.get("fs", FS))
         samples = [float(v) for v in ecg_window]
