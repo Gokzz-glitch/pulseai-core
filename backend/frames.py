@@ -315,10 +315,13 @@ class StreamTracker:
     def _reset_epoch(self) -> None:
         self._epoch_t0: Optional[int] = None
         self._chunks: Deque[Tuple[int, Tuple[int, ...]]] = deque()
+        self._gaps: Deque[Tuple[int, int]] = deque()   # (start index, full length in samples) of every gap
         self._next_idx = 0
         self._epoch_missing_batches = 0
         self._first_seq: Optional[int] = None
         self._last_seq: Optional[int] = None
+        self._prev_t0 = 0
+        self._prev_n = 0
 
     def _window_n(self) -> int:
         return int(math.ceil(self.cfg.strip_seconds * (self.fs or 0)))
@@ -368,22 +371,31 @@ class StreamTracker:
             self._anchor(frame)
         else:
             tol = cfg.jitter_us
-            delta = (frame.t0_us - self._epoch_t0) * frame.fs / 1e6 - self._next_idx   # samples
-            delta_us = delta * 1e6 / frame.fs
-            if missing and delta_us <= tol:
+            period_us = 1e6 / frame.fs
+            # How far this batch starts from where the previous one ended (the contract's +-jitter rule) ...
+            rel_us = frame.t0_us - (self._prev_t0 + self._prev_n * period_us)
+            # ... and how far it sits from the epoch's sample grid (catches slow, within-tolerance drift;
+            # also keeps the rounding of tolerated gaps from accumulating).
+            off_us = (frame.t0_us - self._epoch_t0) - self._next_idx * period_us
+            if missing and rel_us <= tol:
                 restart = "timing_seq_gap_without_time_gap"    # batches missing but the clock says no time passed
-            elif delta_us < -tol:
+            elif rel_us < -tol:
                 restart = "timing_t0_regressed"
-            elif delta_us > tol:
-                g = max(1, int(round(delta)))
+            elif rel_us > tol:
+                g = max(1, int(round(off_us / period_us)))
                 if g >= self._window_n():
                     restart = "timing_gap_longer_than_strip"
                 else:
+                    self._gaps.append((self._next_idx, g))
                     self._next_idx += g
+                    off_us -= g * period_us
                     st["gaps"] += 1
                     gap_event = True
+            if restart is None and abs(off_us) > 5 * tol + period_us:
+                restart = "timing_clock_drift"
             if restart is not None:
-                logger.warning("device %s: %s (seq %d); strip restarts", self.dev, restart, frame.seq)
+                if st["restarts"] < 5 or st["restarts"] % 100 == 0:
+                    logger.warning("device %s: %s (seq %d); strip restarts", self.dev, restart, frame.seq)
                 st["restarts"] += 1
                 self._reset_epoch()
                 self._anchor(frame)
@@ -406,9 +418,12 @@ class StreamTracker:
         self._chunks.append((self._next_idx, frame.adc))
         self._next_idx += frame.n
         self._last_seq = frame.seq
+        self._prev_t0, self._prev_n = frame.t0_us, frame.n
         floor = self._next_idx - self._window_n()
         while self._chunks and self._chunks[0][0] + len(self._chunks[0][1]) <= floor:
             self._chunks.popleft()
+        while self._gaps and self._gaps[0][0] + self._gaps[0][1] <= floor:
+            self._gaps.popleft()
 
     def _maybe_emit(self, restart: Optional[str], gap_event: bool) -> Optional[TimedStrip]:
         fs = self.fs or 1
@@ -436,25 +451,22 @@ class StreamTracker:
         end = self._next_idx
         start = end - window_n
         samples = [0.0] * window_n
-        covered = bytearray(window_n)
         for cs, data in self._chunks:
             a, b = max(cs, start), min(cs + len(data), end)
             if a < b:
                 samples[a - start:b - start] = [float(x) for x in data[a - cs:b - cs]]
-                covered[a - start:b - start] = b"\x01" * (b - a)
-        gaps: List[Tuple[int, int]] = []
-        i = 0
-        while i < window_n:
-            if covered[i]:
-                i += 1
-                continue
-            j = i
-            while j < window_n and not covered[j]:
-                j += 1
-            gaps.append((i, j - i))
-            i = j
+        # Every gap that touches the window counts with its FULL length for the single-gap rule (a gap
+        # that is only partly inside the window has not stopped being that long), and with the part
+        # inside the window for the loss budget.
+        gaps: List[Tuple[int, int]] = []           # (position in window, length inside window)
+        full_lengths: List[int] = []
+        for gs, glen in self._gaps:
+            a, b = max(gs, start), min(gs + glen, end)
+            if a < b:
+                gaps.append((a - start, b - a))
+                full_lengths.append(glen)
         filled = sum(length for _, length in gaps)
-        max_gap = max((length for _, length in gaps), default=0)
+        max_gap = max(full_lengths, default=0)
         fs = self.fs or 1
         max_gap_ms = max_gap * 1000.0 / fs
         frac = filled / window_n
