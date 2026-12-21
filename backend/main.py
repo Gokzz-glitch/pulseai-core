@@ -11,8 +11,10 @@ from pydantic import BaseModel  # type: ignore
 from signal_processing import FS  # type: ignore
 import rhythm  # type: ignore
 import replay  # type: ignore
+import eligibility  # type: ignore  # --- A09 ---
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
+from fastapi.responses import JSONResponse  # type: ignore  # --- A09 ---
 from typing import List, Optional, Dict
 from ingestion import DataIngestor  # type: ignore
 from firebase_service import FirebaseService  # type: ignore
@@ -274,9 +276,30 @@ async def shutdown_event():
     await ingestor.stop()
     state.firebase_service.stop()
 
+# --- A09 eligibility gate (GAP-14): an excluded subject gets no rhythm result ---
+_refusals = eligibility.RefusalAudit()
+
+
+def _subject_eligibility(subject, *, demo_mode: bool = False) -> "eligibility.Eligibility":
+    return eligibility.check_subject(subject, production=DEPLOYMENT_ENV == "production", demo_mode=demo_mode)
+
+
+def _publish_live_refusal(elig: "eligibility.Eligibility", pid: str) -> None:
+    """Live stream: publish `not_analysed` (no `category`, no FHIR report), audit it once."""
+    body = eligibility.refusal_body(elig)
+    state.latest_prediction = body
+    state.latest_diagnostic = None
+    _refusals.refused(state.audit_logger, elig, path="live", key=pseudonymous_id(pid))
+    manager.broadcast_from_thread(json.dumps({
+        "type": "prediction", **body, "ecg_snapshot": [*state.ecg_buffer][-int(FS * 5):],
+    }))
+# --- end A09 ---
+
+
 def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> dict:
     res = _finalise(rhythm.analyze_strip(strip, fs, leads_off=leads_off,
                                          mains_hz=float(state.filter_config.get("mains_hz", 50))))
+    eligibility.apply_paced_advisory(res, strip, fs, state.audit_logger)  # A09: off unless PULSEAI_PACED_ADVISORY=1
     if res["category"] == "POSSIBLE_AF":
         res["fhir_report"] = generate_fhir_diagnostic_report(
             patient_id=pid,
@@ -294,7 +317,16 @@ async def run_inference_cycle():
         return
     patient = state.active_patient
     pid = patient.patient_id if patient else "pulseai-global"
+    # --- A09: tolerant of A04's session structure (state.patient) and today's active_patient ---
+    elig = _subject_eligibility(
+        eligibility.subject_from_patient(getattr(state, "patient", None) or patient),
+        demo_mode=ingestor.active_source == "REPLAY")
+    if not elig.ok:
+        _publish_live_refusal(elig, pid)
+        return
+    _refusals.allowed("live")
     res = _analyse(list(state.ecg_buffer), pid, leads_off=state.leads_off)
+    eligibility.annotate_result(res, elig)
     state.latest_prediction = res
     if res.get("fhir_report"):
         state.latest_diagnostic = res["fhir_report"]
@@ -478,8 +510,14 @@ async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(de
         raise HTTPException(status_code=400, detail="'fs' must be between 100 and 2000 Hz.")
     if len(samples) > int(fs * 120):
         raise HTTPException(status_code=413, detail="Strips longer than 120 s are not accepted.")
+    # --- A09: optional `subject` {"age_years", "implanted_device"}; refusal is not a rhythm result ---
+    elig = _subject_eligibility(payload.get("subject"))
+    if not elig.ok:
+        _refusals.refused(state.audit_logger, elig, path="predict")
+        return JSONResponse(status_code=422, content=eligibility.refusal_body(elig))
     pid = str(payload.get("patient_id", "pulseai-api"))
     result = _analyse(samples, pid, fs=fs, leads_off=bool(payload.get("leads_off", False)))
+    eligibility.annotate_result(result, elig)
     state.audit_logger.append("api_predict_call", {
         "patient_ref": pseudonymous_id(pid),
         "category": result["category"],
