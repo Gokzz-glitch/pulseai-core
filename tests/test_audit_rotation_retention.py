@@ -209,3 +209,33 @@ def test_failed_rotation_never_loses_an_event(tmp_path, monkeypatch):
     lg.append("event", {"i": "kept"})
     assert any(json.loads(x)["payload"].get("i") == "kept" for x in lines(lg.path))
     assert lg.verify()["ok"]
+
+
+def test_concurrent_appends_do_not_fork_the_chain(tmp_path):
+    import threading
+
+    lg = make_logger(tmp_path, rotate_max_bytes=1500, receipt_every_records=7)
+
+    def work(t):
+        for i in range(40):
+            lg.append("event", {"t": t, "i": i})
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    rep = lg.verify_all()
+    assert rep["ok"], rep["errors"]
+    user_events = [r for r in lg.recent(100_000) if r["event_type"] == "event"]
+    assert len(user_events) == 160
+
+
+def test_receipt_timer_thread_stops_on_close(tmp_path):
+    import threading
+
+    lg = make_logger(tmp_path, receipt_every_seconds=60, background=True)
+    timers = [t for t in threading.enumerate() if t.name == "pulseai-audit-receipts"]
+    assert timers and all(t.daemon for t in timers)
+    lg.close()
+    for t in timers:
+        t.join(timeout=1)
+    assert not any(t.is_alive() for t in timers)
