@@ -7,6 +7,10 @@ Runs the repository's own do_fit() from a SNAPSHOT of the repo (--work), with it
 backend/rhythm_params.refit.json inside that snapshot, then compares every value with the committed
 parameters (provenance.fitted_utc excluded). It never scores the held-out half and never writes to the
 real checkout, so it does not add another look at the held-out data.
+
+The fit is given a folder that contains ONLY the development-half recordings (plus REFERENCE.csv), so a
+match also shows the committed parameters depend on nothing from the held-out half: if do_fit() tried to
+read a held-out recording it would fail with FileNotFoundError.
 """
 from __future__ import annotations
 
@@ -14,7 +18,10 @@ import argparse
 import csv
 import importlib.util
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,7 +48,17 @@ def main() -> int:
     fit.PARAMS_OUT = work / "backend" / "rhythm_params.refit.json"
     with open(data / "REFERENCE.csv", newline="") as fh:
         labels = {r[0]: r[1] for r in csv.reader(fh)}
-    fit.do_fit(data, labels)
+    with tempfile.TemporaryDirectory() as tmp:
+        dev_dir = Path(tmp)
+        shutil.copy(data / "REFERENCE.csv", dev_dir / "REFERENCE.csv")
+        for name in labels:
+            if fit.half(name) == "dev":
+                src, dst = data / f"{name}.mat", dev_dir / f"{name}.mat"
+                try:
+                    os.symlink(src, dst)
+                except OSError:  # e.g. Windows without symlink rights
+                    shutil.copy(src, dst)
+        fit.do_fit(dev_dir, labels)
 
     cr = _load_compare()
     committed = json.loads(committed_path.read_text())
