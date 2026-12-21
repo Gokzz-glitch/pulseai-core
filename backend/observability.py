@@ -200,14 +200,15 @@ class RateLimitFilter(logging.Filter):
         self.max_keys, self._clock = max_keys, clock
         self._lock = threading.Lock()
         self._state: Dict[tuple, list] = {}  # key -> [window_start, count, suppressed]
+        self._streams: Dict[tuple, list] = {}  # per logger+level; kept apart so template churn cannot evict it
         self.suppressed_total = 0
 
-    def _allow(self, key: tuple, limit: int, now: float, record: logging.LogRecord) -> bool:
-        st = self._state.get(key)
+    def _allow(self, table: Dict[tuple, list], key: tuple, limit: int, now: float, record: logging.LogRecord) -> bool:
+        st = table.get(key)
         if st is None:
-            if len(self._state) >= self.max_keys:
-                self._state.pop(next(iter(self._state)))  # evict the oldest key
-            self._state[key] = [now, 1, 0]
+            if len(table) >= self.max_keys:
+                table.pop(next(iter(table)))  # evict the oldest key
+            table[key] = [now, 1, 0]
             return True
         if now - st[0] >= self.window_s:
             if st[2] and not hasattr(record, "suppressed_before"):
@@ -224,14 +225,13 @@ class RateLimitFilter(logging.Filter):
         now = self._clock()
         with self._lock:
             if record.name == "pulseai.access":
-                keys = [((record.name, int(getattr(record, "status", 0) or 0) // 100), self.access_burst)]
+                allowed = self._allow(self._state, (record.name, int(getattr(record, "status", 0) or 0) // 100),
+                                      self.access_burst, now, record)
             else:  # per message template, and per logger+level for streams of ever-changing messages
-                keys = [((record.name, record.levelno, str(record.msg)[:160]), self.burst),
-                        ((record.name, record.levelno), self.burst * 10)]
-            allowed = True
-            for key, limit in keys:
-                if not self._allow(key, limit, now, record):
-                    allowed = False
+                a = self._allow(self._state, (record.name, record.levelno, str(record.msg)[:160]),
+                                self.burst, now, record)
+                b = self._allow(self._streams, (record.name, record.levelno), self.burst * 10, now, record)
+                allowed = a and b
             if not allowed:
                 self.suppressed_total += 1
             return allowed
