@@ -1,46 +1,216 @@
-# Host ports and container names can be moved when something else already uses them:
-#   PULSEAI_UI_PORT (8080), PULSEAI_API_PORT (8000), PULSEAI_NAME (pulseai).
-# Moving the API port also needs VITE_BACKEND_URL and CORS_ALLOW_ORIGINS in .env to match.
+# PULSEAI production-style stack: backend + dashboard front door (+ optional MQTT broker).
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml --profile with-broker up -d --build
+#
+# STATUS: validated statically (YAML parse, `docker compose config`, tests/test_deploy_*.py).
+# `docker compose up` and `docker build` were NOT run when this file was written (no Docker
+# daemon available). Read docs/ops/deployment.md before the first deploy.
+#
+# Required in .env or the shell (the stack refuses to start without them, on purpose):
+#   PULSEAI_TOKEN_SECRET      >= 32 random bytes, signs dashboard session tokens
+#   PULSEAI_ID_KEY            secret for pseudonymous references in logs
+#   PULSEAI_USERS_FILE_HOST   host path of the dashboard users file (scrypt hashes)
+# Optional knobs (defaults in the ${VAR:-default} expressions below):
+#   PULSEAI_NAME (pulseai)  PULSEAI_IMAGE_TAG (local)  PULSEAI_BIND_ADDR (127.0.0.1)
+#   PULSEAI_UI_PORT (8080)  PULSEAI_CSP_CONNECT_EXTRA  PULSEAI_TRUSTED_PROXY (172.16.0.0/12)
+#   PULSEAI_MQTT_BIND_ADDR (127.0.0.1)  PULSEAI_MQTT_PUBLISHED_PORT (8883)
+#   PULSEAI_MQTT_CA_HOST (./deploy/mosquitto/certs/ca.crt)  VITE_BACKEND_URL
+#
+# Network layout (only the dashboard front door is published, on loopback by default):
+#   front   -> frontend (published port)            normal bridge
+#   app     -> frontend <-> backend                 internal: no route to the internet
+#   mq      -> backend  <-> broker                  internal: no route to the internet
+#   devices -> broker (published MQTT TLS port)     normal bridge, profile with-broker only
+#   egress  -> nobody by default; see deploy/compose.egress.yml (Firebase, remote broker)
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   backend:
+    <<: *hardening
     build:
       context: ./backend
+      args:
+        VERSION: ${PULSEAI_VERSION:-dev}
+        REVISION: ${PULSEAI_REVISION:-unknown}
+        BUILD_DATE: ${PULSEAI_BUILD_DATE:-unknown}
+    image: ${PULSEAI_BACKEND_IMAGE:-pulseai-backend}:${PULSEAI_IMAGE_TAG:-local}
     container_name: ${PULSEAI_NAME:-pulseai}-backend
     env_file:
       - .env
-    ports:
-      - "127.0.0.1:${PULSEAI_API_PORT:-8000}:8000"   # loopback only; put TLS in front before exposing it
+    environment:
+      # Values here win over .env. Production mode makes the API refuse to start on unsafe settings.
+      PULSEAI_DEPLOYMENT_ENV: production
+      PULSEAI_AUDIT_LOG_PATH: /app/audit/pulseai_audit.log
+      # Names for the consent ledger and receipt directories belong to the privacy and release
+      # modules; confirm them against those modules when integrating (see docs/ops/deployment.md).
+      PULSEAI_CONSENT_LEDGER_DIR: /app/consent
+      PULSEAI_RECEIPTS_DIR: /app/receipts
+      PULSEAI_TOKEN_SECRET: ${PULSEAI_TOKEN_SECRET:?set PULSEAI_TOKEN_SECRET to at least 32 random bytes, e.g. openssl rand -base64 48}
+      PULSEAI_ID_KEY: ${PULSEAI_ID_KEY:?set PULSEAI_ID_KEY to a random secret, e.g. openssl rand -base64 32}
+      PULSEAI_USERS_FILE: /run/secrets/pulseai_users
+      PULSEAI_MQTT_CA_FILE: /run/mqtt/ca.crt
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8080}
+    secrets:
+      - pulseai_users
     volumes:
+      # Three separate volumes: the audit chain, the consent ledger and release receipts have
+      # different retention and restore rules, so none may share a filesystem with another.
       - pulseai-audit:/app/audit
-    restart: unless-stopped
+      - pulseai-consent:/app/consent
+      - pulseai-receipts:/app/receipts
+      # Only the broker's CA certificate (never its private key) is mounted into the backend.
+      - type: bind
+        source: ${PULSEAI_MQTT_CA_HOST:-./deploy/mosquitto/certs/ca.crt}
+        target: /run/mqtt/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - app
+      - mq
     stop_grace_period: 20s
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s
+    mem_limit: 768m
+    cpus: 1.5
+    pids_limit: 256
+    logging: *logging
 
   frontend:
+    <<: *hardening
     build:
       context: ./frontend
-      args:   # baked into the bundle at build time (see frontend/Dockerfile)
-        VITE_BACKEND_URL: ${VITE_BACKEND_URL:-http://localhost:8000}
-        VITE_PULSEAI_API_KEY: ${VITE_PULSEAI_API_KEY:-}
+      args:   # baked into the bundle at build time; never put a secret here (frontend/Dockerfile)
+        VITE_BACKEND_URL: ${VITE_BACKEND_URL:-http://localhost:8080}
+        VERSION: ${PULSEAI_VERSION:-dev}
+        REVISION: ${PULSEAI_REVISION:-unknown}
+        BUILD_DATE: ${PULSEAI_BUILD_DATE:-unknown}
+    image: ${PULSEAI_FRONTEND_IMAGE:-pulseai-frontend}:${PULSEAI_IMAGE_TAG:-local}
     container_name: ${PULSEAI_NAME:-pulseai}-frontend
+    environment:
+      PULSEAI_BACKEND_UPSTREAM: backend:8000
+      PULSEAI_CSP_CONNECT_EXTRA: ${PULSEAI_CSP_CONNECT_EXTRA:-}
+      PULSEAI_TRUSTED_PROXY: ${PULSEAI_TRUSTED_PROXY:-172.16.0.0/12}
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${PULSEAI_UI_PORT:-8080}:80"
-    restart: unless-stopped
+      # Loopback only. Put the TLS proxy (deploy/caddy) in front before exposing it.
+      - "${PULSEAI_BIND_ADDR:-127.0.0.1}:${PULSEAI_UI_PORT:-8080}:8080"
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
+      # The image renders nginx.conf from a template at start, so conf.d must be writable.
+      - /etc/nginx/conf.d:size=1m,uid=101,gid=101,mode=0755
+    networks:
+      - front
+      - app
     stop_grace_period: 10s
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 15s
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging: *logging
+
+  # Optional MQTT broker for the ESP32 devices. The configuration files are owned by the
+  # device-security work (deploy/mosquitto/) and are mounted read-only. The listener there
+  # must be TLS on container port 8883.
+  broker:
+    <<: *hardening
+    profiles:
+      - with-broker
+    image: eclipse-mosquitto:2.0.22
+    container_name: ${PULSEAI_NAME:-pulseai}-broker
+    volumes:
+      - type: bind
+        source: ./deploy/mosquitto/mosquitto.conf
+        target: /mosquitto/config/mosquitto.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/mosquitto/acl.conf
+        target: /mosquitto/config/acl.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/mosquitto/passwd
+        target: /mosquitto/config/passwd
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/mosquitto/certs
+        target: /mosquitto/certs
+        read_only: true
+        bind:
+          create_host_path: false
+      - pulseai-mqtt-data:/mosquitto/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    ports:
+      # Loopback until you decide otherwise: set PULSEAI_MQTT_BIND_ADDR to the host's LAN
+      # address so devices can connect. Devices must use TLS (8883); there is no plain port.
+      - "${PULSEAI_MQTT_BIND_ADDR:-127.0.0.1}:${PULSEAI_MQTT_PUBLISHED_PORT:-8883}:8883"
+    networks:
+      - mq
+      - devices
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8883"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging: *logging
+
+networks:
+  front: {}
+  app:
+    internal: true
+  mq:
+    internal: true
+  devices: {}
+  egress: {}
+
+secrets:
+  pulseai_users:
+    file: ${PULSEAI_USERS_FILE_HOST:?set PULSEAI_USERS_FILE_HOST to the host path of the dashboard users file (see docs/ops/deployment.md)}
 
 volumes:
   pulseai-audit:
+    name: ${PULSEAI_NAME:-pulseai}-audit
+  pulseai-consent:
+    name: ${PULSEAI_NAME:-pulseai}-consent
+  pulseai-receipts:
+    name: ${PULSEAI_NAME:-pulseai}-receipts
+  pulseai-mqtt-data:
+    name: ${PULSEAI_NAME:-pulseai}-mqtt-data
