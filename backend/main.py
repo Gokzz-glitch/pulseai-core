@@ -17,6 +17,7 @@ from typing import List, Optional, Dict
 from ingestion import DataIngestor  # type: ignore
 from firebase_service import FirebaseService  # type: ignore
 from audit_log import AuditLogger, pseudonymous_id, stable_client_id  # type: ignore
+import release as release_integrity  # type: ignore  # A08: release manifest check
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -257,6 +258,7 @@ def _finalise(result: dict) -> dict:
 async def startup_event():
     manager.set_loop(asyncio.get_running_loop())
     _startup_safety_checks()  # outside the try: unsafe production settings must stop startup
+    release_integrity.startup_check(DEPLOYMENT_ENV)  # A08: production refuses a missing or mismatched manifest
     problems = ingestor.mqtt_transport_problems()
     if problems and ingestor.active_source == "MQTT":
         logger.warning("MQTT settings unsafe for patient data: %s", "; ".join(problems))
@@ -355,6 +357,7 @@ async def health():
         "version": APP_VERSION,
         "algorithm": rhythm.ALGORITHM_VERSION,
         "algorithm_params_fitted_utc": prov.get("fitted_utc") if isinstance(prov, dict) else None,
+        "release": release_integrity.health_block(),  # A08
         "strip_seconds": STRIP_SECONDS,
         "active_source": ingestor.active_source,
         "leads_off": state.leads_off,
