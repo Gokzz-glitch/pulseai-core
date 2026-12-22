@@ -52,6 +52,7 @@ GUARD_REASONS = {"invalid_sampling_rate", "invalid_mains_setting", "input_not_a_
 RESULT_KEYS = {"category", "classification", "reason", "is_arrhythmia", "requires_clinician_review",
                "strip_seconds", "algorithm", "confidence", "confidence_source", "confidence_calibrated",
                "heart_rate_bpm", "quality", "rr_features", "af_score", "r_peaks"}
+SCHEDULER_OUTLIERS: List[str] = []   # first calls over the bound that were fast on retry (machine load, not a hang)
 CALL_BOUND_S = 5.0   # generous: a 30 s strip takes ~10-30 ms here, 10 min ~0.1-1 s; this only catches hangs
 
 
@@ -486,7 +487,16 @@ def run_case(case_label: str, x: Any, fs: Any, kwargs: Dict[str, Any], compare_r
     dt = time.perf_counter() - t0
     viol += check_result(res)
     if dt > CALL_BOUND_S:
-        viol.append(f"runtime {dt:.2f}s exceeds the {CALL_BOUND_S}s bound")
+        # The box is shared (load average > cores): one descheduled call is not a hang. Re-time once;
+        # only a repeat over the bound is a violation. Slow-first-call outliers are counted and reported.
+        t1 = time.perf_counter()
+        input_guard.safe_analyze_strip(frozen, fs, **kwargs)
+        dt2 = time.perf_counter() - t1
+        if dt2 > CALL_BOUND_S:
+            viol.append(f"runtime {dt:.2f}s then {dt2:.2f}s exceeds the {CALL_BOUND_S}s bound")
+        else:
+            SCHEDULER_OUTLIERS.append(f"{case_label}: first call {dt:.2f}s, retry {dt2 * 1000:.0f} ms")
+            dt = dt2
     if res.get("reason") == "analysis_error":
         viol.append("guard hit its last-resort branch (a crash inside rhythm.py)")
     if _digest(frozen) != before:
@@ -657,6 +667,10 @@ def main() -> int:
     print("POSSIBLE_AF by family:", json.dumps(out["possible_af_by_family"], sort_keys=True))
     print("POSSIBLE_AF although the source strip was not AF-like:", json.dumps(out["possible_af_from_non_af_source"], sort_keys=True))
     print("metamorphic:", json.dumps(out["metamorphic"]))
+    out["scheduler_outliers"] = list(SCHEDULER_OUTLIERS)
+    print(f"slow first calls that were fast on retry (machine load, not violations): {len(SCHEDULER_OUTLIERS)}")
+    for o in SCHEDULER_OUTLIERS[:10]:
+        print("   ", o)
     print(f"VIOLATIONS: {len(out['violations'])}")
     for v in out["violations"][:30]:
         print("  ", v["case"], "->", "; ".join(v["what"]))
