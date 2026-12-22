@@ -1,0 +1,80 @@
+{
+  "requirements": [
+    {
+      "id": "REQ-A09-1",
+      "text": "Population eligibility gate: a declared subject who is under 18, over 110, has an implanted pacemaker or ICD, or whose age or device value cannot be read gets NO rhythm result. POST /api/predict returns HTTP 422 {status: not_analysed, reason: population_not_evaluated, detail} and the live stream publishes the same status; neither carries a category or a FHIR report, and the live path pushes nothing to the cloud and clears the previous diagnostic. Replay of public recordings and development without a subject are exempt and report eligibility_confirmed false.",
+      "standards": ["ISO 14971", "IEC 62304"],
+      "tests": [
+        "tests/test_eligibility_gate.py::test_out_of_range_ages_are_refused",
+        "tests/test_eligibility_gate.py::test_pacemaker_and_icd_are_always_refused",
+        "tests/test_eligibility_gate.py::test_demo_replay_is_exempt_whatever_the_session_holds",
+        "tests/test_eligibility_gate.py::test_refusal_body_is_exactly_status_reason_detail_without_category",
+        "tests/test_eligibility_api.py::test_excluded_subject_gets_422_not_analysed_with_no_category",
+        "tests/test_eligibility_api.py::test_live_excluded_session_publishes_not_analysed_without_category",
+        "tests/test_eligibility_api.py::test_live_replay_of_public_recording_is_exempt_even_in_production",
+        "tests/test_eligibility_api.py::test_six_categories_are_unchanged"
+      ]
+    },
+    {
+      "id": "REQ-A09-2",
+      "text": "Fail closed in production: a missing subject, a missing age, or a missing or unknown implanted_device is refused; an age or device value that cannot be read (string, NaN, negative, bool, unrecognised device) is refused in every mode. eligibility_confirmed is true only for a declared adult aged 18 to 110 with implanted_device none. The declaration is operator-attested; the software does not verify it.",
+      "standards": ["ISO 14971", "IEC 62304"],
+      "tests": [
+        "tests/test_eligibility_gate.py::test_unreadable_age_is_refused_in_both_modes",
+        "tests/test_eligibility_gate.py::test_garbage_device_is_refused_in_both_modes",
+        "tests/test_eligibility_gate.py::test_unknown_device_is_refused_in_production_allowed_unconfirmed_in_development",
+        "tests/test_eligibility_gate.py::test_no_subject_in_production_is_refused",
+        "tests/test_eligibility_api.py::test_production_requires_a_subject",
+        "tests/test_eligibility_api.py::test_production_refuses_incomplete_subjects",
+        "tests/test_eligibility_api.py::test_live_production_with_incomplete_session_is_refused"
+      ]
+    },
+    {
+      "id": "REQ-A09-3",
+      "text": "Each refusal writes an audit event analysis_refused holding only the reason, a closed rule code and the path (predict or live): no age, device value or patient reference. Live refusals are written once per change of session or rule, not every analysis cycle.",
+      "standards": ["ISO 14971", "IEC 62304"],
+      "tests": [
+        "tests/test_eligibility_gate.py::test_live_refusal_is_audited_once_per_change_and_carries_no_identifier",
+        "tests/test_eligibility_api.py::test_live_refusal_is_audited_once_not_every_cycle",
+        "tests/test_eligibility_api.py::test_excluded_subject_gets_422_not_analysed_with_no_category"
+      ]
+    },
+    {
+      "id": "REQ-A09-4",
+      "text": "Optional paced-rhythm advisory (PULSEAI_PACED_ADVISORY=1, off by default, unvalidated): flags a regular train of equal narrow spikes as possible_paced_rhythm in result and audit metadata only. It never changes the category or any other result field and never refuses.",
+      "standards": ["ISO 14971"],
+      "tests": [
+        "tests/test_eligibility_paced.py::test_off_by_default",
+        "tests/test_eligibility_paced.py::test_advisory_adds_metadata_but_never_changes_the_result",
+        "tests/test_eligibility_paced.py::test_flag_on_regular_equal_narrow_spikes",
+        "tests/test_eligibility_paced.py::test_no_flag_on_unpaced_synthetic_strips",
+        "tests/test_eligibility_paced.py::test_flag_audit_rows_are_rate_limited_but_every_result_carries_the_flag"
+      ]
+    }
+  ],
+  "hazards": [
+    {
+      "id": "HAZ-A09-1",
+      "title": "A child, or a person with an implanted pacemaker or defibrillator, receives a rhythm result although the product was never evaluated for them (a paced or paediatric rhythm reported as regular or as possible AF)",
+      "module": "eligibility",
+      "severity": 4,
+      "controls": ["REQ-A09-1", "REQ-A09-2", "REQ-A09-3", "REQ-A09-4"],
+      "gaps": ["GAP-14"]
+    },
+    {
+      "id": "HAZ-A09-2",
+      "title": "The operator declares the wrong age or implanted-device status, or an undeclared pacemaker is present, so the gate passes an excluded person",
+      "module": "eligibility",
+      "severity": 4,
+      "controls": ["REQ-A09-2", "REQ-A09-4"],
+      "gaps": ["GAP-14"]
+    }
+  ],
+  "gap_updates": [
+    {
+      "id": "GAP-14",
+      "status": "closed in software",
+      "note": "Declared exclusions (age under 18 or over 110, pacemaker, ICD, unknown or unreadable values) are now refused with no rhythm result on POST /api/predict and the live stream, fail-closed in production. NOT closed: the declaration is operator-attested and cannot detect an undeclared pacemaker (HAZ-A09-2 stays a residual risk for operator training); the paced advisory is unvalidated and off by default; no clinical evaluation of children or paced patients exists. The end-to-end path needs A04's /api/patient to store age_years and implanted_device and A10's UI to collect them and to show the refusal; until then production live sessions are refused (device unknown)."
+    }
+  ]
+}
