@@ -1,45 +1,78 @@
 """ADR-0002 demo: replay public ECG strips through the live dashboard, offline, N runs.
 
-    docker compose -f docker-compose.prod.yml up --build -d --wait
-    python scripts/demo/replay_demo.py --runs 5 --video out/demo --out out/demo/run.json
+    bash scripts/run_local.sh                       # or docker compose, see scripts/demo/run_demo.sh
+    python scripts/demo/replay_demo.py --credentials .local-run/credentials.txt --runs 5 --out out/demo/run.json
 
-Each run opens the dashboard in Chromium, gives consent, and replays four public
-PhysioNet/CinC 2017 strips (one per kind of answer: possible AF, no sign of AF,
-not classified because the rate is over 120, poor recording) at 4x speed. For
-each strip it waits until the live pipeline has analysed it and checks that the
-dashboard shows the result recorded in the replay pack, plus a preliminary FHIR
-report for possible AF. Every request that is not to the dashboard or the backend
-on this machine is blocked and counted. Exit code 0 only when every run passes.
+Each run opens the dashboard in Chromium and follows the same path a user does: sign in
+(POST /api/auth/login; skipped when the backend says auth_required is false), accept the privacy
+notice, enter the person details (age 40, no implanted device; --public-only uses the "public
+recordings only" button instead), then replays four public PhysioNet/CinC 2017 strips (one per kind
+of answer: possible AF, no sign of AF, not classified because the rate is over 120, poor recording)
+at 4x speed. For each strip it waits until the live pipeline has analysed it and checks that the
+dashboard shows the result recorded in the replay pack, plus a preliminary FHIR report for possible
+AF. Every request that is not to the dashboard or the backend on this machine is blocked and counted.
+Exit code 0 only when every run passes. The password is read from --credentials (a file with
+username= and password= lines, as scripts/run_local.sh writes) or PULSEAI_DEMO_USER/PULSEAI_DEMO_PASSWORD;
+it is never printed and never put on a command line.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-
-from playwright.sync_api import expect, sync_playwright
+from typing import Dict, Optional
 
 CASES = ["A01376", "A08144", "A08353", "A07786"]
-CHIP = {"POSSIBLE_AF": "REVIEW: POSSIBLE AF", "REGULAR_NO_AF": "NO SIGN OF AF"}
 
 
-def catalogue(backend: str, key: str) -> dict:
-    req = urllib.request.Request(backend + "/api/replay", headers={"X-API-Key": key} if key else {})
+def read_credentials(path: Optional[str]) -> Dict[str, str]:
+    out = {"username": os.environ.get("PULSEAI_DEMO_USER", ""), "password": os.environ.get("PULSEAI_DEMO_PASSWORD", "")}
+    if path:
+        for line in Path(path).read_text().splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() in out and v:
+                out[k.strip()] = v.strip()
+    return out
+
+
+def _json(req: urllib.request.Request) -> dict:
     with urllib.request.urlopen(req, timeout=10) as r:
-        return {rec["name"]: rec for rec in json.load(r)["records"]}
+        return json.load(r)
 
 
-def one_run(pw, a, expected: dict, run: int) -> dict:
+def auth_required(backend: str) -> bool:
+    return bool(_json(urllib.request.Request(backend + "/health")).get("auth_required"))
+
+
+def login_token(backend: str, username: str, password: str) -> str:
+    body = json.dumps({"username": username, "password": password}).encode()
+    req = urllib.request.Request(backend + "/api/auth/login", data=body, headers={"Content-Type": "application/json"})
+    return _json(req)["access_token"]
+
+
+def catalogue(backend: str, token: str = "") -> dict:
+    req = urllib.request.Request(backend + "/api/replay", headers={"Authorization": f"Bearer {token}"} if token else {})
+    return {rec["name"]: rec for rec in _json(req)["records"]}
+
+
+def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: bool) -> dict:
+    from playwright.sync_api import expect
+
     ports = "|".join(sorted({str(urllib.parse.urlsplit(u).port or 80) for u in (a.dashboard, a.backend)}))
     allowed = re.compile(rf"^(https?|wss?)://(localhost|127\.0\.0\.1)(:({ports}))?/")
-    blocked: list[str] = []
-    browser = pw.chromium.launch()
-    ctx_args = {"viewport": {"width": 1440, "height": 900}}
+    blocked: list = []
+    launch = {"args": ["--no-sandbox"] if a.no_sandbox else []}
+    if a.chromium:
+        launch["executable_path"] = a.chromium
+    browser = pw.chromium.launch(**launch)
+    ctx_args = {"viewport": {"width": 1440, "height": 900}, "device_scale_factor": 1}
     if a.video:
         ctx_args["record_video_dir"] = a.video
         ctx_args["record_video_size"] = {"width": 1440, "height": 900}
@@ -54,30 +87,40 @@ def one_run(pw, a, expected: dict, run: int) -> dict:
     ctx.route("**/*", gate)
     page = ctx.new_page()
     t0 = time.time()
-    steps = []
+    steps: list = []
     try:
         page.goto(a.dashboard)
-        page.locator("#consent-btn").click()
-        expect(page.get_by_text("LIVE", exact=True)).to_be_visible(timeout=15000)
+        if need_login:
+            page.locator("#signin-username").fill(creds["username"])
+            page.locator("#signin-password").fill(creds["password"])
+            page.get_by_role("button", name="Sign in").click()
+        page.locator("#consent-agree").check(timeout=15000)
+        page.get_by_role("button", name=re.compile("Accept and continue")).click()
+        if a.public_only:
+            page.get_by_role("button", name=re.compile("Use public recordings only")).click()
+        else:
+            page.locator("#patient-age").fill(str(a.age))
+            page.locator("#device-none").check()
+            page.get_by_role("button", name="Start spot-check").click()
         panel = page.get_by_test_id("replay-panel")
         expect(panel).to_be_visible(timeout=15000)
-        panel.get_by_label("Replay speed").select_option("4")
+        expect(page.get_by_text("Live: receiving", exact=False)).to_be_visible(timeout=15000)
+        panel.get_by_label("Speed").select_option("4")
         for name in a.cases:
             want = expected[name]["expected"]["category"]
             panel.locator(f"button[data-record='{name}']").click()
-            expect(page.get_by_test_id("replay-record")).to_have_text(f"Public recording {name}", timeout=5000)
-            expect(page.get_by_test_id("replay-verdict")).to_be_visible(timeout=30000)
+            expect(page.get_by_test_id("replay-verdict")).to_be_visible(timeout=40000)
+            expect(page.get_by_test_id("replay-status")).to_contain_text("Dataset label", timeout=5000)
             chip = page.get_by_test_id("result-chip").inner_text().strip()
             verdict = page.get_by_test_id("replay-verdict").inner_text().strip()
-            assert chip == CHIP.get(want, "NOT CLASSIFIED"), f"{name}: chip {chip!r}, expected result {want}"
+            assert chip.replace(" ", "_").upper() == want, f"{name}: chip {chip!r}, expected result {want}"
             if want == "POSSIBLE_AF":
                 expect(page.locator(".fhir-log")).to_contain_text('"preliminary"', timeout=5000)
-            steps.append({"record": name, "label": expected[name]["label"], "expected": want,
-                          "chip": chip, "verdict": verdict})
+            steps.append({"record": name, "label": expected[name]["label"], "expected": want, "chip": chip, "verdict": verdict})
+            if a.shots:
+                Path(a.shots).mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(Path(a.shots) / f"run{run}-{name}.png"))
             page.wait_for_timeout(a.pause_ms)
-        if a.shots:
-            Path(a.shots).mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(Path(a.shots) / f"run{run}-final.png"), full_page=True)
         ok, err = True, None
     except Exception as exc:  # report and keep going: the run count is the result
         ok, err = False, f"{type(exc).__name__}: {exc}"[:500]
@@ -88,29 +131,45 @@ def one_run(pw, a, expected: dict, run: int) -> dict:
             "blocked_requests": blocked, "steps": steps}
 
 
-def main() -> int:
+def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dashboard", default="http://localhost:8080")
-    ap.add_argument("--backend", default="http://localhost:8000")
-    ap.add_argument("--api-key", default="", help="PULSEAI_API_KEY, if the backend has one")
+    ap.add_argument("--dashboard", default="http://127.0.0.1:8080")
+    ap.add_argument("--backend", default="http://127.0.0.1:8000")
+    ap.add_argument("--credentials", help="file with username= and password= lines (scripts/run_local.sh writes one)")
+    ap.add_argument("--age", type=int, default=40)
+    ap.add_argument("--public-only", action="store_true", help='use "public recordings only" instead of entering person details')
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--cases", nargs="+", default=CASES)
+    ap.add_argument("--chromium", default=os.environ.get("PULSEAI_CHROMIUM", ""), help="path to chrome/chromium (default: Playwright's own)")
+    ap.add_argument("--no-sandbox", action="store_true", default=os.geteuid() == 0 if hasattr(os, "geteuid") else False,
+                    help="pass --no-sandbox to Chromium (default when running as root)")
     ap.add_argument("--video", help="folder for one screen recording per run (webm)")
-    ap.add_argument("--shots", help="folder for a screenshot at the end of each run")
+    ap.add_argument("--shots", help="folder for a screenshot of each result")
     ap.add_argument("--pause-ms", type=int, default=1500, help="hold on each result so a recording is watchable")
     ap.add_argument("--out", help="write the run log as JSON here")
-    a = ap.parse_args()
-    expected = catalogue(a.backend, a.api_key)
+    a = ap.parse_args(argv)
+    creds = read_credentials(a.credentials)
+    need_login = auth_required(a.backend)
+    if need_login and not (creds["username"] and creds["password"]):
+        print("the backend requires sign-in: pass --credentials FILE (or PULSEAI_DEMO_USER / PULSEAI_DEMO_PASSWORD)", file=sys.stderr)
+        return 2
+    token = login_token(a.backend, creds["username"], creds["password"]) if need_login else ""
+    expected = catalogue(a.backend, token)
+    missing = [c for c in a.cases if c not in expected]
+    if missing:
+        print(f"not in the replay pack: {missing}", file=sys.stderr)
+        return 2
+    from playwright.sync_api import sync_playwright
+
     runs = []
     with sync_playwright() as pw:
         for i in range(1, a.runs + 1):
-            r = one_run(pw, a, expected, i)
+            r = one_run(pw, a, expected, i, creds, need_login)
             runs.append(r)
             print(f"run {i}: {'PASS' if r['ok'] else 'FAIL'} in {r['seconds']} s, "
-                  f"{len(r['blocked_requests'])} outside requests blocked"
-                  + (f" ({r['error']})" if r["error"] else ""), flush=True)
+                  f"{len(r['blocked_requests'])} outside requests blocked" + (f" ({r['error']})" if r["error"] else ""), flush=True)
     passed = sum(r["ok"] for r in runs)
-    summary = {"passed": passed, "runs": len(runs), "cases": a.cases,
+    summary = {"passed": passed, "runs": len(runs), "cases": a.cases, "signed_in": need_login,
                "blocked_requests_total": sum(len(r["blocked_requests"]) for r in runs), "detail": runs}
     print(f"{passed}/{len(runs)} runs passed; {summary['blocked_requests_total']} outside requests blocked")
     if a.out:
