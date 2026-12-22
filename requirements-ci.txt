@@ -1,11 +1,15 @@
 # CI test environment: the API runtime without Firebase, plus the test runner.
-fastapi==0.111.0
-uvicorn==0.30.1
-pydantic==2.7.4
+# Pins of packages that also appear in backend/requirements.txt MUST match it
+# (tests/test_supply_chain_requirements.py enforces this). Hash-pinned set: requirements-ci.lock.
+fastapi==0.162.5
+uvicorn==0.54.0
+pydantic==2.14.4
+websockets==16.1.1
 numpy==1.26.4
 scipy==1.13.1
 paho-mqtt==1.6.1
-httpx==0.27.0
-python-dotenv==1.0.1
 pyserial==3.5
-pytest==8.3.3
+python-dotenv==1.2.4
+# Test tooling (httpx is the starlette TestClient transport).
+httpx==0.29.0
+pytest==9.2.0
