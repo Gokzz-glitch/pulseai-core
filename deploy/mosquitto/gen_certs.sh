@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Create a private CA, a broker (server) certificate with SAN, and optional device certificates.
+# Uses openssl only. Output directory is created with mode 0700; private keys are 0600.
+#
+#   deploy/mosquitto/gen_certs.sh -o ./certs -n broker.example.org [-i 203.0.113.10] [-d device-01 -d device-02]
+#
+# Files: ca.crt (give to devices and the backend: PULSEAI_MQTT_CA_FILE), ca.key (keep OFFLINE after
+# signing), server.crt/server.key (broker), <device>.crt/<device>.key (only for mutual TLS).
+# Re-running reuses an existing CA; it never overwrites an existing server or device certificate
+# unless -f is given. Server certificates are valid 397 days: renew by re-running with -f.
+set -euo pipefail
+umask 077
+
+OUT=""; DNS=""; IP=""; FORCE=0; DEVICES=()
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+while getopts "o:n:i:d:fh" opt; do
+  case "$opt" in
+    o) OUT="$OPTARG" ;; n) DNS="$OPTARG" ;; i) IP="$OPTARG" ;; d) DEVICES+=("$OPTARG") ;; f) FORCE=1 ;; h) usage 0 ;; *) usage 2 ;;
+  esac
+done
+[[ -n "$OUT" && -n "$DNS" ]] || usage 2
+[[ "$DNS" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "error: -n must be a DNS name ([A-Za-z0-9.-])" >&2; exit 2; }
+[[ -z "$IP" || "$IP" =~ ^[0-9A-Fa-f:.]+$ ]] || { echo "error: -i must be an IP address" >&2; exit 2; }
+for d in "${DEVICES[@]:-}"; do
+  [[ -z "$d" || "$d" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo "error: bad device id '$d'" >&2; exit 2; }
+done
+command -v openssl >/dev/null || { echo "error: openssl not found" >&2; exit 1; }
+
+mkdir -p "$OUT"; chmod 700 "$OUT"; cd "$OUT"
+CA_BITS="${CA_KEY_BITS:-3072}"; LEAF_BITS="${LEAF_KEY_BITS:-2048}"
+
+if [[ ! -f ca.key || ! -f ca.crt ]]; then
+  openssl genrsa -out ca.key "$CA_BITS" 2>/dev/null
+  openssl req -x509 -new -key ca.key -sha256 -days 3650 -subj "/O=PULSEAI/CN=PULSEAI MQTT CA" \
+    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "subjectKeyIdentifier=hash" -out ca.crt
+  echo "created CA (ca.key: move it offline once you have issued the certificates you need)"
+else
+  echo "reusing existing CA"
+fi
+
+issue() {  # issue <basename> <subject CN> <extfile contents>
+  local base="$1" cn="$2" ext="$3"
+  if [[ -f "$base.crt" && "$FORCE" -ne 1 ]]; then echo "skip $base.crt (exists; -f to replace)"; return; fi
+  openssl genrsa -out "$base.key" "$LEAF_BITS" 2>/dev/null
+  openssl req -new -key "$base.key" -subj "/O=PULSEAI/CN=$cn" -out "$base.csr"
+  printf '%s\n' "$ext" > "$base.ext"
+  openssl x509 -req -in "$base.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -sha256 -days 397 \
+    -extfile "$base.ext" -out "$base.crt" 2>/dev/null
+  rm -f "$base.csr" "$base.ext"
+  chmod 600 "$base.key"; chmod 644 "$base.crt"
+  echo "issued $base.crt (CN=$cn)"
+}
+
+SAN="DNS:$DNS"; [[ -n "$IP" ]] && SAN="$SAN,IP:$IP"
+issue server "$DNS" "basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=$SAN
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid"
+
+for d in "${DEVICES[@]:-}"; do
+  [[ -n "$d" ]] || continue
+  issue "$d" "$d" "basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=clientAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid"
+done
+
+chmod 644 ca.crt
+echo
+echo "CA SHA-256 fingerprint (compare on the device and the backend host):"
+openssl x509 -in ca.crt -noout -fingerprint -sha256
+echo "Broker: copy ca.crt, server.crt, server.key to /mosquitto/certs; chown to the mosquitto user; server.key stays 0600."

@@ -8,6 +8,9 @@ limited to a single device:
   * the MQTT username (the broker ACL lets it publish only to pulseai/<device_id>/ecg),
   * a random MQTT password (only its mosquitto hash is stored on the broker).
 
+    # the backend's own read-only broker user (once per broker)
+    scripts/provision_device.py --passwd-file /etc/mosquitto/passwd --backend-user
+
     # new device: key file entry + firmware header + broker passwd line + ACL stanza
     scripts/provision_device.py --keys-file /etc/pulseai/device_keys.json \\
         --passwd-file /etc/mosquitto/passwd --device-id device-01 --secrets-h hardware/secrets.h
@@ -261,6 +264,19 @@ def cmd_add(args, rotate: bool) -> int:
     return 0
 
 
+def cmd_backend(args) -> int:
+    if not args.passwd_file:
+        raise ProvisionError("--backend-user needs --passwd-file")
+    pw = secrets.token_urlsafe(32)
+    with _Lock(args.passwd_file):
+        update_passwd(args.passwd_file, BACKEND_USER, mosquitto_hash(pw))
+    print(f"broker user {BACKEND_USER} written to {args.passwd_file} (read-only on pulseai/+/ecg per acl.conf).", file=sys.stderr)
+    print("Backend settings (shown once; put them in the backend's secret store, not in git):", file=sys.stderr)
+    print(f"PULSEAI_MQTT_USERNAME={BACKEND_USER}")
+    print(f"PULSEAI_MQTT_PASSWORD={pw}")
+    return 0
+
+
 def cmd_revoke(args) -> int:
     dev = args.revoke
     with _Lock(args.keys_file):
@@ -295,6 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--passwd-file", help="mosquitto password_file to update (optional)")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--device-id", help="provision a new device with this id")
+    g.add_argument("--backend-user", action="store_true", help=f"create/replace the read-only broker user {BACKEND_USER}")
     g.add_argument("--revoke", metavar="DEVICE_ID", help="disable a device (and remove its broker user)")
     g.add_argument("--list", action="store_true", help="list devices (never prints keys)")
     p.add_argument("--rotate", action="store_true", help="with --device-id: replace the key of an existing device")
@@ -308,10 +325,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    if not args.keys_file:
+    if not args.keys_file and not args.backend_user:
         print("error: --keys-file (or PULSEAI_DEVICE_KEYS_FILE) is required", file=sys.stderr)
         return 2
     try:
+        if args.backend_user:
+            return cmd_backend(args)
         if args.list:
             return cmd_list(args)
         if args.revoke:
