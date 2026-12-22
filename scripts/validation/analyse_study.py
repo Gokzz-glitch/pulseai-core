@@ -26,13 +26,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sample_size import PLAN, cp_interval  # noqa: E402
+from sample_size import PLAN, cp_interval, headline  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = ["id", "age", "sex", "reference_label", "device_category", "device_score",
             "recording_quality", "site"]
 OPTIONAL = ["skin_tone", "motion", "device_hr_bpm", "reference_hr_bpm"]
-REF_LABELS = {"AF", "SINUS", "OTHER_RHYTHM", "PACED_RHYTHM", "UNREADABLE"}
+REF_LABELS = {"AF", "SINUS", "OTHER_RHYTHM", "PACED_RHYTHM", "UNREADABLE", "RHYTHM_CHANGED"}
+EXCLUDED_REF = ("PACED_RHYTHM", "UNREADABLE", "RHYTHM_CHANGED")  # counted in the flow, not in accuracy
 DEVICE = ["POSSIBLE_AF", "REGULAR_NO_AF", "INCONCLUSIVE_HR_LOW", "INCONCLUSIVE_HR_HIGH",
           "INCONCLUSIVE", "POOR_RECORDING", "not_analysed", "timing_failed"]
 CLASSIFIED = ("POSSIBLE_AF", "REGULAR_NO_AF")
@@ -53,14 +54,15 @@ def prereg_stub() -> dict:
     manifest = ROOT / "release" / "manifest.json"
     manifest_hash = None
     if manifest.exists():
-        manifest_hash = json.loads(manifest.read_text())["files"]["backend/rhythm_params.json"]["sha256"]
+        manifest_hash = json.loads(manifest.read_text())["content"]["files"]["backend/rhythm_params.json"]["sha256"]
     return {"rhythm_params_sha256": sha256_file(ROOT / "backend" / "rhythm_params.json"),
+            "release_manifest_content_sha256": json.loads(manifest.read_text())["content_sha256"] if manifest.exists() else None,
             "rhythm_params_sha256_in_release_manifest": manifest_hash,
             "rhythm_py_sha256": sha256_file(ROOT / "backend" / "rhythm.py"),
             "git_commit": "FILL: commit id of the frozen release",
             "targets": {"se_lower": PLAN["se_lower_target"], "sp_lower": PLAN["sp_lower_target"],
                         "alpha_one_sided": PLAN["alpha_one_sided"]},
-            "planned_classified": "FILL: from scripts/validation/sample_size.py --json",
+            "planned_classified": {"af": headline()["n_se_classified"], "non_af": headline()["n_sp_classified"]},
             "registered_on": "FILL: date, before the first participant is enrolled"}
 
 
@@ -139,7 +141,7 @@ def accuracy(rows: list[dict]) -> dict:
 
 def by_device_outcome(rows: list[dict]) -> dict:
     out = {}
-    for label in ("AF", "SINUS", "OTHER_RHYTHM", "PACED_RHYTHM", "UNREADABLE"):
+    for label in ("AF", "SINUS", "OTHER_RHYTHM", "PACED_RHYTHM", "UNREADABLE", "RHYTHM_CHANGED"):
         sub = [r for r in rows if r["reference_label"] == label]
         out[label] = {c: sum(r["device_category"] == c for r in sub) for c in DEVICE}
         out[label]["total"] = len(sub)
@@ -159,7 +161,7 @@ def subgroup_tables(rows: list[dict]) -> dict:
     for name, fn in keys.items():
         groups = {}
         for r in rows:
-            if r["reference_label"] in ("PACED_RHYTHM", "UNREADABLE"):
+            if r["reference_label"] in EXCLUDED_REF:
                 continue
             g = fn(r)
             if g is not None:
@@ -184,7 +186,8 @@ def heart_rate(rows: list[dict]) -> dict:
 
 def analyse(rows: list[dict], targets: dict | None = None) -> dict:
     t = targets or {"se_lower": PLAN["se_lower_target"], "sp_lower": PLAN["sp_lower_target"]}
-    primary_pop = [r for r in rows if r["reference_label"] not in ("PACED_RHYTHM", "UNREADABLE")]
+    plan = headline()
+    primary_pop = [r for r in rows if r["reference_label"] not in EXCLUDED_REF]
     acc = accuracy(primary_pop)
     se_lo = (acc["sensitivity_classified"]["ci95_exact"] or [None])[0]
     sp_lo = (acc["specificity_classified"]["ci95_exact"] or [None])[0]
@@ -194,6 +197,7 @@ def analyse(rows: list[dict], targets: dict | None = None) -> dict:
         "flow": {"enrolled_rows": len(rows),
                  "reference_unreadable": sum(r["reference_label"] == "UNREADABLE" for r in rows),
                  "paced_rhythm_found_on_12_lead": sum(r["reference_label"] == "PACED_RHYTHM" for r in rows),
+                 "rhythm_changed_between_12_leads": sum(r["reference_label"] == "RHYTHM_CHANGED" for r in rows),
                  "in_primary_population": len(primary_pop)},
         "cross_tab_reference_by_device_outcome": by_device_outcome(rows),
         "primary": acc,
@@ -202,7 +206,8 @@ def analyse(rows: list[dict], targets: dict | None = None) -> dict:
         "lower_bound_at_or_above_target": {
             "sensitivity_classified": None if se_lo is None else se_lo >= t["se_lower"],
             "specificity_classified": None if sp_lo is None else sp_lo >= t["sp_lower"]},
-        "planned_classified": {"af": None, "non_af": None},
+        "sample_adequacy": {"classified_af_observed": acc["tp"] + acc["fn"], "classified_af_planned": plan["n_se_classified"],
+                            "classified_non_af_observed": acc["tn"] + acc["fp"], "classified_non_af_planned": plan["n_sp_classified"]},
         "subgroups_descriptive_only": subgroup_tables(rows),
         "heart_rate_agreement": heart_rate(rows),
         "paced_rhythm_participants_device_outcomes": by_device_outcome(
@@ -224,7 +229,7 @@ def to_markdown(rep: dict) -> str:
     f = rep["flow"]
     out += ["# Study report (generated by scripts/validation/analyse_study.py)", "",
             f"Rows {f['enrolled_rows']}; reference unreadable {f['reference_unreadable']}; paced rhythm on 12-lead "
-            f"{f['paced_rhythm_found_on_12_lead']}; primary population {f['in_primary_population']}.", "",
+            f"{f['paced_rhythm_found_on_12_lead']}; rhythm changed {f['rhythm_changed_between_12_leads']}; primary population {f['in_primary_population']}.", "",
             "## Primary (classified results only)", "",
             f"- Sensitivity when classified: {fmt(a['sensitivity_classified'])}",
             f"- Specificity when classified: {fmt(a['specificity_classified'])}",
@@ -259,7 +264,7 @@ def make_synthetic(n: int, seed: int) -> list[dict]:
     rng = random.Random(seed)
     rows = []
     for i in range(n):
-        ref = rng.choices(["AF", "SINUS", "OTHER_RHYTHM", "PACED_RHYTHM", "UNREADABLE"], [38, 50, 8, 1, 3])[0]
+        ref = rng.choices(["AF", "SINUS", "OTHER_RHYTHM", "PACED_RHYTHM", "UNREADABLE", "RHYTHM_CHANGED"], [38, 50, 8, 1, 3, 2])[0]
         weights = {"AF": [55, 10, 8, 8, 8, 8, 2, 1], "PACED_RHYTHM": [10, 30, 10, 10, 20, 20, 0, 0]}.get(
             ref, [4, 70, 8, 4, 4, 8, 1, 1])
         cat = rng.choices(DEVICE, weights)[0]
