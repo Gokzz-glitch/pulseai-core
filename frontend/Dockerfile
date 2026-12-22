@@ -30,7 +30,7 @@ ENV VITE_BACKEND_URL=$VITE_BACKEND_URL
 RUN npm run build
 
 # ---------------------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.28-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
