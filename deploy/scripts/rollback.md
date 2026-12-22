@@ -24,6 +24,7 @@ previous images still exist locally:
 If they were pruned, rebuild them from the previous git revision:
 
     git checkout <previous-tag-or-commit>
+    deploy/scripts/stage-release.sh        # that revision's manifest into backend/release_data/
     PULSEAI_IMAGE_TAG=<previous-tag> docker compose -f docker-compose.prod.yml build
 
 ## 2. Roll back
@@ -43,11 +44,12 @@ whatever is checked out.
 
     docker compose -f docker-compose.prod.yml ps          # backend and frontend "healthy"
     curl -fsS http://127.0.0.1:8080/api/health
-    docker compose -f docker-compose.prod.yml exec backend python -c \
-      "from audit_log import AuditLogger; print(AuditLogger('/app/audit/pulseai_audit.log').verify())"
+    docker compose -f docker-compose.prod.yml logs backend | grep -i "audit\|release" | head -20
 
-The last command checks the audit hash chain. If it reports a break, stop and treat it as an
-integrity incident; do not "fix" the file.
+The backend verifies the audit chain and the receipts in `/anchor` when it starts (and the release
+manifest, `PULSEAI_REQUIRE_RELEASE_MANIFEST=1`). A reported break or mismatch is an integrity incident:
+stop and do not "fix" the files. (The exact log wording belongs to `backend/audit_log.py` and
+`backend/release.py`; it was not checked here.)
 
 ## 4. When the data, not the code, is the problem
 
