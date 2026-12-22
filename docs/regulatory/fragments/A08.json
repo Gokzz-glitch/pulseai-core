@@ -1,0 +1,67 @@
+{
+  "requirements": [
+    {
+      "id": "REQ-A08-1",
+      "text": "release/manifest.json pins SHA-256 hashes of backend/rhythm.py, rhythm_params.json, the replay pack, the evaluation JSONs cited in the README and regulatory documents, and the frontend lockfile, plus the algorithm version. Output is deterministic and has no wall-clock time in the hashed part; `scripts/release_manifest.py --check` exits 1 when any covered file, entry or version differs from the manifest.",
+      "standards": ["IEC 62304 8.1", "FDA PCCP guidance (Dec 2024)", "CDSCO MDSW guidance 2026 (algorithm change)"],
+      "tests": [
+        "tests/test_release_manifest.py::test_committed_manifest_matches_the_tree",
+        "tests/test_release_manifest.py::test_check_is_deterministic_across_runs",
+        "tests/test_release_manifest.py::test_changed_parameter_without_regenerating_fails_check",
+        "tests/test_release_manifest.py::test_one_extra_byte_in_any_covered_file_fails_check",
+        "tests/test_release_manifest.py::test_generate_refuses_when_params_and_code_disagree_on_the_algorithm_version"
+      ]
+    },
+    {
+      "id": "REQ-A08-2",
+      "text": "At startup the backend re-hashes the rhythm.py, parameter file and replay pack it actually loaded and compares them with the manifest. Production (or PULSEAI_REQUIRE_RELEASE_MANIFEST=1) refuses to start when the manifest is missing or any file differs; development logs a warning. /health and /api/health report release {algorithm_version, manifest_present, verified, signature} without file paths.",
+      "standards": ["IEC 62304 8.1", "IEC 81001-5-1"],
+      "tests": [
+        "tests/test_release_runtime.py::test_production_refuses_a_tampered_release_by_default",
+        "tests/test_release_runtime.py::test_production_refuses_a_missing_manifest_by_default",
+        "tests/test_release_runtime.py::test_development_warns_but_starts",
+        "tests/test_release_runtime.py::test_the_params_file_actually_loaded_is_the_one_hashed",
+        "tests/test_release_runtime.py::test_startup_event_in_production_stops_on_a_mismatched_release",
+        "tests/test_release_runtime.py::test_health_exposes_the_release_block_and_no_paths"
+      ]
+    },
+    {
+      "id": "REQ-A08-3",
+      "text": "The manifest carries a detached Ed25519 signature over its canonical bytes. Verification at startup is pure Python (RFC 8032) and is tested against the RFC vectors and against openssl; signing uses openssl with a private key kept outside the repository; a present public key makes a valid signature mandatory. This gives integrity and provenance for the owner's releases, not a regulator's certificate.",
+      "standards": ["IEC 81001-5-1", "FD&C Act s.524B"],
+      "tests": [
+        "tests/test_release_signature.py::test_rfc8032_vectors_verify",
+        "tests/test_release_signature.py::test_fixture_signature_verifies_without_openssl",
+        "tests/test_release_signature.py::test_keygen_sign_verify_roundtrip_and_cross_check",
+        "tests/test_release_signature.py::test_keygen_refuses_repo_paths_and_overwrite",
+        "tests/test_release_signature.py::test_no_private_key_is_committed",
+        "tests/test_release_runtime.py::test_public_key_without_signature_is_a_failure_not_a_silent_downgrade"
+      ]
+    }
+  ],
+  "hazards": [
+    {
+      "id": "HAZ-A08-1",
+      "title": "Files that run (algorithm, parameters) differ from the evaluated release after a hand edit, partial update or wrong parameter file",
+      "module": "release",
+      "severity": 4,
+      "controls": ["REQ-A08-1", "REQ-A08-2", "REQ-A08-3"],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-A08-2",
+      "title": "Published performance numbers quoted from an evaluation file that no longer matches the released algorithm",
+      "module": "release",
+      "severity": 3,
+      "controls": ["REQ-A08-1"],
+      "gaps": []
+    }
+  ],
+  "gap_updates": [
+    {
+      "id": "GAP-10",
+      "status": "closed in software",
+      "note": "Done: hashed manifest (algorithm, params, replay pack, evaluation JSONs, frontend lockfile), deterministic --check, startup gate that refuses production on mismatch, Ed25519 signing/verification tooling, written change-control procedure (docs/regulatory/change-control.md). Not done: no owner key exists yet, so no signed release exists and /health shows signature not_configured; the CI step for --check, the Docker build context and copying the manifest into the image, firmware and package-version pinning, a second approver and any quality-system home for the procedure (GAP-13). The procedure is internal record-keeping, not an FDA PCCP or a CDSCO algorithm-change submission."
+    }
+  ]
+}
