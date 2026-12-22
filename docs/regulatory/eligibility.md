@@ -4,7 +4,7 @@ Status: software enforcement of the intended-use exclusions, written 2026-12-21 
 `prod/A09-eligibility`. **Research prototype; not a licensed medical device.** This page says
 what the code enforces and, just as important, what it cannot know. Code:
 `backend/eligibility.py`. Tests: `tests/test_eligibility_gate.py`,
-`tests/test_eligibility_api.py`, `tests/test_eligibility_paced.py`.
+`tests/test_eligibility_api.py`.
 
 ## Why
 
@@ -67,7 +67,7 @@ with no device declared) is analysed with `eligibility_confirmed: false` and no 
   that fired and `predict` or `live`. No age, no device value, no patient reference. On the
   live path it is written once per change of session or rule, not every 5 s cycle.
 - **Not touched**: the six categories, `rhythm.py`, `rhythm_params.json`. An eligible result is the
-  same as before apart from the added `eligibility_confirmed` (and optionally `paced_advisory`) keys.
+  same as before apart from the added `eligibility_confirmed` key.
 
 ## What is attested by the operator
 
@@ -86,40 +86,25 @@ The software checks a **declaration**. It never sees the person. Therefore:
 
 - Whether a person has a pacemaker or ICD that nobody declared. Pacing pulses may be absent from
   a single-lead AD8232 trace, filtered out, or hidden in a strip where the heart is intrinsically
-  conducting. The advisory below can only ever add a warning; it never refuses and its silence means nothing.
+  conducting. The signal check below finds almost no real pacing, so its silence means nothing.
 - A person's true age. The 18 cut-off is an intended-use boundary, not a physiological one.
 - Other people outside the evaluated population that the rules do not name (for example pregnancy,
   congenital heart disease, other implanted devices, people on medication affecting rhythm).
   Those are not enforced here; the "It is not intended to" list in intended-use.md is the reference for what is out of scope.
 
-## Optional advisory: `possible_paced_rhythm`
+## Signal check: pacemaker-like spikes
 
-Off by default. Set `PULSEAI_PACED_ADVISORY=1` (also `true` or `yes`) to turn it on; it is read at
-call time. When on, every analysed result (REST and live) gains a `paced_advisory` object:
-`{"flag": "possible_paced_rhythm" | null, "spike_count": n, "validated": false, "note": ...}`, and a flag writes a
-`paced_advisory_flagged` audit row (`flag`, `spike_count`; at most one per 60 s). The category,
-score, rate and every other field are unchanged (tested: the result with the advisory on equals the
-result with it off apart from that key).
+Separate from this gate, `backend/spike_filter.py` refuses a strip that carries a regular train of equal, very narrow spikes:
+the result is `POOR_RECORDING` with the reason `pacing_like_spikes`, on REST and live, always on. It exists because such spikes
+over a normal ECG could come out as `POSSIBLE_AF`. It replaced the optional `PULSEAI_PACED_ADVISORY` flag on 2026-12-22.
 
-**Unvalidated.** The rule was written from the physics of a pacing pulse (very short, fixed
-amplitude, regular), not from recordings of paced patients: we have none. It looks at the raw strip for
-samples that stick out of both neighbours, scaled against the strip's QRS size and its own noise
-(`MIN_RATIO_TO_QRS` 0.25, `MIN_RATIO_TO_NOISE` 12), merges detections within 20 ms, and flags only
-if all hold: at least 6 spikes; median spacing 0.3 to 1.5 s; at least 70 % of spacings within 15 % of the median;
-spike heights with a coefficient of variation of at most 0.35. A single-sample spike on a smooth
-20 ms QRS is rejected by design: the neighbour-difference measure of a QRS is a small fraction of its height.
-
-What was measured (commands below): on synthetic strips the detector flags a regular train of
-equal 1 to 2 sample spikes (at 500 Hz and at 250 Hz, with added noise) and does not flag normal rhythms at 60, 72 and 100 bpm,
-an AF-like strip, a wide-QRS strip, a noisy strip, a VF-like strip, four or 30 random electrode
-pops, or an irregular spike train; and it flags none of the 8 public replay strips. These are
-construction checks. **No sensitivity or specificity exists for real paced recordings**, and none
-should be quoted. The AD8232 module's analogue filtering and a 250 Hz sample rate may remove
-the pulses entirely, in which case the advisory sees nothing.
+It is **not a pacemaker detector**. It refused 0 of 8,528 CinC 2017 strips and removed 127 of 135 synthetic false `POSSIBLE_AF`
+results, but found only 1 of 480 windows in the four MIT-BIH records with real pacing. Its silence means nothing.
+Numbers and commands: [evidence/spike-filter-2026-12-22.md](evidence/spike-filter-2026-12-22.md).
 
 ## Not done
 
-- No clinical evaluation of PULSEAI in children, in paced patients, or of the advisory.
+- No clinical evaluation of PULSEAI in children, in paced patients, or of the spike check.
 - No pacemaker/ICD signature in the refusal path: it needs clinical data, and a false refusal or
   false pass there has not been characterised.
 - The dashboard (A10) and `/api/patient` (A04) must collect and send `age_years` and
@@ -138,7 +123,7 @@ the pulses entirely, in which case the advisory sees nothing.
 Run from the repository root with the shared venv:
 
 ```
-python -m pytest -q tests/test_eligibility_gate.py tests/test_eligibility_api.py tests/test_eligibility_paced.py
+python -m pytest -q tests/test_eligibility_gate.py tests/test_eligibility_api.py tests/test_spike_filter.py
 python -m pytest -q tests          # full suite
 python scripts/check_claims.py
 ```

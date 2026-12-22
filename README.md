@@ -92,6 +92,10 @@ curl -X POST http://localhost:8000/api/predict -H 'Content-Type: application/jso
   -H "X-API-Key: $PULSEAI_API_KEY" -d '{"ecg_window": [/* >= 10 s of samples */], "fs": 500}'
 ```
 
+In production mode the call also needs `"consent_id"` (from `POST /api/consent`) and
+`"subject": {"age_years": 54, "implanted_device": "none"}`; without them it is refused
+(403 `consent_required`, 422 `population_not_evaluated`) and nothing is analysed.
+
 MQTT: run your own broker. Public test brokers are refused; any broker that is not
 on the same machine needs `PULSEAI_MQTT_TLS=1` and a username (see `.env.example`).
 The firmware (`hardware/AD8232_ESP32_MQTT.ino`) has TLS and credential placeholders;

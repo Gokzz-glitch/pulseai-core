@@ -44,9 +44,8 @@ slow (12-36), stale (> 36). It says nothing about code quality.
   infrastructure". Moving to 3.12 is possible with the current numpy/scipy pins (both support 3.12) but needs the rhythm and
   reference reproduction re-run (owner decision).
 * Frontend: `frontend/` (the image built by `docker-compose.prod.yml`) has **0 npm advisories**, including dev tools.
-  `frontend_runtime/` (run with `npm run dev` by `start_demo.bat`) has 0 in production dependencies but **22
-  advisories (2 critical, 9 high) in its dev tool chain**; `npm audit fix` clears all of them (verified in a temp copy)
-  but the file is outside this agent's ownership, so the fix is reported, not applied.
+  The legacy viewer `frontend_runtime/`, whose dev tool chain carried 22 advisories (2 critical, 9 high), was deleted
+  from the repository on 2026-12-22 together with `start_demo.bat`, which ran it.
 * Firmware libraries are not pinned anywhere in the repository: versions are UNVERIFIED.
 
 ## 1. Python runtime: components that matter for safety or are chosen directly
@@ -327,9 +326,9 @@ firebase-admin (see its entry and dependency-management.md).
 
 ## 4. Frontend (JavaScript) components
 
-Exact versions are the ones in each `package-lock.json`. "bundled in the browser" means the package ends up in the
+Exact versions are the ones in `frontend/package-lock.json`. "bundled in the browser" means the package ends up in the
 static bundle served by nginx; "build/dev only" packages run on a developer or CI machine. Transitive production
-packages (about 78 for `frontend/`, 6 for `frontend_runtime/`) are in the lock files and in the CycloneDX SBOM; they
+packages (about 78) are in the lock file and in the CycloneDX SBOM; they
 are not repeated here.
 
 ### 4.1 `frontend/` (built into the dashboard image by docker-compose.prod.yml)
@@ -370,34 +369,11 @@ Notes:
   detect-gpu). Its `package.json` has no `license`, but the shipped `LICENSE` file is MIT (checked in a temp
   `npm ci` on 2026-12-21).
 * Dev-only licences worth knowing: MPL-2.0 (lightningcss, file-level copyleft, build tool only, nothing from it
-  is shipped), CC-BY-4.0 (caniuse-lite data), Python-2.0 (argparse). No GPL, LGPL or AGPL package in either lock.
+  is shipped), CC-BY-4.0 (caniuse-lite data), Python-2.0 (argparse). No GPL, LGPL or AGPL package in the lock.
 * `@react-three/fiber`, `@react-three/drei` and `three` are 3-D visuals only; they do not touch ECG data or results.
 * Safety class: chart.js / react-chartjs-2 and react / react-dom render the strip and the category, so a rendering
   fault could show a wrong number or hide the "screening only" wording (class B for display). No test renders them
   (there is no frontend test suite): UNVERIFIED in a real browser.
-
-### 4.2 `frontend_runtime/` (started by `start_demo.bat` with `npm run dev`; has its own Dockerfile but is not in compose)
-
-<!-- BEGIN:npm-frontend-runtime -->
-| Component | Version | Kind | Licence (lock file) | Pinned release | Latest (release date) | Maintainer signal | Deprecated |
-|---|---|---|---|---|---|---|---|
-| chart.js | 4.5.1 | bundled in the browser | MIT | 2025-10-13 | 4.6.3 (2026-12-06) | active (<= 12 months) | no |
-| react | 19.2.4 | bundled in the browser | MIT | 2026-01-26 | 19.3.1 (2026-10-14) | active (<= 12 months) | no |
-| react-chartjs-2 | 5.3.1 | bundled in the browser | MIT | 2025-10-27 | 6.0.2 (2026-12-19) | active (<= 12 months) | no |
-| react-dom | 19.2.4 | bundled in the browser | MIT | 2026-01-26 | 19.3.1 (2026-10-14) | active (<= 12 months) | no |
-| @eslint/js | 9.39.4 | build/dev only | MIT | 2026-03-06 | 10.0.1 (2026-02-06) | active (<= 12 months) | no |
-| @types/node | 24.12.0 | build/dev only | MIT | 2026-03-06 | 26.6.12 (2026-12-10) | active (<= 12 months) | no |
-| @types/react | 19.2.14 | build/dev only | MIT | 2026-02-11 | 19.3.4 (2026-12-14) | active (<= 12 months) | no |
-| @types/react-dom | 19.2.3 | build/dev only | MIT | 2025-11-12 | 19.3.0 (2026-09-09) | active (<= 12 months) | no |
-| @vitejs/plugin-react | 6.0.1 | build/dev only | MIT | 2026-03-13 | 6.3.1 (2026-12-02) | active (<= 12 months) | no |
-| eslint | 9.39.4 | build/dev only | MIT | 2026-03-06 | 10.17.0 (2026-12-11) | active (<= 12 months) | YES |
-| eslint-plugin-react-hooks | 7.0.1 | build/dev only | MIT | 2025-10-24 | 7.1.1 (2026-04-17) | active (<= 12 months) | no |
-| eslint-plugin-react-refresh | 0.5.2 | build/dev only | MIT | 2026-02-23 | 0.5.8 (2026-11-15) | active (<= 12 months) | no |
-| globals | 17.4.0 | build/dev only | MIT | 2026-03-01 | 17.15.1 (2026-12-21) | active (<= 12 months) | no |
-| typescript | 5.9.3 | build/dev only | Apache-2.0 | 2025-09-30 | 7.1.2 (2026-12-17) | active (<= 12 months) | no |
-| typescript-eslint | 8.57.0 | build/dev only | MIT | 2026-03-09 | 8.77.0 (2026-12-21) | active (<= 12 months) | no |
-| vite | 8.0.0 | build/dev only | MIT | 2026-03-12 | 8.4.5 (2026-12-21) | active (<= 12 months) | no |
-<!-- END:npm-frontend-runtime -->
 
 ## 5. Imported but not declared (optional, unpinned, not installed by any lock)
 
@@ -433,7 +409,7 @@ whoever adds one must add its row here.
 | Item | Where | Current | Status (from the checks in this review) |
 |---|---|---|---|
 | CPython | `backend/Dockerfile` (`python:3.10-slim-bookworm`), `ci.yml` (3.10), `docker-ci.yml` (3.10.11) | 3.10 | **End of life 2026-10-01** (endoflife.date, fetched 2026-12-21). Open risk R-1 below. |
-| Node.js | `frontend/Dockerfile`, `frontend_runtime/Dockerfile` (`node:20-alpine` build stage) | 20 | **End of life 2026-04-30** (endoflife.date, fetched 2026-12-21). Build stage only; the shipped image is nginx with static files. Node 22 (EOL 2027-04-30) is installed in this review environment and built both frontends. |
+| Node.js | `frontend/Dockerfile` (`node:20-alpine` build stage) | 20 | **End of life 2026-04-30** (endoflife.date, fetched 2026-12-21). Build stage only; the shipped image is nginx with static files. Node 22 (EOL 2027-04-30) is installed in this review environment and built the dashboard. |
 | nginx | frontend Dockerfiles (`nginx:1.27-alpine`) | 1.27 | Mutable tag, not digest-pinned. Alpine and nginx package advisories were not checked (no registry scan available here): UNVERIFIED. |
 | Debian | `python:3.10-slim-bookworm` | bookworm | Mutable tag, not digest-pinned; `apt-get install curl tini` is unpinned. Image scan not run (no Docker daemon here): UNVERIFIED. |
 | GitHub Actions | `ci.yml`, `docker-ci.yml` | `actions/checkout@v4`, `actions/setup-python@v5`, `anchore/sbom-action@v0` | Referenced by mutable tag, not commit SHA. A compromised tag would run in CI. Pinning belongs to the CI owner; dependabot.yml now proposes updates for them. |
@@ -489,43 +465,9 @@ over time, which is why `scripts/deps/audit_all.sh` exists and dependabot is con
 | Directory | `npm audit --omit=dev` | `npm audit` (all) |
 |---|---|---|
 | `frontend/` | 0 vulnerabilities (78 prod packages) | 0 (266 packages: 78 prod, 189 dev, 29 optional) |
-| `frontend_runtime/` | 0 vulnerabilities (7 prod packages) | **22: 1 low, 10 moderate, 9 high, 2 critical** (230 packages) |
 
-The 22 in `frontend_runtime/` are all in the build and lint tool chain (vite, postcss, browserslist, cross-spawn, js-yaml,
-brace-expansion, typescript-eslint, ...). Installed version, severity, and the version `npm audit fix` resolves to
-(lock file only, `package.json` unchanged; after it, `npm audit` reports 0 and `npm run build` still succeeds):
-
-| Package | Installed | Severity | Advisories | After `npm audit fix` |
-|---|---|---|---|---|
-| vite | 8.0.0 | critical | 11 (dev-server file read / path traversal, cross-origin script execution, network-exposed dev server RCE GHSA-p4f5-76q4-ffq7, launch-editor issues) | 8.4.5 |
-| cross-spawn | 7.0.6 | critical | 3 (Windows command and argument injection) | 7.1.2 |
-| brace-expansion | 1.1.12 / 5.0.4 | high | 15 (DoS) | 1.1.22 / 5.1.6 |
-| postcss | 8.5.8 | high | 4 (XSS in stringify; source-map file read) | 8.5.35 |
-| js-yaml | 4.1.1 | high | 4 (quadratic CPU) | 4.3.3 |
-| nanoid | 3.3.11 | high | 3 (loops, overflow) | 3.3.20 |
-| browserslist | 4.28.1 | high | 2 | 4.30.0 |
-| picomatch | 4.0.3 | high | 2 (ReDoS, method injection) | 4.0.7 |
-| flatted | 3.4.1 | high | 1 (prototype pollution) | 3.6.1 |
-| source-map-js | 1.2.1 | high | 1 (DoS) | 1.3.0 |
-| zod | 4.3.6 | high | 1 (memory) | 4.6.7 |
-| minimatch, semver, @humanfs/node, baseline-browser-mapping | various | moderate | 2, 2, 1, 1 | 11.0.21, 7.8.6 / 6.3.2, 0.16.8, 2.11.46 |
-| @typescript-eslint/* and typescript-eslint | 8.57.0 | moderate | (via minimatch/semver) | 8.77.0 |
-| @babel/core | 7.29.0 | low | 1 (file read via sourceMappingURL) | 7.29.21 |
-
-Risk statement for the unfixed `frontend_runtime/` advisories (they are unfixed in the repository because the
-file is not owned by this work stream; the fix is one command, below):
-
-* Not in the shipped artefact: `npm run build` emits static files; none of these packages is bundled into them
-  (the 7 production packages are clean).
-* **Reachable on the developer machine**: `start_demo.bat` runs `npm run dev`, i.e. the vite dev server, for as long as
-  a demo runs. The vite advisories are about that server (file read via its WebSocket or `?` queries, cross-origin
-  script execution, remote code execution when the server is network-exposed). `vite.config.ts` does not set
-  `server.host`, so by default it binds to localhost only; I did not test whether a web page in the same browser could
-  reach it. Treat the demo machine as exposed while the dev server runs until the lock is updated.
-* Build-time advisories (postcss, browserslist, js-yaml, brace-expansion, ...) matter only if an attacker controls the
-  input they parse (CSS with a malicious source-map comment, a crafted config). The inputs here are the repository's own files.
-* Fix (verified in a temp copy: audit 22 -> 0, build passes, `package.json` unchanged): in `frontend_runtime/` run
-  `npm audit fix` and commit `package-lock.json`. The same command is reproducible with `scripts/deps/audit_all.sh --npm-fix-preview`.
+The deleted `frontend_runtime/` had 22 advisories on 2026-12-21, all in its build and lint tool chain; the per-package
+table is in the git history of this file (before 2026-12-22).
 
 ### 8.4 Open risks that remain
 
@@ -535,7 +477,7 @@ file is not owned by this work stream; the fix is one command, below):
 | R-2 | Node 20 build image is past end of life | Dockerfile owned by the deployment work stream | Move builder to a supported Node line |
 | R-3 | Firmware library versions unknown (section 6) | Cannot be read from the repository | Owner records versions from the Arduino IDE, then pin them |
 | R-4 | numpy 1.26.4 / scipy 1.13.1 / paho-mqtt 1.6.1 / pyserial 3.5 are behind or unmaintained | Frozen on purpose (numeric results) or breaking change (paho 2.x) | Re-evaluate at the next algorithm revision, with a full reproduction |
-| R-5 | `frontend_runtime/` dev-tool advisories (8.3) | Not owned here | `npm audit fix` in that directory |
+| R-5 | Closed 2026-12-22: `frontend_runtime/` dev-tool advisories (8.3) | - | Directory deleted |
 | R-6 | Base images and GitHub Actions are mutable tags; no image scan was possible (no Docker here) | Needs Docker/CI | CI owner: digest-pin, add an image scan job |
 | R-7 | `python-dotenv` is declared but never imported | Another work stream may import it | Remove after integration if still unused |
 | R-8 | The optional firebase-admin brings 30 of 51 locked packages to every image | Splitting changes the Dockerfile install step (not owned here) | Proposal in dependency-management.md |

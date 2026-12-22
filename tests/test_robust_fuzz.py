@@ -85,15 +85,16 @@ def _timed(x, fs):
     return dt
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "KNOWN LIMIT of the frozen screen (GAP-14, HAZ-031): a periodic non-cardiac spike train (pacemaker-like, "
-    "2 ms) superimposed on a sinus ECG at a different period gives an irregular beat sequence and can reach "
-    "POSSIBLE_AF. Reproducer = fuzz seed 20261221 case 1063. rhythm.py is frozen, so this is documented, not fixed. "
-    "strict=True: if this starts to XPASS the algorithm changed and the evidence doc must be re-issued."))
 def test_pacer_spikes_over_sinus_ecg_do_not_reach_possible_af():
+    """GAP-14, HAZ-031: a pacemaker-like spike train over a sinus ECG looks irregular to the frozen screen.
+
+    backend/spike_filter.py refuses the strip before the screen sees it. The frozen screen itself still says
+    POSSIBLE_AF (asserted): if that ever changes, the algorithm changed and the evidence must be re-issued.
+    """
     case_seed = 102767002                     # `python scripts/fuzz_rhythm.py --seed 20261221 --only 1063`
     crng = np.random.default_rng(case_seed)
     fs = int(crng.choice(fz.FS_VALID))
     x, kw = fz.FAMILIES["pacer_regular"](crng, fs)
+    assert rhythm.analyze_strip(x, float(fs), **kw)["category"] == "POSSIBLE_AF"
     res = input_guard.safe_analyze_strip(x, float(fs), **kw)
-    assert res["category"] != "POSSIBLE_AF"
+    assert (res["category"], res["reason"]) == ("POOR_RECORDING", "pacing_like_spikes")

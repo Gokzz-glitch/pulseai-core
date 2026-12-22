@@ -37,7 +37,7 @@ strength of this list.
 | Site permission letter and agreement between owner and hospital | not started | owner |
 | Insurance or compensation statement as the committee requires | not started | owner, counsel |
 | Conflict of interest and funding declaration | not started | owner |
-| Data protection statement and retention schedule (section 9 of the protocol) | needs a research purpose in notice and ledger | privacy owner, counsel |
+| Data protection statement and retention schedule (section 9 of the protocol) | the software offers a `research_study` purpose once the approved study is named; the retention schedule for study files is still to be written | privacy owner, counsel |
 | Adverse-event and deviation SOPs; stopping rules | in the protocol; SOPs not written | investigator |
 | Monitoring plan | not started | monitor |
 | Registry entry (if required) | not started | owner |

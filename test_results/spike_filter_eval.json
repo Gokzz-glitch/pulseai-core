@@ -1,0 +1,114 @@
+{
+  "filter": {
+    "MIN_SPIKES": 6,
+    "MIN_RATIO_TO_QRS": 0.25,
+    "MIN_RATIO_TO_NOISE": 12.0,
+    "MERGE_S": 0.02,
+    "INTERVAL_RANGE_S": [
+      0.3,
+      2.0
+    ],
+    "REGULAR_FRACTION": 0.7,
+    "REGULAR_TOL": 0.15,
+    "AMPLITUDE_CV_MAX": 0.35
+  },
+  "cinc2017": {
+    "dev": {
+      "N": {
+        "strips": 2526,
+        "refused": 0
+      },
+      "A": {
+        "strips": 369,
+        "refused": 0
+      },
+      "O": {
+        "strips": 1261,
+        "refused": 0
+      },
+      "~": {
+        "strips": 143,
+        "refused": 0
+      }
+    },
+    "test": {
+      "N": {
+        "strips": 2524,
+        "refused": 0
+      },
+      "A": {
+        "strips": 369,
+        "refused": 0
+      },
+      "O": {
+        "strips": 1195,
+        "refused": 0
+      },
+      "~": {
+        "strips": 141,
+        "refused": 0
+      }
+    }
+  },
+  "mitdb": {
+    "records": 48,
+    "paced_records": {
+      "102": {
+        "windows": 120,
+        "refused_360hz": 0,
+        "refused_500hz": 0,
+        "possible_af_after_filter": 0
+      },
+      "104": {
+        "windows": 120,
+        "refused_360hz": 1,
+        "refused_500hz": 0,
+        "possible_af_after_filter": 11
+      },
+      "107": {
+        "windows": 120,
+        "refused_360hz": 0,
+        "refused_500hz": 0,
+        "possible_af_after_filter": 4
+      },
+      "217": {
+        "windows": 120,
+        "refused_360hz": 0,
+        "refused_500hz": 0,
+        "possible_af_after_filter": 38
+      }
+    },
+    "total": {
+      "paced": {
+        "windows": 480,
+        "refused_360hz": 1,
+        "refused_500hz": 0,
+        "possible_af_after_filter": 53
+      },
+      "not_paced": {
+        "windows": 5280,
+        "refused_360hz": 0,
+        "refused_500hz": 0,
+        "possible_af_after_filter": 688
+      }
+    }
+  },
+  "synthetic": {
+    "spikes_on_ecg": {
+      "strips": 1478,
+      "refused": 1406,
+      "possible_af_without_filter": 135,
+      "possible_af_with_filter": 8,
+      "missed_by_sampling_rate": {
+        "125": 72
+      }
+    },
+    "spikes_only": {
+      "strips": 1522,
+      "refused": 1522,
+      "possible_af_without_filter": 0,
+      "possible_af_with_filter": 0,
+      "missed_by_sampling_rate": {}
+    }
+  }
+}

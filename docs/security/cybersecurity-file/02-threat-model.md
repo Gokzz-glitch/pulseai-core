@@ -67,7 +67,7 @@ Status values:
 | ID | STRIDE | Threat | Control in repo | Evidence | Status |
 |---|---|---|---|---|---|
 | TB4-S | S | The backend is pointed at the wrong project, or the Firebase endpoint is impersonated | Firebase is off unless both `FIREBASE_KEY_PATH` and `FIREBASE_DB_URL` are set; the SDK uses TLS. Project identity and IAM are outside the repository | none beyond the configuration gate | OPEN GAP (OG-13) |
-| TB4-T | T | Someone with write access to the database path `sensors/esp32/bpm` injects values the backend then acts on | The alert callback is `None`, so values are logged only and never reach the dashboard | `backend/firebase_service.py`; `tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path` | PARTIAL (OG-13) |
+| TB4-T | T | Someone with write access to the database injects values the backend then acts on | The backend only writes to Firebase; the `sensors/esp32/bpm` listener was removed on 2026-12-22. Published summaries themselves can still be edited in the database | `backend/firebase_service.py`; `tests/test_api_and_transport.py::test_firebase_start_reads_nothing_from_the_cloud`; `tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path` | PARTIAL (OG-13) |
 | TB4-R | R | A cloud publication happens without a consent record, or cannot be linked to a consent | Publication needs a cloud-summary consent plus an acknowledgement; withdrawal stops publication | `backend/privacy.py`; `tests/test_privacy_service.py::test_cloud_gate_needs_acknowledgement_and_a_cloud_summary_consent`; `tests/test_privacy_service.py::test_withdrawn_consent_stops_publication` | PARTIAL (OG-13) |
 | TB4-I | I | Identifiers or raw ECG are sent to the cloud | Summaries carry no raw ECG; pseudonymous labels only; no remote inference path | `tests/test_privacy_api.py::test_firebase_summary_needs_consent_and_acknowledgement`; `tests/test_privacy_api.py::test_full_session_leaves_no_label_or_age_in_audit_ledger_logs_or_outputs`; `tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path` | PARTIAL (OG-13) |
 | TB4-D | D | Firebase is unreachable or slow and blocks analysis | No test shows analysis continuing during a Firebase outage; `start()` returns early when the SDK or key is missing (code reading only) | none | OPEN GAP (OG-13) |
@@ -97,10 +97,7 @@ Status values:
 
 ## Findings from this review that are not yet fixed
 
-1. `backend/firebase_service.py` still subscribes to `sensors/esp32/bpm` and builds alert-style text ("Tachycardia/Stress
-   detected! Triggering alert protocol") that is only logged because `on_alert=None`. `State.on_firebase_alert` in
-   `backend/main.py` is unreferenced dead code. This conflicts in spirit with "no alarms" and is a TB4-T surface.
-   Recommendation for the owner of that code: remove the listener and the callback, and keep
-   `test_no_remote_inference_or_cloud_alert_path`. Nothing was changed here.
+1. Fixed 2026-12-22: the Firebase heart-rate listener and its unused alert callback were removed (TB4-T). The old sketch
+   `Arduino/ECG_Test.ino.cpp` still writes `sensors/esp32/bpm`; nothing reads it.
 2. `CORS_ALLOW_ORIGINS` defaults to `*` in development (production start refuses it). Acceptable only while
    development mode stays on a loopback address; see OG-14.

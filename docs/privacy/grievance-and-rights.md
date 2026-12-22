@@ -20,7 +20,7 @@ because the statutory timelines were not verified (see [dpdp-mapping.md](dpdp-ma
 
 | Request | What the operator or administrator does | Software support |
 |---|---|---|
-| "I want to stop" (withdraw consent) | Operator calls `DELETE /api/consent/{consent_id}` using the id the dashboard holds for that person | Session ends, ECG and results are cleared, cloud publication stops; recorded in the ledger and the audit chain |
+| "I want to stop" (withdraw consent) | Operator calls `DELETE /api/consent/{consent_id}` using the id the dashboard holds for that person | Session ends, ECG and results are cleared, cloud publication stops, `research_use_allowed` turns false; recorded in the ledger and the audit chain. **Copies a study team already holds are not touched**: tell the study team |
 | "Delete what you hold about me" (erasure) | Administrator calls `POST /api/privacy/erase` with `{"consent_id": "..."}` | Session data dropped; tombstone in ledger and audit chain; response lists what is retained and not recalled |
 | "What do you hold about me?" (access) | Operator opens `GET /api/patient` during the live session and shows the person the result (age, device answer, label, session id, expiry) | Only the live session. After it ends nothing about the person remains except coded references |
 | "That is wrong" (correction) | Operator ends the session (`DELETE /api/patient`) and registers a new one with the right values | No edit-in-place; correction is by re-registration |

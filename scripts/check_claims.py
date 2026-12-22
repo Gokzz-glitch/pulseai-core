@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 INCLUDE = re.compile(
     r"^(README\.md|MASTER\.md|[^/]+\.html|backend/[^/]+\.py|"
-    r"frontend/src/.+\.(tsx?|css)|frontend_runtime/src/.+\.(tsx?|css))$"
+    r"frontend/src/.+\.(tsx?|css))$"
 )
 
 HIGH = r"(?:8[5-9]|9\d|100)(?:\.\d+)?\s*%"

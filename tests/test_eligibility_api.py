@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+import privacy
 from ecg_synth import FS, strip
 
 client = TestClient(main.app)
@@ -37,12 +38,21 @@ def audit(monkeypatch):
 
 
 @pytest.fixture()
-def production(monkeypatch):
+def production(monkeypatch, tmp_path):
+    """Production mode with one valid consent: these tests are about eligibility, which comes after consent."""
     monkeypatch.setattr(main, "DEPLOYMENT_ENV", "production")
+    svc = privacy.PrivacyService(str(tmp_path / "ledger.jsonl"), is_production=lambda: True,
+                                 fiduciary_name="Test Clinic", grievance_contact="grievance@example.test")
+    monkeypatch.setattr(main, "privacy_service", svc)
+    body = {"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening"], "accepted": True}
+    monkeypatch.setitem(EXTRA, "consent_id", svc.grant_consent(body)["consent_id"])
+
+
+EXTRA = {}
 
 
 def predict(window=GOOD, **extra):
-    return client.post("/api/predict", json={"ecg_window": window, **extra})
+    return client.post("/api/predict", json={"ecg_window": window, **EXTRA, **extra})
 
 
 # --- POST /api/predict -----------------------------------------------------------------------

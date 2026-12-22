@@ -57,19 +57,6 @@ updates:
       frontend-minor-patch:
         update-types: ["minor", "patch"]
 
-  - package-ecosystem: "npm"
-    directory: "/frontend_runtime"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    labels: ["dependencies", "javascript"]
-    commit-message:
-      prefix: "build(deps)"
-    groups:
-      frontend-runtime-minor-patch:
-        update-types: ["minor", "patch"]
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -99,18 +86,6 @@ updates:
 
   - package-ecosystem: "docker"
     directory: "/frontend"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    labels: ["dependencies", "docker"]
-    commit-message:
-      prefix: "build(docker)"
-    ignore:
-      - dependency-name: "node"
-        update-types: ["version-update:semver-major"]
-
-  - package-ecosystem: "docker"
-    directory: "/frontend_runtime"
     schedule:
       interval: "weekly"
       day: "monday"

@@ -23,6 +23,7 @@ export default function ConsentStep({ client, onAccepted, notice: banner }: Cons
   const [notice, setNotice] = useState<PrivacyNotice | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [agreed, setAgreed] = useState(false);
+  const [optional, setOptional] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [declined, setDeclined] = useState(false);
@@ -44,7 +45,7 @@ export default function ConsentStep({ client, onAccepted, notice: banner }: Cons
     if (!notice || !agreed || busy) return;
     setBusy(true); setError(null);
     try {
-      const res = await client.createConsent(notice.version);
+      const res = await client.createConsent(notice.version, optional);
       onAccepted({ id: res.consent_id, noticeVersion: res.notice_version });
     } catch (e) {
       if (e instanceof ApiError && e.isNetwork) {
@@ -64,7 +65,7 @@ export default function ConsentStep({ client, onAccepted, notice: banner }: Cons
       <section className="step-card" aria-labelledby="consent-title">
         <h2 id="consent-title" tabIndex={-1} ref={headingRef} className="step-title">Consent not given</h2>
         <p className="step-lead">Nothing has been recorded and no ECG is shown. You can read the notice again if you change your mind.</p>
-        <button type="button" className="btn" onClick={() => { setDeclined(false); setAgreed(false); }}>Read the notice again</button>
+        <button type="button" className="btn" onClick={() => { setDeclined(false); setAgreed(false); setOptional([]); }}>Read the notice again</button>
       </section>
     );
   }
@@ -90,6 +91,18 @@ export default function ConsentStep({ client, onAccepted, notice: banner }: Cons
             <input id="consent-agree" type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
             <label htmlFor="consent-agree">The person being screened has read this notice and agrees to a single-lead ECG spot-check as described.</label>
           </div>
+          {notice.optionalPurposes.length > 0 && (
+            <fieldset className="consent-optional">
+              <legend>Optional choices. The check is the same whether or not these are ticked.</legend>
+              {notice.optionalPurposes.map((p) => (
+                <div className="field field-check" key={p.id}>
+                  <input id={`consent-${p.id}`} type="checkbox" checked={optional.includes(p.id)}
+                    onChange={(e) => setOptional((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((id) => id !== p.id)))} />
+                  <label htmlFor={`consent-${p.id}`}>{p.description}</label>
+                </div>
+              ))}
+            </fieldset>
+          )}
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="btn-row">
             <button type="button" className="btn btn-primary" disabled={!agreed || busy} onClick={accept}>{busy ? 'Recording consent...' : 'Accept and continue'}</button>

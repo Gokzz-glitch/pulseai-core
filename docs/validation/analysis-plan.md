@@ -67,7 +67,7 @@ and no imputation is used.
   including inconclusive results that carry a rate.
 - **S7**: attempts needed to a classified result, from the CRF attempt log.
 - **S8**: cross-tabulation of reader-graded quality against `POOR_RECORDING`.
-- **E1 paced advisory**: counts only.
+- **E1 spike filter**: counts of `pacing_like_spikes` by reference label only.
 - Inter-reader agreement (kappa) and adjudication rate, from the reader sheets.
 
 ## 6. Subgroups

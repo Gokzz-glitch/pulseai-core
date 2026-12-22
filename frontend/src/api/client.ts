@@ -85,10 +85,10 @@ export class ApiClient {
 
   // --- C3 consent and patient ---------------------------------------------------------------
   async privacyNotice(): Promise<PrivacyNotice> { return normaliseNotice(await this.request('/api/privacy/notice')); }
-  createConsent(noticeVersion: string): Promise<ConsentResponse> {
+  createConsent(noticeVersion: string, optionalPurposes: string[] = []): Promise<ConsentResponse> {
     return this.request('/api/consent', {
       method: 'POST',
-      json: { notice_version: noticeVersion, purposes: ['screening'], accepted: true },
+      json: { notice_version: noticeVersion, purposes: ['screening', ...optionalPurposes], accepted: true },
     });
   }
   withdrawConsent(consentId: string): Promise<unknown> {
@@ -121,5 +121,9 @@ export function normaliseNotice(raw: unknown): PrivacyNotice {
   const paragraphs = (Array.isArray(textRaw) ? textRaw : typeof textRaw === 'string' ? textRaw.split(/\n{2,}/) : [])
     .map((p) => String(p).trim()).filter(Boolean);
   if (version === undefined || paragraphs.length === 0) throw new ApiError(502, { detail: 'notice_malformed' });
-  return { version: String(version), paragraphs };
+  const optionalPurposes = (Array.isArray(o.purposes) ? o.purposes : [])
+    .filter((p): p is { id: string; required: false; description: string } => !!p && typeof p === 'object'
+      && p.required === false && typeof p.id === 'string' && typeof p.description === 'string')
+    .map(({ id, description }) => ({ id, description }));
+  return { version: String(version), paragraphs, optionalPurposes };
 }

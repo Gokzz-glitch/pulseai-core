@@ -2,7 +2,7 @@
 """Fetch package facts for the SOUP register (stdlib only; needs network to pypi.org / registry.npmjs.org).
 
 Reads the pinned names/versions from backend/requirements.lock and requirements-ci.lock and the direct
-npm dependencies from frontend/package-lock.json and frontend_runtime/package-lock.json, then writes
+npm dependencies from frontend/package-lock.json, then writes
 scripts/deps/soup_facts.json: declared licence, release date of the pinned version, latest version and
 its date. The register generator (render_soup_register.py) reads that snapshot, so the register can be
 rebuilt offline and the facts it quotes are the ones captured on the snapshot date.
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCKS = ["backend/requirements.lock", "requirements-ci.lock"]
-NPM_LOCKS = {"frontend": "frontend/package-lock.json", "frontend_runtime": "frontend_runtime/package-lock.json"}
+NPM_LOCKS = {"frontend": "frontend/package-lock.json"}
 PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;\\]+)", re.M)
 
 

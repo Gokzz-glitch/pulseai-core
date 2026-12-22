@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import main
 import privacy
-from audit_log import AuditLogger
+from audit_log import AuditLogger, pseudonymous_id
 from ecg_synth import strip
 
 LABEL = "ZQXLBL-7319"      # a distinctive pseudonym to grep for
@@ -42,7 +42,7 @@ def api(tmp_path, monkeypatch):
 
 
 def give_consent(client, purposes=("screening",)):
-    r = client.post("/api/consent", json={"notice_version": "1", "purposes": list(purposes), "accepted": True})
+    r = client.post("/api/consent", json={"notice_version": privacy.NOTICE_VERSION, "purposes": list(purposes), "accepted": True})
     assert r.status_code == 200, r.text
     assert set(r.json()) == {"consent_id", "notice_version", "purposes"}
     return r.json()["consent_id"]
@@ -69,7 +69,7 @@ def test_notice_endpoint_is_open_and_versioned(api):
     r = client.get("/api/privacy/notice")
     assert r.status_code == 200
     body = r.json()
-    assert body["version"] == "1" and "privacy notice" in body["text"] and len(body["sha256"]) == 64
+    assert body["version"] == privacy.NOTICE_VERSION and "privacy notice" in body["text"] and len(body["sha256"]) == 64
 
 
 def test_consent_withdraw_endpoint_contract(api):
@@ -79,7 +79,7 @@ def test_consent_withdraw_endpoint_contract(api):
     assert r.status_code == 200 and r.json()["status"] == "withdrawn"
     assert client.delete("/api/consent/c_unknown").status_code == 404
     assert client.delete("/api/consent/" + "x" * 300).status_code == 404
-    assert client.post("/api/consent", json={"notice_version": "1", "purposes": ["screening"],
+    assert client.post("/api/consent", json={"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening"],
                                              "accepted": False}).status_code == 422
 
 
@@ -311,3 +311,80 @@ def test_unchanged_predict_endpoint_still_works_without_a_session(api):
     client, _ = api
     r = client.post("/api/predict", json={"ecg_window": [float(v) for v in strip(hr=72)]})
     assert r.status_code == 200 and r.json()["category"] == "REGULAR_NO_AF"
+
+
+# --- consent on POST /api/predict --------------------------------------------------------------
+
+ADULT = {"age_years": AGE, "implanted_device": "none"}
+
+
+def predict(client, samples=AF, **extra):
+    return client.post("/api/predict", json={"ecg_window": [float(v) for v in samples], **extra})
+
+
+def audit_events(event_type):
+    rows = [json.loads(line) for line in main.state.audit_logger.path.read_text().splitlines() if line.strip()]
+    return [r["payload"] for r in rows if r["event_type"] == event_type]
+
+
+def test_production_predict_needs_a_valid_consent(api, monkeypatch):
+    client, svc = api
+    monkeypatch.setattr(main, "DEPLOYMENT_ENV", "production")
+    withdrawn = give_consent(client)
+    client.delete(f"/api/consent/{withdrawn}")
+    for bad in ({}, {"consent_id": None}, {"consent_id": "c_unknown"}, {"consent_id": 5}, {"consent_id": ["x"]},
+                {"consent_id": withdrawn}):
+        r = predict(client, subject=ADULT, **bad)
+        assert r.status_code == 403 and r.json() == {"detail": "consent_required"}, bad
+    assert len(audit_events("analysis_refused")) == 6 and audit_events("api_predict_call") == []
+    cid = give_consent(client)
+    r = predict(client, subject=ADULT, consent_id=cid)
+    assert r.status_code == 200 and r.json()["category"] == "POSSIBLE_AF"
+    row = audit_events("api_predict_call")[0]
+    assert row["consent_verified"] is True and row["subject_ref"] == pseudonymous_id(cid)
+    assert cid not in main.state.audit_logger.path.read_text()
+
+
+def test_predict_checks_consent_before_it_looks_at_the_strip(api, monkeypatch):
+    client, _ = api
+    monkeypatch.setattr(main, "DEPLOYMENT_ENV", "production")
+    monkeypatch.setattr(main, "_analyse", lambda *a, **k: pytest.fail("analysed without consent"))
+    assert client.post("/api/predict", json={"ecg_window": "not a list"}).status_code == 403
+
+
+def test_development_predict_without_consent_works_but_a_bad_id_is_still_refused(api):
+    client, _ = api
+    r = predict(client)
+    assert r.status_code == 200
+    assert audit_events("api_predict_call")[0]["consent_verified"] is False
+    assert "subject_ref" not in audit_events("api_predict_call")[0]
+    assert predict(client, consent_id="c_unknown").status_code == 403
+
+
+def test_consent_withdrawn_during_analysis_drops_the_result(api, monkeypatch):
+    client, svc = api
+    cid = give_consent(client)
+    real = main._analyse
+
+    def slow(*args, **kwargs):
+        svc.withdraw_consent(cid)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main, "_analyse", slow)
+    r = predict(client, consent_id=cid)
+    assert r.status_code == 403 and "category" not in r.text
+    assert audit_events("api_predict_call") == []
+
+
+def test_consent_status_endpoint(api):
+    client, svc = api
+    svc.research_study = "Pilot, IEC 12/2027"
+    cid = give_consent(client, ("screening", "research_study"))
+    body = client.get(f"/api/consent/{cid}").json()
+    assert set(body) == {"consent_id", "status", "purposes", "notice_version", "granted_utc", "ended_utc",
+                         "research_study", "research_use_allowed"}
+    assert body["status"] == "active" and body["research_use_allowed"] is True
+    client.delete(f"/api/consent/{cid}")
+    after = client.get(f"/api/consent/{cid}").json()
+    assert after["status"] == "withdrawn" and after["research_use_allowed"] is False and after["ended_utc"]
+    assert client.get("/api/consent/c_unknown").status_code == 404

@@ -174,13 +174,14 @@
     },
     {
       "id": "REQ-016",
-      "text": "No remote inference in the analysis path; Firebase is off unless configured and never raises dashboard alerts.",
+      "text": "No remote inference in the analysis path; Firebase is off unless configured, is publish-only (the backend reads nothing from it) and never raises dashboard alerts.",
       "standards": [
         "ISO 14971 7.1",
         "DPDP Act 2023 s.8"
       ],
       "tests": [
-        "tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path"
+        "tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path",
+        "tests/test_api_and_transport.py::test_firebase_start_reads_nothing_from_the_cloud"
       ]
     },
     {
@@ -477,7 +478,7 @@
     },
     {
       "id": "REQ-038",
-      "text": "The served privacy notice equals docs/privacy/notice-v1.md, names version, purposes and retention, and states its own unfinished status.",
+      "text": "The served privacy notice equals docs/privacy/notice-v2.md, names version, purposes and retention, and states its own unfinished status.",
       "standards": [
         "DPDP Act 2023 s.5"
       ],
@@ -716,16 +717,20 @@
     },
     {
       "id": "REQ-055",
-      "text": "Optional paced-rhythm advisory (PULSEAI_PACED_ADVISORY=1, off by default, unvalidated): flags a regular train of equal narrow spikes as possible_paced_rhythm in result and audit metadata only. It never changes the category or any other result field and never refuses.",
+      "text": "A strip that carries a regular train of equal, very narrow (pacemaker-like) spikes is returned as POOR_RECORDING with the reason pacing_like_spikes before the frozen screen sees it, on REST and live, with no switch to disable it; every other strip gets exactly the frozen screen's result. This is not a pacemaker detector: it found 1 of 480 windows with real pacing in MIT-BIH.",
       "standards": [
         "ISO 14971"
       ],
       "tests": [
-        "tests/test_eligibility_paced.py::test_off_by_default",
-        "tests/test_eligibility_paced.py::test_advisory_adds_metadata_but_never_changes_the_result",
-        "tests/test_eligibility_paced.py::test_flag_on_regular_equal_narrow_spikes",
-        "tests/test_eligibility_paced.py::test_no_flag_on_unpaced_synthetic_strips",
-        "tests/test_eligibility_paced.py::test_flag_audit_rows_are_rate_limited_but_every_result_carries_the_flag"
+        "tests/test_robust_fuzz.py::test_pacer_spikes_over_sinus_ecg_do_not_reach_possible_af",
+        "tests/test_spike_filter.py::test_regular_equal_narrow_spikes_are_caught",
+        "tests/test_spike_filter.py::test_the_whole_stated_rate_range_is_covered",
+        "tests/test_spike_filter.py::test_unpaced_synthetic_strips_pass_and_keep_the_frozen_result",
+        "tests/test_spike_filter.py::test_random_pops_and_irregular_trains_are_not_a_spike_train",
+        "tests/test_spike_filter.py::test_guard_returns_poor_recording_with_the_reason_and_no_rhythm_fields",
+        "tests/test_spike_filter.py::test_predict_returns_the_reason_and_no_fhir_report",
+        "tests/test_spike_filter.py::test_there_is_no_switch_to_turn_it_off",
+        "tests/test_spike_filter.py::test_public_replay_recordings_pass"
       ]
     },
     {
@@ -1253,6 +1258,37 @@
         "tests/test_threat_model_links.py::test_forbidden_phrases_are_reported",
         "tests/test_threat_model_links.py::test_broken_markdown_link_and_fenced_blocks"
       ]
+    },
+    {
+      "id": "REQ-099",
+      "text": "In production POST /api/predict analyses nothing without a valid screening consent id (403 consent_required, checked before the strip is read, audited); a bad, stale, withdrawn or erased id is refused in every mode; a consent withdrawn or erased during the analysis drops the result; the audit row links the analysis to the pseudonymous consent reference.",
+      "standards": [
+        "DPDP Act 2023 s.6",
+        "ISO 14971"
+      ],
+      "tests": [
+        "tests/test_privacy_api.py::test_production_predict_needs_a_valid_consent",
+        "tests/test_privacy_api.py::test_predict_checks_consent_before_it_looks_at_the_strip",
+        "tests/test_privacy_api.py::test_consent_withdrawn_during_analysis_drops_the_result",
+        "tests/test_privacy_api.py::test_development_predict_without_consent_works_but_a_bad_id_is_still_refused"
+      ]
+    },
+    {
+      "id": "REQ-100",
+      "text": "Research use is a separate, optional, unticked consent purpose (research_study) that exists only while the operator names an approved study; the study name is recorded with the consent; permission ends on withdrawal, erasure or a change of study; its ledger record is kept while the consent is active; it never extends the right to screen.",
+      "standards": [
+        "DPDP Act 2023 s.5-6"
+      ],
+      "tests": [
+        "tests/test_privacy_service.py::test_research_is_not_offered_unless_a_study_is_configured",
+        "tests/test_privacy_service.py::test_configured_study_is_named_as_a_separate_optional_choice",
+        "tests/test_privacy_service.py::test_research_use_needs_its_own_tick_and_stops_on_withdrawal",
+        "tests/test_privacy_service.py::test_research_consent_survives_a_restart_and_is_bound_to_its_study",
+        "tests/test_privacy_service.py::test_research_consent_record_is_not_purged_while_it_is_active",
+        "tests/test_privacy_service.py::test_research_consent_does_not_extend_the_right_to_screen",
+        "tests/test_privacy_api.py::test_consent_status_endpoint",
+        "frontend/src/components/flow.test.tsx::optional purposes have their own unticked boxes and are sent only when ticked"
+      ]
     }
   ],
   "gaps": [
@@ -1403,6 +1439,11 @@
           "area": "A04",
           "status": "partly closed",
           "note": "Closed in software: notice endpoint, consent ledger, consent gate in production, withdrawal, erasure with tombstones, TTL and ledger retention, Firebase consent gate, PHI-free logs test. NOT done: no fiduciary/DPO or grievance officer named (PULSEAI_FIDUCIARY_NAME / PULSEAI_GRIEVANCE_CONTACT unset), notice not reviewed by a lawyer, no DPIA, no breach-notification procedure exercised, children's-data (age < 18) handling relies on A09 eligibility refusal and no verifiable parental-consent flow, DPDP statute and Rules text not verified beyond what docs/regulatory/README.md cites; most Rules duties apply from 13 May 2027. POST /api/privacy/erase uses the operator guard until auth.py provides admin role."
+        },
+        {
+          "area": "A24",
+          "status": "partly closed",
+          "note": "Owner decision 2026-12-22: consent is required on POST /api/predict in production, and a separate research_study purpose exists (off until an approved study is named). Still open: fiduciary and grievance contact, lawyer review, the study's own consent form."
         }
       ]
     },
@@ -1480,6 +1521,11 @@
           "area": "A23",
           "status": "partly closed",
           "note": "SECURITY.md draft and threat model added; contact, targets and a scheduled audit are the owner's (OG-18, OG-07)."
+        },
+        {
+          "area": "A24",
+          "status": "partly closed",
+          "note": "frontend_runtime/ (22 npm advisories in its tool chain) deleted 2026-12-22; npm audit and pip-audit report none for what remains."
         }
       ]
     },
@@ -1527,6 +1573,11 @@
           "area": "A19",
           "status": "unchanged",
           "note": "Undeclared pacemakers can only be found by the 12-lead read in this design; paced false positives cannot be measured by it."
+        },
+        {
+          "area": "A24",
+          "status": "partly closed",
+          "note": "Owner decision 2026-12-22: pacemaker-like spike trains are refused in front of the frozen screen, at no cost on 8,528 CinC 2017 strips. Not closed: real pacing in MIT-BIH is almost never visible as spikes (1 of 480 windows), so an undeclared pacemaker still passes. See docs/regulatory/evidence/spike-filter-2026-12-22.md."
         }
       ]
     },
@@ -1544,7 +1595,14 @@
       "priority": 2,
       "text": "Remove or re-validate the optional Firebase BPM listener and the dead on_firebase_alert callback (OG-13).",
       "standards": [],
-      "owner": "owner"
+      "owner": "owner",
+      "updates": [
+        {
+          "area": "A24",
+          "status": "closed",
+          "note": "Owner decision 2026-12-22: listener, alert text and callback removed; Firebase is publish-only (tested)."
+        }
+      ]
     },
     {
       "id": "GAP-17",
@@ -1927,7 +1985,9 @@
         "REQ-037",
         "REQ-031",
         "REQ-038",
-        "REQ-057"
+        "REQ-057",
+        "REQ-099",
+        "REQ-100"
       ],
       "gaps": [
         "GAP-08"
@@ -1963,14 +2023,18 @@
     },
     {
       "id": "HAZ-031",
-      "title": "A periodic non-cardiac spike train (pacemaker-like) over a sinus ECG is labelled POSSIBLE_AF (synthetic reproducer only; real paced recordings not tested)",
-      "module": "backend/rhythm.py",
+      "title": "A periodic non-cardiac spike train (pacemaker-like) over an ECG is labelled POSSIBLE_AF",
+      "module": "backend/spike_filter.py, backend/input_guard.py",
       "severity": 2,
       "controls": [
-        "REQ-046"
+        "REQ-046",
+        "REQ-055"
       ],
       "gaps": [
         "GAP-14"
+      ],
+      "residual": [
+        "8 of 135 synthetic cases still reach POSSIBLE_AF, all at 125 Hz sampling (the product samples at 250 or 500 Hz)"
       ]
     },
     {
@@ -2018,6 +2082,9 @@
       ],
       "gaps": [
         "GAP-14"
+      ],
+      "residual": [
+        "An undeclared pacemaker is not detected: the spike filter found 1 of 480 paced MIT-BIH windows, and the screen called POSSIBLE_AF on 15 of 360 windows from the three paced records without annotated AF"
       ]
     },
     {
@@ -2283,15 +2350,14 @@
     },
     {
       "id": "HAZ-056",
-      "title": "Optional Firebase listener on sensors/esp32/bpm builds alert-style text from an unvalidated cloud value; only logged today (alert callback is None) but conflicts with the no-alarm intended use if re-wired",
+      "title": "Optional Firebase link feeds an unvalidated cloud value or alert-style text back into the product (listener removed 2026-12-22)",
       "module": "backend/firebase_service.py, backend/main.py",
       "severity": 3,
-      "controls": [],
+      "controls": [
+        "REQ-016"
+      ],
       "gaps": [
         "GAP-16"
-      ],
-      "residual": [
-        "Dead alert path only logged today; removal or re-validation is the owner decision in GAP-16"
       ]
     }
   ]

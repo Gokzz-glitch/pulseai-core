@@ -25,7 +25,7 @@ def _blocks():
 def test_dependabot_covers_every_ecosystem_weekly():
     blocks = _blocks()
     have = {(e, d) for e, d, _ in blocks}
-    required = {("pip", "/backend"), ("npm", "/frontend"), ("npm", "/frontend_runtime"),
+    required = {("pip", "/backend"), ("npm", "/frontend"),
                 ("github-actions", "/"), ("docker", "/backend"), ("docker", "/frontend")}
     assert required <= have, f"missing dependabot entries: {sorted(required - have)}"
     for eco, d, body in blocks:

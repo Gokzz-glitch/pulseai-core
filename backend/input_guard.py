@@ -13,7 +13,8 @@ raises on some hostile *arguments* rather than returning a result:
 and nothing else:
 
 1. rejects input outside the domain the algorithm was built for with a POOR_RECORDING result
-   and a reason string (never a new category, never an exception);
+   and a reason string (never a new category, never an exception); this includes a strip with a
+   regular train of pacemaker-like spikes (`pacing_like_spikes`, backend/spike_filter.py);
 2. for every input it lets through, returns exactly what `rhythm.analyze_strip` returns
    (byte-identical, asserted in tests/test_robust_guard.py): it never alters a decision;
 3. as a last resort turns an unexpected exception into POOR_RECORDING / "analysis_error"
@@ -32,6 +33,7 @@ from typing import Dict, Optional
 import numpy as np
 
 import rhythm  # type: ignore
+import spike_filter  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +93,11 @@ def _analyse_guarded(strip, fs, leads_off, params, mains_hz) -> Dict:
     if n > int(MAX_STRIP_S * fs_f):
         return _reject("strip_too_long", fs_f, n)
     long_enough = n >= int(rhythm.MIN_STRIP_S * fs_f)
-    if long_enough and not leads_off and np.all(np.isfinite(arr)) and float(np.max(np.abs(arr))) > MAX_ABS_AMPLITUDE:
-        return _reject("amplitude_out_of_range", fs_f, n)
+    if long_enough and not leads_off and np.all(np.isfinite(arr)):
+        if float(np.max(np.abs(arr))) > MAX_ABS_AMPLITUDE:
+            return _reject("amplitude_out_of_range", fs_f, n)
+        if spike_filter.has_spike_train(arr, fs_f):
+            return _reject(spike_filter.REASON, fs_f, n)
     return rhythm.analyze_strip(arr, fs_f, leads_off=bool(leads_off), params=params, mains_hz=mains)
 
 

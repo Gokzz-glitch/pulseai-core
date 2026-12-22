@@ -1,7 +1,7 @@
 # Dependency management policy (draft, provisional)
 
 Scope: third-party software that ships in, or builds, PULSEAI: Python packages (`backend/requirements.txt`,
-`requirements-ci.txt`), npm packages (`frontend/`, `frontend_runtime/`), container base images, GitHub Actions and
+`requirements-ci.txt`), npm packages (`frontend/`), container base images, GitHub Actions and
 firmware libraries. What each component is and what it is allowed to affect is in
 [../regulatory/soup-register.md](../regulatory/soup-register.md). This file is the process around it. It supports
 GAP-11 and does not close it: every deadline below is a **proposal, the owner decides** (marked PROPOSED).
@@ -12,7 +12,7 @@ GAP-11 and does not close it: every deadline below is a **proposal, the owner de
 |---|---|---|
 | `backend/requirements.txt`, `requirements-ci.txt` | Direct dependencies, human-edited | Every line is an exact `==` pin; packages in both files carry the same version (tested). |
 | `backend/requirements.lock`, `requirements-ci.lock` | Complete resolved set with `sha256` hashes, generated | Never edited by hand. The first lines of each file hold the exact `uv pip compile ... --generate-hashes` command. Target: Python 3.10, linux x86_64 (`x86_64-manylinux_2_28`). |
-| `frontend/package-lock.json`, `frontend_runtime/package-lock.json` | npm resolution with integrity hashes | Install with `npm ci --ignore-scripts`, never `npm install`, in CI and in images. |
+| `frontend/package-lock.json` | npm resolution with integrity hashes | Install with `npm ci --ignore-scripts`, never `npm install`, in CI and in images. |
 
 Install what ships from the lock: `pip install --require-hashes -r backend/requirements.lock`. The backend
 Dockerfile (owned by the deployment work stream) still runs `pip install -r requirements.txt`; switching it is a
@@ -67,8 +67,8 @@ A signed release manifest does not exist yet (GAP-10). Proposed minimum content,
 release and kept for every release still deployed:
 
 * git commit SHA and tag
-* image digests (`sha256:...`) of backend, frontend and, if used, frontend_runtime
-* `sha256sum` of `backend/requirements.lock`, `requirements-ci.lock` and both `package-lock.json` files
+* image digests (`sha256:...`) of backend and frontend
+* `sha256sum` of `backend/requirements.lock`, `requirements-ci.lock` and `frontend/package-lock.json`
 * date and result of the last `audit_all.sh` run and the test-suite result
 
 Rollback: redeploy the images by **digest** from the previous manifest; do not rebuild, because a rebuild depends on the
@@ -95,8 +95,7 @@ critical advisory in the update itself.
 ## 7. Other ecosystems
 
 * npm: `npm ci --ignore-scripts`; `npm audit --omit=dev` must be clean for what is built into an image. The
-  `frontend_runtime/` build and lint chain has 22 open advisories on 2026-12-21; the one-command fix and its risk statement
-  are in register 8.3. `package.json` and the lock files in both frontend folders belong to the frontend work stream.
+  legacy `frontend_runtime/`, whose build chain had 22 open advisories, was deleted on 2026-12-22 (register 8.3).
 * Docker base images and Actions: Dependabot proposes updates weekly. Python 3.10 and the Node 20 builder are past end of
   life (register R-1, R-2): moving them is an owner decision and, for Python, needs the reference reproduction re-run.
 * Firmware: no library version is pinned in the repository (register section 6). Record the Arduino IDE, core and library

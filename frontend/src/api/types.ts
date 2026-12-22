@@ -38,6 +38,8 @@ export interface MeResponse {
 export interface PrivacyNotice {
   version: string;
   paragraphs: string[];
+  /** Purposes the person may agree to separately. Each needs its own tick; none is needed for the check. */
+  optionalPurposes: { id: string; description: string }[];
 }
 
 export interface ConsentResponse {

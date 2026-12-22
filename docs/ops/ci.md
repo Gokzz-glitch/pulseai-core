@@ -47,11 +47,8 @@ cited by the traceability file: do not rename them.
 - Validated by parsing it as YAML, by the drift tests and by `actionlint` 1.7.12 (installed from PyPI as `actionlint-py` into a scratch venv; no findings on `ci.yml` or `docker-ci.yml`). It has never run on GitHub.
 - The `audit` job fails when an advisory is reported; it runs on the monthly schedule and by manual dispatch only.
 
-## Known baseline problems (measured 2026-12-22 at e5b84ca, see the evidence file)
+## Baseline problems found on 2026-12-22, both fixed the same day
 
-- `pytest` fails in a venv built from `requirements-ci.lock` (fastapi 0.162.5, starlette 1.7.0, pytest 9.2.0): the same suite
-  in a shared venv with older packages (fastapi 0.111.0, starlette 0.37.2) gave 1437 passed, 4 failed (the 4 are
-  `tests/test_release_manifest.py`: package-lock hash drift, the manifest is regenerated last). The `tests`
-  job installs the lock, so it would fail the same way until the code or the pins are reconciled.
-- `audit` fails: `npm audit` reports 22 vulnerabilities in the `frontend_runtime` build and lint tool chain
-  (1 low, 10 moderate, 9 high, 2 critical); the Python locks and `frontend` report none.
+- The suite failed in a venv built from `requirements-ci.lock` (test-harness incompatibilities with pytest 9, FastAPI 0.162 and
+  Starlette 1.7). The tests now pass on the locked versions and on the older pins.
+- `audit` failed on 22 npm advisories in the tool chain of the legacy `frontend_runtime/`. That directory was deleted.

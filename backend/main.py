@@ -126,25 +126,12 @@ class State:
         self.replay: Optional[dict] = None
         self.replay_task: Optional[asyncio.Task] = None
         
-        # Firebase is off unless FIREBASE_KEY_PATH and FIREBASE_DB_URL are both set. Its
-        # separate heart-rate stream is no longer turned into dashboard alerts: a rate
-        # threshold on an unvalidated remote value is not part of the intended use.
+        # Firebase is off unless FIREBASE_KEY_PATH and FIREBASE_DB_URL are both set. It only
+        # publishes consented summaries; the backend reads nothing from it.
         self.firebase_service = FirebaseService(
             key_path=os.getenv("FIREBASE_KEY_PATH", "").strip(),
             db_url=os.getenv("FIREBASE_DB_URL", "").strip(),
-            on_alert=None,
         )
-
-    def on_firebase_alert(self, report: str, bpm: int):
-        """Callback to broadcast Firebase BPM alerts to all connected clients."""
-        logger.info(f"🔥 Firebase Alert: {report}")
-        payload = {
-            "type": "firebase_alert",
-            "message": report,
-            "bpm": bpm,
-            "timestamp": datetime.now().isoformat()
-        }
-        manager.broadcast_from_thread(json.dumps(payload))
 
 state = State()
 obs.instrument_audit(state.audit_logger)  # --- A12 --- counts audit append failures for /metrics and /ready
@@ -446,7 +433,6 @@ def _publish_live_refusal(elig: "eligibility.Eligibility", pid: str) -> None:
 def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> dict:
     res = _finalise(input_guard.safe_analyze_strip(strip, fs, leads_off=leads_off,
                                          mains_hz=float(state.filter_config.get("mains_hz", 50))))
-    eligibility.apply_paced_advisory(res, strip, fs, state.audit_logger)  # A09: off unless PULSEAI_PACED_ADVISORY=1
     if res["category"] == "POSSIBLE_AF":
         res["fhir_report"] = generate_fhir_diagnostic_report(
             patient_id=pid,
@@ -710,14 +696,26 @@ async def get_latest_diagnostic(x_api_key: Optional[str] = Header(default=None, 
         return {"status": "monitoring", "last_prediction": state.latest_prediction}
     return {"status": "No data yet — waiting for ECG stream."}
 
+def _predict_consent(consent_id) -> Optional[str]:
+    """Pseudonymous reference of the consent that covers this strip; 403 when there has to be one and is not."""
+    try:
+        return privacy_service.verify_screening_consent(consent_id)
+    except privacy.PrivacyError as exc:
+        state.audit_logger.append("analysis_refused", {"reason": exc.code, "code": exc.code, "path": "predict"})
+        raise HTTPException(status_code=exc.status, detail=exc.code)
+
+
 @app.post("/api/predict")
 async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
-    """Analyse one strip: {"ecg_window": [...raw samples...], "fs": 500, "leads_off": false}.
+    """Analyse one strip: {"ecg_window": [...raw samples...], "fs": 500, "leads_off": false, "consent_id": "c_..."}.
 
     The strip must be at least rhythm.MIN_STRIP_S seconds long; shorter input is
-    returned as POOR_RECORDING rather than guessed at.
+    returned as POOR_RECORDING rather than guessed at. `consent_id` is required in production and
+    follows the same rule as a patient session (403 consent_required).
     """
     _enforce_api_key(x_api_key)
+    consent_id = payload.get("consent_id") if isinstance(payload, dict) else None
+    subject_ref = _predict_consent(consent_id)  # before any sample is read
     ecg_window = payload.get("ecg_window") if isinstance(payload, dict) else None
     if not isinstance(ecg_window, list) or len(ecg_window) < 10:
         raise HTTPException(status_code=400, detail="'ecg_window' must be a list of at least 10 samples.")
@@ -744,12 +742,16 @@ async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(de
         raise HTTPException(status_code=503, detail="analysis_busy", headers={"Retry-After": str(exc.retry_after_s)})
     except AnalysisTimeout as exc:
         raise HTTPException(status_code=503, detail="analysis_timeout", headers={"Retry-After": str(exc.retry_after_s)})
+    if subject_ref is not None:
+        _predict_consent(consent_id)  # withdrawn or erased while the strip was being analysed: drop the result
     eligibility.annotate_result(result, elig)  # A09
     state.audit_logger.append("api_predict_call", {
         "patient_ref": pseudonymous_id(pid),
         "category": result["category"],
         "reason": result.get("reason"),
         "algorithm": result["algorithm"],
+        "consent_verified": subject_ref is not None,
+        **({"subject_ref": subject_ref} if subject_ref else {}),
     })
     return result
 

@@ -80,6 +80,12 @@ describe('consent and patient calls (C3)', () => {
     expect(calls[0].json).toEqual({ notice_version: '1', purposes: ['screening'], accepted: true });
   });
 
+  it('adds only the optional purposes it is given', async () => {
+    const { client, calls } = make({ 'POST /api/consent': { body: { consent_id: 'c1', notice_version: '2' } } });
+    await client.createConsent('2', ['research_study']);
+    expect(calls[0].json).toEqual({ notice_version: '2', purposes: ['screening', 'research_study'], accepted: true });
+  });
+
   it('withdraws with DELETE /api/consent/{id}', async () => {
     const { client, calls } = make({ 'DELETE /api/consent/c%2F1': { status: 200, body: {} } });
     await client.withdrawConsent('c/1');
@@ -120,8 +126,15 @@ describe('refusalFrom (422 not_analysed)', () => {
 
 describe('normaliseNotice', () => {
   it('accepts text/version spellings and splits paragraphs', () => {
-    expect(normaliseNotice({ notice_version: '1', text: 'A\n\nB' })).toEqual({ version: '1', paragraphs: ['A', 'B'] });
-    expect(normaliseNotice({ version: 2, notice: ['A', 'B'] })).toEqual({ version: '2', paragraphs: ['A', 'B'] });
+    expect(normaliseNotice({ notice_version: '1', text: 'A\n\nB' })).toEqual({ version: '1', paragraphs: ['A', 'B'], optionalPurposes: [] });
+    expect(normaliseNotice({ version: 2, notice: ['A', 'B'] })).toEqual({ version: '2', paragraphs: ['A', 'B'], optionalPurposes: [] });
+  });
+  it('keeps only well-formed optional purposes', () => {
+    const purposes = [
+      { id: 'screening', required: true, description: 'S' }, { id: 'research_study', required: false, description: 'R' },
+      { id: 'x', description: 'no required flag' }, null, 'y',
+    ];
+    expect(normaliseNotice({ version: '2', text: 'A', purposes }).optionalPurposes).toEqual([{ id: 'research_study', description: 'R' }]);
   });
   it('refuses a notice with no text or no version (consent must not be recorded against nothing)', () => {
     expect(() => normaliseNotice({ version: '1' })).toThrow(ApiError);

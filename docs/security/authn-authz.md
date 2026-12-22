@@ -49,6 +49,9 @@ workstreams; they have levels here so they are protected as soon as they exist.
   consume it. Follows authentication by default (`PULSEAI_RATE_LIMIT=auto`).
 - **Body cap**: default 2 MiB (`PULSEAI_MAX_BODY_BYTES`), 8 KiB on `/api/auth/*`; enforced on declared
   `Content-Length` and on chunked bodies while reading -> 413 (400 for a malformed length).
+- **Consent** on `/api/predict`: production needs a `consent_id` from `POST /api/consent`; without a valid one the call is refused (403
+  `consent_required`) before the strip is read. If the consent is withdrawn during analysis the result is dropped. Development accepts
+  calls without a consent id (synthetic and public strips only) but refuses a bad one.
 - **Input bounds** on `/api/predict`: at most `PULSEAI_MAX_PREDICT_SAMPLES` (default 240000), `fs` 100-2000 Hz, at most
   120 s of signal.
 - **Response headers**: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`;

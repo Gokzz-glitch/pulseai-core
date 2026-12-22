@@ -156,7 +156,7 @@ def build_blocks() -> dict[str, str]:
     ci_only = [(n, ci[n]) for n in sorted(ci) if n not in rt and n not in notes["python_ci"]]
     blocks["python-ci"] = ci_detail + "\n" + table_rows(ci_only, facts, snap)
 
-    for key in ("frontend", "frontend_runtime"):
+    for key in ("frontend",):
         rows = facts_doc["npm"][key]
         blocks[f"npm-{key.replace('_', '-')}"] = npm_table(rows, snap)
     return blocks

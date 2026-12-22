@@ -48,7 +48,7 @@ DEFAULT_SEED = 20261221
 FS_VALID = (125, 250, 360, 500, 1000)
 FORBIDDEN = re.compile(r"ventric|\bVT\b|\bVF\b|flutter|heart block|STEMI|infarct|myocard|asystol|brady|tachy", re.I)
 GUARD_REASONS = {"invalid_sampling_rate", "invalid_mains_setting", "input_not_a_1d_numeric_sequence",
-                 "strip_too_long", "amplitude_out_of_range"}
+                 "strip_too_long", "amplitude_out_of_range", "pacing_like_spikes"}
 RESULT_KEYS = {"category", "classification", "reason", "is_arrhythmia", "requires_clinician_review",
                "strip_seconds", "algorithm", "confidence", "confidence_source", "confidence_calibrated",
                "heart_rate_bpm", "quality", "rr_features", "af_score", "r_peaks"}

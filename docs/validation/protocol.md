@@ -70,7 +70,7 @@ to participant data; see section 11.
 | S6 | Subgroups | age band, sex, skin tone, motion, site, reader-graded strip quality |
 | S7 | Attempts to a classified result | up to three attempts allowed; attempt 1 is analysed, the rest are usability data |
 | S8 | Reader-graded quality vs `POOR_RECORDING` | cross-tabulation |
-| E1 | Paced-rhythm advisory (exploratory) | `paced_advisory.flag` (needs `PULSEAI_PACED_ADVISORY=1`) against reference `PACED_RHYTHM`; descriptive, no inference |
+| E1 | Pacemaker-like spike filter (exploratory) | `POOR_RECORDING` with reason `pacing_like_spikes` against reference `PACED_RHYTHM`; descriptive, no inference |
 
 **Pre-registered targets (proposed, owner and clinical lead to confirm [FILL]).** P1 and P2 each succeed when the exact
 one-sided 97.5% lower confidence bound (the lower end of the two-sided 95% Clopper-Pearson interval) is at or above 0.80 for
@@ -141,7 +141,7 @@ pacemakers are deliberately not recruited. **This study therefore cannot measure
 | G3 | **Hardware isolation review** by a qualified biomedical engineer: wiring, battery-only operation, no wired connection to mains equipment, signed and dated (GAP-01, HAZ-012) | not started |
 | G4 | Bench run against an ECG simulator with the existing harness, `python scripts/reference_validation.py device.csv reference.csv` | not started |
 | G5 | Algorithm freeze: `rhythm_params.json` and `rhythm.py` hashes recorded in a pre-registration file (section 10) | not started |
-| G6 | Research purpose added to consent and notice (section 9) | **needs a code change**, not made here |
+| G6 | Research purpose added to consent and notice (section 9) | software side done 2026-12-22 (`research_study`, off until `PULSEAI_RESEARCH_STUDY` names the approved study); the committee's own information sheet and consent form are **not started** |
 | G7 | Consent form translated into local languages and back-translated; operator training record | not started |
 | G8 | Insurance and compensation arrangements as the committee requires | not started |
 
@@ -202,10 +202,13 @@ any shortfall are reported. Subgroup counts will be small: subgroups are descrip
   (`DELETE /api/consent/{id}`) and erasure (`POST /api/privacy/erase`) clear session data; the session lives in memory for at most
   24 h; the audit chain stores coded references only ([dpdp-mapping.md](../privacy/dpdp-mapping.md),
   [retention-policy.md](../privacy/retention-policy.md)).
-- **Gap this study exposes:** the closed purposes list has **no research purpose**, and the notice says ECG data are kept in
-  memory only. Saving raw ECG, 12-lead images and reader labels for a study is therefore **not covered** by the current notice
-  or ledger. Before G6: a study-specific information sheet and consent form approved by the committee, plus a code and notice change
-  adding a `research_study` purpose (a change for the privacy owner; not made here). `cloud_summary` stays off: no Firebase,
+- **Research purpose (added 2026-12-22):** when the operator sets `PULSEAI_RESEARCH_STUDY` to the name and approval reference of
+  the study, the notice names it and offers a separate, unticked `research_study` choice; the ledger stores the choice and the study
+  name. Without the setting no research choice exists. `GET /api/consent/{id}` returns `research_use_allowed`: study staff check it
+  before saving any ECG and again before analysis. It turns false on withdrawal, erasure, or a change of study. **PULSEAI itself saves
+  no ECG and does not enforce what staff do with a capture.** The tick does not replace the study-specific information sheet and
+  consent form approved by the committee, which are still needed for G6 and also cover the 12-lead images and reader labels.
+  `cloud_summary` stays off: no Firebase,
   no cloud, no cross-border transfer in this study.
 - **Identity:** a master key linking study id to name, contact and hospital number stays at the site in a locked, access-controlled
   store; analysts see only study ids. Participants may withdraw at any time; what happens to data already collected is for the

@@ -35,7 +35,7 @@ def make(tmp_path, clock=None, **kw):
 
 
 def consent(svc, purposes=("screening",)):
-    return svc.grant_consent({"notice_version": "1", "purposes": list(purposes), "accepted": True})["consent_id"]
+    return svc.grant_consent({"notice_version": privacy.NOTICE_VERSION, "purposes": list(purposes), "accepted": True})["consent_id"]
 
 
 def ledger_rows(svc):
@@ -45,14 +45,14 @@ def ledger_rows(svc):
 # --- notice -------------------------------------------------------------------------------
 
 def test_notice_doc_matches_the_text_the_api_serves():
-    # docs/privacy/notice-v1.md is the default rendering; the Docker image has no docs/, so the
+    # docs/privacy/notice-v2.md is the default rendering; the Docker image has no docs/, so the
     # text lives in backend/privacy.py and this test keeps the two from drifting.
-    assert (ROOT / "docs/privacy/notice-v1.md").read_text(encoding="utf-8") == privacy.render_notice()
+    assert (ROOT / "docs/privacy/notice-v2.md").read_text(encoding="utf-8") == privacy.render_notice()
 
 
 def test_notice_names_version_purposes_retention_and_its_own_status(tmp_path):
     n = make(tmp_path).notice()
-    assert n["version"] == "1" and n["language"] == "en"
+    assert n["version"] == "2" and n["language"] == "en"
     assert {p["id"] for p in n["purposes"]} == {"screening", "cloud_summary"}
     assert n["retention"] == {"session_seconds": 86400, "consent_ledger_days": 365, "audit_min_days": 180}
     assert n["reviewed_by_lawyer"] is False
@@ -100,15 +100,15 @@ def test_ledger_is_a_different_file_from_the_audit_chain(tmp_path):
 
 
 @pytest.mark.parametrize("body,code", [
-    ({"notice_version": "1", "purposes": ["screening"], "accepted": False}, "consent_not_accepted"),
-    ({"notice_version": "1", "purposes": ["screening"]}, "consent_not_accepted"),
-    ({"notice_version": "1", "purposes": ["screening"], "accepted": "yes"}, "consent_not_accepted"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening"], "accepted": False}, "consent_not_accepted"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening"]}, "consent_not_accepted"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening"], "accepted": "yes"}, "consent_not_accepted"),
     ({"notice_version": "0", "purposes": ["screening"], "accepted": True}, "notice_version_mismatch"),
-    ({"notice_version": "1", "purposes": [], "accepted": True}, "invalid_purposes"),
-    ({"notice_version": "1", "purposes": ["cloud_summary"], "accepted": True}, "invalid_purposes"),
-    ({"notice_version": "1", "purposes": ["screening", "ads"], "accepted": True}, "invalid_purposes"),
-    ({"notice_version": "1", "purposes": ["screening", "screening"], "accepted": True}, "invalid_purposes"),
-    ({"notice_version": "1", "purposes": ["screening"], "accepted": True, "name": "Asha Verma"}, "unsupported_fields"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": [], "accepted": True}, "invalid_purposes"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": ["cloud_summary"], "accepted": True}, "invalid_purposes"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening", "ads"], "accepted": True}, "invalid_purposes"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening", "screening"], "accepted": True}, "invalid_purposes"),
+    ({"notice_version": privacy.NOTICE_VERSION, "purposes": ["screening"], "accepted": True, "name": "Asha Verma"}, "unsupported_fields"),
     (["not", "an", "object"], "invalid_request"),
 ])
 def test_bad_consent_bodies_record_nothing(tmp_path, body, code):
@@ -372,3 +372,83 @@ def test_firebase_acknowledgement_warning(tmp_path, monkeypatch):
     assert any("PULSEAI_FIREBASE_CONSENT_OK" in w for w in svc.startup_warnings())
     monkeypatch.setenv("PULSEAI_FIREBASE_CONSENT_OK", "1")
     assert not any("PULSEAI_FIREBASE_CONSENT_OK" in w for w in svc.startup_warnings())
+
+
+# --- research purpose (GAP-08, validation protocol gate G6) ----------------------------------
+
+STUDY = "AF spot-check pilot, IEC ref 12/2027"
+BOTH = ("screening", "research_study")
+
+
+def test_research_is_not_offered_unless_a_study_is_configured(tmp_path):
+    svc = make(tmp_path)
+    assert "research_study" not in {p["id"] for p in svc.notice()["purposes"]}
+    assert "No copy of your ECG is kept for research." in svc.notice()["text"]
+    with pytest.raises(PrivacyError) as err:
+        consent(svc, BOTH)
+    assert err.value.code == "invalid_purposes"
+
+
+def test_configured_study_is_named_as_a_separate_optional_choice(tmp_path):
+    svc = make(tmp_path, research_study=STUDY)
+    notice = svc.notice()
+    offer = next(p for p in notice["purposes"] if p["id"] == "research_study")
+    assert offer["required"] is False and STUDY in offer["description"]
+    assert "does not replace the study's own consent form" in offer["description"]
+    assert f"3. Research study (optional): {offer['description']}" in notice["text"]
+    assert "No copy of your ECG is kept for research." not in notice["text"]
+    assert notice["sha256"] != make(tmp_path).notice()["sha256"]
+    assert any("PULSEAI_RESEARCH_STUDY" in w for w in svc.startup_warnings())
+
+
+def test_research_use_needs_its_own_tick_and_stops_on_withdrawal(tmp_path):
+    svc = make(tmp_path, research_study=STUDY)
+    screening_only, both = consent(svc), consent(svc, BOTH)
+    assert svc.research_use_allowed(screening_only) is False
+    assert svc.research_use_allowed(both) is True
+    assert svc.consent_view(both)["research_study"] == STUDY
+    svc.withdraw_consent(both)
+    assert svc.research_use_allowed(both) is False
+    assert svc.consent_view(both)["status"] == "withdrawn"
+    for bad in (None, 7, "", "c_unknown"):
+        assert svc.research_use_allowed(bad) is False
+
+
+def test_research_consent_survives_a_restart_and_is_bound_to_its_study(tmp_path):
+    cid = consent(make(tmp_path, research_study=STUDY), BOTH)
+    assert make(tmp_path, research_study=STUDY).research_use_allowed(cid) is True
+    assert make(tmp_path, research_study="Another study").research_use_allowed(cid) is False
+    assert make(tmp_path).research_use_allowed(cid) is False
+
+
+def test_research_consent_record_is_not_purged_while_it_is_active(tmp_path):
+    clock = Clock()
+    svc = make(tmp_path, clock=clock, research_study=STUDY)
+    screening_only, both = consent(svc), consent(svc, BOTH)
+    clock.t += 400 * 86400
+    svc.purge_ledger()
+    assert svc.research_use_allowed(both) is True
+    with pytest.raises(PrivacyError):
+        svc.consent_view(screening_only)
+    svc.withdraw_consent(both)
+    clock.t += 366 * 86400
+    svc.purge_ledger()
+    assert ledger_rows(svc) == []
+
+
+def test_research_consent_does_not_extend_the_right_to_screen(tmp_path):
+    clock = Clock()
+    svc = make(tmp_path, clock=clock, research_study=STUDY)
+    cid = consent(svc, BOTH)
+    clock.t += svc.session_ttl_s + 1
+    with pytest.raises(PrivacyError) as err:
+        svc.verify_screening_consent(cid)
+    assert err.value.code == "consent_required"
+
+
+def test_study_name_comes_from_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("PULSEAI_CONSENT_LEDGER_PATH", str(tmp_path / "l.jsonl"))
+    monkeypatch.setenv("PULSEAI_RESEARCH_STUDY", f"  {STUDY} ")
+    assert PrivacyService.from_env().research_study == STUDY
+    monkeypatch.setenv("PULSEAI_RESEARCH_STUDY", " ")
+    assert PrivacyService.from_env().research_study is None

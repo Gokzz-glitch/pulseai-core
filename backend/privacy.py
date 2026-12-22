@@ -10,6 +10,8 @@ What this module does
       label) that ends on withdrawal, erasure, replacement or after a TTL.
     * Erases on request: session data is dropped, a tombstone goes to the ledger and the audit
       chain. The audit chain itself is never edited and never contains identifiers.
+    * Offers a separate `research_study` choice when the operator names an approved study
+      (`PULSEAI_RESEARCH_STUDY`). It records the choice; it does not store or export any ECG.
     * Gates optional cloud publication on an active consent that includes the `cloud_summary`
       purpose AND an explicit operator acknowledgement (`PULSEAI_FIREBASE_CONSENT_OK`).
 
@@ -39,7 +41,7 @@ from audit_log import pseudonymous_id  # type: ignore
 
 logger = logging.getLogger("pulseai.privacy")
 
-NOTICE_VERSION = "1"
+NOTICE_VERSION = "2"
 DEFAULT_LEDGER_PATH = "consent/pulseai_consent_ledger.jsonl"
 DEFAULT_SESSION_TTL_SECONDS = 24 * 3600
 MIN_SESSION_TTL_SECONDS = 60
@@ -60,6 +62,11 @@ PURPOSES: Dict[str, Dict[str, Any]] = {
                         "to a cloud service whose servers may be outside India."),
     },
 }
+# Offered only when the operator names an approved study (PULSEAI_RESEARCH_STUDY). PULSEAI itself stores no
+# ECG for research: this records the person's separate choice so that study staff can check it.
+RESEARCH_PURPOSE = "research_study"
+RESEARCH_DESCRIPTION = ("Let the study team keep a coded copy of my ECG recording and its result for this study: {study}. "
+                        "This does not replace the study's own consent form.")
 
 PATIENT_KEYS = {"consent_id", "age_years", "implanted_device", "label"}
 CONSENT_KEYS = {"notice_version", "purposes", "accepted"}
@@ -69,8 +76,8 @@ _LABEL_RE = re.compile(r"^[A-Za-z0-9 _-]{1,24}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _NOT_SET = "[not set: the deployer must set this before real use]"
 
-NOTICE_TEMPLATE_V1 = """\
-# PULSEAI heart-rhythm check: privacy notice (version 1)
+NOTICE_TEMPLATE = """\
+# PULSEAI heart-rhythm check: privacy notice (version 2)
 
 Please read this before you agree. It is written in plain English. If you want it in another language, ask the person running the check.
 
@@ -100,6 +107,7 @@ We do not ask for your name, phone number, address or ID number. Please do not a
 
 - Your ECG and details stay in the memory of the computer that runs PULSEAI. PULSEAI does not send the ECG over the internet.
 - Only if you tick "cloud summary" below, and the operator has switched this on, PULSEAI sends a short summary to a cloud service (Google Firebase): a coded reference that is not your name, the result category, your heart rate and the time. The servers may be outside India. If you do not tick it, nothing is sent.
+- {research_where}
 - We do not sell your data and we do not use it for advertising.
 
 ## How long we keep it
@@ -107,7 +115,7 @@ We do not ask for your name, phone number, address or ID number. Please do not a
 - Your ECG, age, device answer and label are kept in memory only. They are deleted when your session ends, or after {session_ttl} at the latest.
 - A record of what you agreed to (a random code, the date, the choices you ticked and a fingerprint of this notice) is kept for {ledger_days} days after your agreement ends. It holds no name and no age.
 - A log of system events is kept for at least {audit_days} days. It holds only coded references: no names, no ages, no ECG.
-
+{research_retention}
 ## Your choices
 
 - You may say no. If you do, the check is not run.
@@ -119,7 +127,7 @@ We do not ask for your name, phone number, address or ID number. Please do not a
 
 1. Screening (needed for the check): {screening}
 2. Cloud summary (optional): {cloud_summary}
-
+{research_ask}
 Status of this text: a draft for a research prototype. It has not been reviewed by a lawyer.
 """
 
@@ -139,10 +147,22 @@ def _clean_text(value: Optional[str], limit: int = 200) -> Optional[str]:
     return cleaned or None
 
 
+_NO_RESEARCH = "No copy of your ECG is kept for research."
+_RESEARCH_WHERE = ('Only if you tick "research study" below, the study team keeps a copy of your ECG recording and its '
+                   "result, under a code and not your name, for the study named there. If you do not tick it, no copy is "
+                   "kept for research and the check is exactly the same.")
+_RESEARCH_RETENTION = ("- If you ticked \"research study\", the study's own information sheet says who holds the copy, for how "
+                       "long, and what happens to it if you withdraw. The record of that choice is kept until you withdraw, "
+                       "and then for {ledger_days} days.\n")
+
+
 def render_notice(fiduciary: Optional[str] = None, grievance: Optional[str] = None,
                   session_ttl_s: float = DEFAULT_SESSION_TTL_SECONDS,
-                  ledger_days: int = DEFAULT_LEDGER_RETENTION_DAYS) -> str:
-    return NOTICE_TEMPLATE_V1.format(
+                  ledger_days: int = DEFAULT_LEDGER_RETENTION_DAYS,
+                  research_study: Optional[str] = None) -> str:
+    study = _clean_text(research_study)
+    research = RESEARCH_DESCRIPTION.format(study=study) if study else ""
+    return NOTICE_TEMPLATE.format(
         fiduciary=_clean_text(fiduciary) or _NOT_SET,
         grievance=_clean_text(grievance) or _NOT_SET,
         session_ttl=_human_duration(session_ttl_s),
@@ -150,6 +170,9 @@ def render_notice(fiduciary: Optional[str] = None, grievance: Optional[str] = No
         audit_days=AUDIT_MIN_RETENTION_DAYS,
         screening=PURPOSES["screening"]["description"],
         cloud_summary=PURPOSES["cloud_summary"]["description"],
+        research_where=_RESEARCH_WHERE if study else _NO_RESEARCH,
+        research_retention=_RESEARCH_RETENTION.format(ledger_days=ledger_days) if study else "",
+        research_ask=f"3. Research study (optional): {research}\n" if study else "",
     )
 
 
@@ -240,6 +263,7 @@ class ConsentRecord:
     granted_ts: float
     status: str = "active"          # active | withdrawn | erased
     ended_ts: Optional[float] = None
+    research_study: Optional[str] = None   # the study named in the notice, when that purpose was chosen
 
 
 class ConsentLedger:
@@ -335,6 +359,7 @@ class PrivacyService:
         ledger_retention_days: int = DEFAULT_LEDGER_RETENTION_DAYS,
         fiduciary_name: Optional[str] = None,
         grievance_contact: Optional[str] = None,
+        research_study: Optional[str] = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.ledger = ConsentLedger(ledger_path)
@@ -346,6 +371,7 @@ class PrivacyService:
         self.ledger_retention_days = int(ledger_retention_days)
         self.fiduciary_name = _clean_text(fiduciary_name)
         self.grievance_contact = _clean_text(grievance_contact)
+        self.research_study = _clean_text(research_study)
         self.clock = clock
         self._lock = threading.RLock()
         self._consents: Dict[str, ConsentRecord] = {}
@@ -367,6 +393,7 @@ class PrivacyService:
                                                   DEFAULT_LEDGER_RETENTION_DAYS, 1, 3650)),
             fiduciary_name=os.getenv("PULSEAI_FIDUCIARY_NAME"),
             grievance_contact=os.getenv("PULSEAI_GRIEVANCE_CONTACT"),
+            research_study=os.getenv("PULSEAI_RESEARCH_STUDY"),
             **kwargs,
         )
 
@@ -383,7 +410,8 @@ class PrivacyService:
                         notice_version=str(row["notice_version"]),
                         notice_sha256=str(row.get("notice_sha256", "")),
                         purposes=[str(p) for p in row.get("purposes", [])],
-                        granted_ts=_from_iso(str(row["ts"])))
+                        granted_ts=_from_iso(str(row["ts"])),
+                        research_study=_clean_text(row.get("research_study")))
                 elif event in ("consent_withdrawn", "session_data_erased"):
                     rec = self._consents.get(cid)
                     if rec is None:
@@ -417,16 +445,24 @@ class PrivacyService:
     def notice_complete(self) -> bool:
         return bool(self.fiduciary_name and self.grievance_contact)
 
+    def purposes(self) -> Dict[str, Dict[str, Any]]:
+        """The purposes on offer now. `research_study` exists only while a study is configured."""
+        offered = dict(PURPOSES)
+        if self.research_study:
+            offered[RESEARCH_PURPOSE] = {"required": False,
+                                         "description": RESEARCH_DESCRIPTION.format(study=self.research_study)}
+        return offered
+
     def notice(self) -> Dict[str, Any]:
         text = render_notice(self.fiduciary_name, self.grievance_contact,
-                             self.session_ttl_s, self.ledger_retention_days)
+                             self.session_ttl_s, self.ledger_retention_days, self.research_study)
         return {
             "version": NOTICE_VERSION,
             "language": "en",
             "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             "text": text,
             "purposes": [{"id": k, "required": v["required"], "description": v["description"]}
-                         for k, v in PURPOSES.items()],
+                         for k, v in self.purposes().items()],
             "retention": {
                 "session_seconds": int(self.session_ttl_s),
                 "consent_ledger_days": self.ledger_retention_days,
@@ -462,10 +498,11 @@ class PrivacyService:
             raise PrivacyError(422, "notice_version_mismatch",
                                f"The current notice version is {NOTICE_VERSION}; fetch GET /api/privacy/notice.")
         purposes = body.get("purposes")
+        offered = self.purposes()
         if (not isinstance(purposes, list) or not purposes
                 or any(not isinstance(p, str) for p in purposes)
                 or len(set(purposes)) != len(purposes)
-                or any(p not in PURPOSES for p in purposes)
+                or any(p not in offered for p in purposes)
                 or "screening" not in purposes):
             raise PrivacyError(422, "invalid_purposes",
                                "purposes must be a list of known purposes and include 'screening'.")
@@ -477,12 +514,13 @@ class PrivacyService:
         subject_ref = pseudonymous_id(consent_id)
         now = self.clock()
         chosen = sorted(purposes)
+        study = self.research_study if RESEARCH_PURPOSE in chosen else None
         with self._lock:
             self._append({"event": "consent_granted", "consent_id": consent_id, "subject_ref": subject_ref,
                           "notice_version": NOTICE_VERSION, "notice_sha256": notice["sha256"],
-                          "purposes": chosen})
+                          "purposes": chosen, **({"research_study": study} if study else {})})
             self._consents[consent_id] = ConsentRecord(consent_id, subject_ref, NOTICE_VERSION,
-                                                       notice["sha256"], chosen, now)
+                                                       notice["sha256"], chosen, now, research_study=study)
         self._audit("consent_granted", {"subject_ref": subject_ref, "notice_version": NOTICE_VERSION,
                                         "purposes": chosen})
         logger.info("consent granted subject_ref=%s purposes=%s", subject_ref, ",".join(chosen))
@@ -493,6 +531,39 @@ class PrivacyService:
         if rec is None:
             raise PrivacyError(404, "consent_not_found")
         return rec
+
+    def verify_screening_consent(self, consent_id: Any) -> Optional[str]:
+        """The one consent rule for analysing a person's ECG (sessions and POST /api/predict).
+
+        Returns the pseudonymous subject reference of a valid consent. Without a consent id it returns None
+        outside production and refuses in production. A bad, stale, withdrawn or erased id is refused everywhere.
+        """
+        now = self.clock()
+        with self._lock:
+            if consent_id is None and not self.is_production():
+                return None
+            rec = (self._consents.get(consent_id)
+                   if isinstance(consent_id, str) and _ID_RE.match(consent_id) else None)
+            if rec is None or not self._valid(rec, now) or "screening" not in rec.purposes:
+                raise PrivacyError(403, "consent_required")
+            return rec.subject_ref
+
+    def research_use_allowed(self, consent_id: Any) -> bool:
+        """True only for an active consent that includes `research_study` for the study configured now."""
+        with self._lock:
+            rec = self._consents.get(consent_id) if isinstance(consent_id, str) else None
+            return bool(rec is not None and rec.status == "active" and RESEARCH_PURPOSE in rec.purposes
+                        and self.research_study and rec.research_study == self.research_study)
+
+    def consent_view(self, consent_id: Any) -> Dict[str, Any]:
+        """What the ledger says about one consent. No person details: it holds none."""
+        with self._lock:
+            rec = self._get_consent(consent_id)
+            return {"consent_id": rec.consent_id, "status": rec.status, "purposes": list(rec.purposes),
+                    "notice_version": rec.notice_version, "granted_utc": _iso(rec.granted_ts),
+                    "ended_utc": _iso(rec.ended_ts) if rec.ended_ts is not None else None,
+                    "research_study": rec.research_study,
+                    "research_use_allowed": self.research_use_allowed(consent_id)}
 
     def withdraw_consent(self, consent_id: Any) -> Dict[str, Any]:
         with self._lock:
@@ -538,14 +609,7 @@ class PrivacyService:
         consent_id = parsed["consent_id"]
         now = self.clock()
         with self._lock:
-            verified = False
-            if consent_id is not None:
-                rec = self._consents.get(consent_id) if _ID_RE.match(consent_id) else None
-                if rec is None or not self._valid(rec, now) or "screening" not in rec.purposes:
-                    raise PrivacyError(403, "consent_required")
-                verified = True
-            elif self.is_production():
-                raise PrivacyError(403, "consent_required")
+            verified = self.verify_screening_consent(consent_id) is not None
             if self._session is not None:
                 self._end_session_locked("replaced")
             sess = PatientSession(
@@ -658,12 +722,21 @@ class PrivacyService:
 
     # ---- retention -----------------------------------------------------------------------
     def purge_ledger(self) -> int:
-        """Drop ledger rows of consents that ended (or went stale) more than the retention ago."""
+        """Drop ledger rows of consents that ended (or went stale) more than the retention ago.
+
+        A screening consent goes stale after one session TTL. A research consent does not: study data outlives
+        the session, so its record stays until withdrawal or erasure, and then for the retention period.
+        """
         now = self.clock()
         cutoff = now - self.ledger_retention_days * 86400
+
+        def ended(rec: ConsentRecord) -> float:
+            if rec.ended_ts is not None:
+                return rec.ended_ts
+            return float("inf") if RESEARCH_PURPOSE in rec.purposes else rec.granted_ts + self.session_ttl_s
+
         with self._lock:
-            old = {cid for cid, rec in self._consents.items()
-                   if (rec.ended_ts if rec.ended_ts is not None else rec.granted_ts + self.session_ttl_s) < cutoff}
+            old = {cid for cid, rec in self._consents.items() if ended(rec) < cutoff}
             removed = self.ledger.rewrite(lambda row: str(row.get("consent_id")) not in old) if old else 0
             for cid in old:
                 self._consents.pop(cid, None)
@@ -717,6 +790,9 @@ class PrivacyService:
         if (os.getenv("FIREBASE_KEY_PATH", "").strip() and os.getenv("FIREBASE_DB_URL", "").strip()
                 and not _truthy(os.getenv("PULSEAI_FIREBASE_CONSENT_OK"))):
             out.append("Firebase is configured but PULSEAI_FIREBASE_CONSENT_OK is not 1: no summaries will be published")
+        if self.research_study:
+            out.append("PULSEAI_RESEARCH_STUDY is set: the notice offers a research_study choice. Set it only for a study "
+                       "an ethics committee has approved")
         return out
 
 
@@ -747,6 +823,13 @@ def make_router(get_service: Callable[[], PrivacyService], operator_guard: Calla
     async def create_consent(payload: dict) -> Any:
         try:
             return get_service().grant_consent(payload)
+        except PrivacyError as exc:
+            return refuse(exc)
+
+    @router.get("/api/consent/{consent_id}", dependencies=[Depends(operator_guard)])
+    async def consent_status(consent_id: str) -> Any:
+        try:
+            return get_service().consent_view(consent_id)
         except PrivacyError as exc:
             return refuse(exc)
 

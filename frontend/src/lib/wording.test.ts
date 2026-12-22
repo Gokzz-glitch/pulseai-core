@@ -5,7 +5,7 @@ import { checkLabel, checkSubject } from './eligibility';
 import { agoText } from './time';
 import {
   BATTERY_WARNING, CATEGORY_TEXT, NOT_CLEARANCE_NOTE, REFUSAL_COPY, SAFETY_BANNER, SCORE_NOTE, TWELVE_LEAD_NOTE,
-  categoryText, categoryTone, resultAnnouncement,
+  categoryText, categoryTone, reasonText, resultAnnouncement,
 } from './wording';
 
 const sources = import.meta.glob<string>(['../**/*.ts', '../**/*.tsx', '!../**/*.test.*', '!../test/**'], { query: '?raw', import: 'default', eager: true });
@@ -170,5 +170,17 @@ describe('UI eligibility pre-check (mirrors CONTRACTS C3)', () => {
     expect(checkLabel('x'.repeat(24))).toBeNull();
     expect(checkLabel('x'.repeat(25))).toMatch(/at most 24/);
     expect(checkLabel("Jane O'Brien")).toMatch(/letters, digits/);
+  });
+});
+
+describe('reason text', () => {
+  it('explains a pacemaker-like spike pattern without claiming to have found a pacemaker', () => {
+    const text = reasonText('pacing_like_spikes');
+    expect(text).toMatch(/Ask again about an implanted device/);
+    expect(text).not.toMatch(/detected|has a pacemaker/i);
+  });
+  it('shows other reason codes in plain words and nothing for a missing one', () => {
+    expect(reasonText('strip_too_short')).toBe('strip too short');
+    expect(reasonText(undefined)).toBe('');
   });
 });

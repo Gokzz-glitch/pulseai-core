@@ -56,7 +56,13 @@ export function categoryTone(c: unknown): Tone {
   return 'none';
 }
 
+const REASON_TEXT: Record<string, string> = {
+  // backend/spike_filter.py: a pattern check on the signal, not a pacemaker detector.
+  pacing_like_spikes: 'Regular sharp spikes in the signal, as a pacemaker can cause. Ask again about an implanted device and check the electrodes.',
+};
+
 export function reasonText(reason: unknown): string {
+  if (typeof reason === 'string' && reason in REASON_TEXT) return REASON_TEXT[reason];
   return typeof reason === 'string' && reason ? reason.replace(/_/g, ' ') : '';
 }
 

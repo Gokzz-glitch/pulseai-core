@@ -1,4 +1,4 @@
-"""Population eligibility gate and an optional, unvalidated paced-rhythm advisory (GAP-14).
+"""Population eligibility gate (GAP-14).
 
 PULSEAI was only evaluated on adult single-lead recordings. Children, people with an
 implanted pacemaker or defibrillator, and people whose status is unknown are outside
@@ -11,19 +11,16 @@ What it can and cannot do (docs/regulatory/eligibility.md):
     defence behind the operator's screening, not a detector of pacemakers.
   * Refusal is not a rhythm result: no `category` key, no FHIR report.
 
-Pure functions, stdlib + numpy only, no I/O except the optional audit-log append.
+Pure functions, stdlib only, no I/O except the audit-log append.
 This file never touches rhythm.py or rhythm_params.json: the algorithm is frozen.
+The signal-side check for pacemaker-like spikes is backend/spike_filter.py.
 """
 from __future__ import annotations
 
 import math
-import os
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Sequence, Tuple
-
-import numpy as np
+from typing import Any, Dict, Optional, Tuple
 
 # --- the rules (CONTRACTS C3) -------------------------------------------------------
 MIN_AGE_YEARS = 18
@@ -226,133 +223,3 @@ class RefusalAudit:
 
     def allowed(self, path: str) -> None:
         self._last.pop(path, None)
-
-
-# --- optional advisory: narrow high-amplitude spikes -------------------------------------
-# UNVALIDATED. Written from the physics of pacing pulses (very short, fixed amplitude,
-# regular), not from recordings of paced patients: we have none. Off by default.
-PACED_ADVISORY_ENV = "PULSEAI_PACED_ADVISORY"
-PACED_FLAG = "possible_paced_rhythm"
-MIN_SPIKES = 6              # fewer narrow spikes than this in a strip are not a pattern
-MIN_RATIO_TO_QRS = 0.25     # spike "sharpness" must reach this fraction of the QRS scale
-MIN_RATIO_TO_NOISE = 12.0   # ... and this multiple of the robust noise scale
-MERGE_S = 0.02              # detections closer than this are one spike
-INTERVAL_RANGE_S = (0.3, 1.5)   # plausible pacing intervals (40-200 per min)
-REGULAR_FRACTION = 0.7      # share of intervals within +-15 % of the median interval
-REGULAR_TOL = 0.15
-AMPLITUDE_CV_MAX = 0.35     # pacing output is constant; random pops are not
-
-
-class _AdvisoryAudit:
-    """Rate limit for `paced_advisory_flagged` audit rows.
-
-    The live loop re-analyses every few seconds; a paced-looking strip would otherwise add
-    a row each time. The result itself always carries the flag; only the audit row is
-    limited to one per `min_interval_s`.
-    """
-
-    def __init__(self, min_interval_s: float = 60.0, clock=time.monotonic) -> None:
-        self.min_interval_s = min_interval_s
-        self._clock = clock
-        self._last: Optional[float] = None
-
-    def due(self) -> bool:
-        now = self._clock()
-        if self._last is not None and now - self._last < self.min_interval_s:
-            return False
-        self._last = now
-        return True
-
-    def reset(self) -> None:
-        self._last = None
-
-
-_advisory_audit = _AdvisoryAudit()
-
-
-def paced_advisory_enabled() -> bool:
-    return os.getenv(PACED_ADVISORY_ENV, "0").strip().lower() in ("1", "true", "yes")
-
-
-def _spike_positions(x: np.ndarray, fs: float) -> Tuple[np.ndarray, np.ndarray]:
-    """Indices and sharpness of samples that stick out of their two neighbours.
-
-    Sharpness is |x[i] - mean(x[i-1], x[i+1])|: about the full spike height for a spike
-    1-2 samples wide, about 0.04 of a QRS's height for a 20 ms QRS sampled at 500 Hz.
-    """
-    lap = np.abs(x[1:-1] - 0.5 * (x[:-2] + x[2:]))
-    centred = x - np.median(x)
-    qrs_scale = float(np.percentile(np.abs(centred), 99.5))
-    noise = 1.4826 * float(np.median(np.abs(lap - np.median(lap))))
-    threshold = max(MIN_RATIO_TO_QRS * qrs_scale, MIN_RATIO_TO_NOISE * noise)
-    if qrs_scale <= 0 or threshold <= 0:
-        return np.array([], dtype=int), np.array([], dtype=float)
-    idx = np.flatnonzero(lap >= threshold) + 1
-    if idx.size == 0:
-        return idx, np.array([], dtype=float)
-    merge = max(1, int(round(MERGE_S * fs)))
-    keep_idx, keep_val = [int(idx[0])], [float(lap[idx[0] - 1])]
-    for i in idx[1:]:
-        v = float(lap[i - 1])
-        if i - keep_idx[-1] <= merge:
-            if v > keep_val[-1]:
-                keep_idx[-1], keep_val[-1] = int(i), v
-        else:
-            keep_idx.append(int(i))
-            keep_val.append(v)
-    return np.asarray(keep_idx), np.asarray(keep_val)
-
-
-def paced_advisory(strip: Sequence[float], fs: float) -> Dict[str, Any]:
-    """Look for a regular train of equal, very narrow spikes in the RAW strip.
-
-    Returns {"flag": "possible_paced_rhythm" | None, "spike_count": n, "validated": False,
-    "note": ...}. Never raises on odd input. A None flag means "this crude test saw
-    nothing", not "no pacemaker": the AD8232 front end and any filtering can remove a
-    pacing pulse, and at 250 Hz a pulse is at most one sample.
-    """
-    out: Dict[str, Any] = {
-        "flag": None,
-        "spike_count": 0,
-        "validated": False,
-        "note": "Advisory only, unvalidated; the result category is unchanged. "
-                "No flag does not mean no implanted device.",
-    }
-    try:
-        x = np.asarray(strip, dtype=float)
-        fs = float(fs)
-    except (TypeError, ValueError):
-        return out
-    if not math.isfinite(fs) or fs <= 0 or x.ndim != 1 or x.size < int(2 * fs) or not np.all(np.isfinite(x)):
-        return out
-    pos, val = _spike_positions(x, fs)
-    out["spike_count"] = int(pos.size)
-    if pos.size < MIN_SPIKES:
-        return out
-    intervals = np.diff(pos) / fs
-    median_interval = float(np.median(intervals))
-    if not INTERVAL_RANGE_S[0] <= median_interval <= INTERVAL_RANGE_S[1]:
-        return out
-    regular = np.abs(intervals - median_interval) <= REGULAR_TOL * median_interval
-    if float(np.mean(regular)) < REGULAR_FRACTION:
-        return out
-    if float(np.std(val) / np.mean(val)) > AMPLITUDE_CV_MAX:
-        return out
-    out["flag"] = PACED_FLAG
-    return out
-
-
-def apply_paced_advisory(result: Dict[str, Any], strip: Sequence[float], fs: float,
-                         audit_logger: Any = None) -> Dict[str, Any]:
-    """If PULSEAI_PACED_ADVISORY is on, attach `paced_advisory` to the result (in place).
-
-    The category and every other field stay exactly as the rhythm code produced them.
-    A flag also writes a `paced_advisory_flagged` audit event (rule name and spike count).
-    """
-    if not paced_advisory_enabled():
-        return result
-    adv = paced_advisory(strip, fs)
-    result["paced_advisory"] = adv
-    if adv["flag"] and audit_logger is not None and _advisory_audit.due():
-        audit_logger.append("paced_advisory_flagged", {"flag": adv["flag"], "spike_count": adv["spike_count"]})
-    return result

@@ -91,13 +91,13 @@ fs 100 / 2000 / numpy scalars, mains None / 0 / 45 / 50 / 65). Strip lengths 0, 
    last-resort catch), `_analyse` now calls it, and `/api/predict` also catches OverflowError for huge JSON ints
    (400 instead of 500). Tests: `tests/test_robust_guard.py` (10 tests incl. raw-still-raises, byte-identical
    pass-through, boundaries, endpoint bodies).
-2. **Pacemaker-like spikes over a sinus ECG can reach POSSIBLE_AF (found, NOT fixed: algorithm frozen).** A 2 ms
+2. **Pacemaker-like spikes over a sinus ECG can reach POSSIBLE_AF (found; not fixed in this run because the algorithm is frozen).** A 2 ms
    fixed-period spike train added on top of a sinus strip at a different period makes the beat sequence irregular.
    Non-AF-source `pacer_regular` cases that returned POSSIBLE_AF: 2 of 24 (seed 20261221, cases 847 and 1063) and
    2 of 13 (seed 7, cases 79 and 199). Reproducer: `python scripts/fuzz_rhythm.py --seed 20261221 --only 1063`; pinned as a
    `strict` xfail in `tests/test_robust_fuzz.py`. Related open gap: GAP-14 (pacemakers not evaluated, excluded in
-   intended use). Any pre-filter for spike trains would change `rhythm.py` and invalidate the published numbers:
-   the owner must decide. Spike trains alone (no ECG) did not reach POSSIBLE_AF in these runs.
+   intended use). **Update 2026-12-22: fixed in front of the frozen code** on the owner's decision; the
+   pinned case is now a normal passing test. See [spike-filter-2026-12-22.md](spike-filter-2026-12-22.md). Spike trains alone (no ECG) did not reach POSSIBLE_AF in these runs.
    `pulses_irregular` (non-cardiac irregular pulses) also reaches POSSIBLE_AF by design of an RR-based screen
    (9 cases in seed 20261221).
 3. **Harness false alarm (not a product defect).** The first full run flagged 2 cases over the 5 s bound

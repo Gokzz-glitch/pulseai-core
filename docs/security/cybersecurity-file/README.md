@@ -40,7 +40,9 @@ run the cited tests; the full suite does (`python -m pytest -q tests`).
 6. Review the Firebase project rules and the key's roles, or remove the optional path (OG-13).
 7. Confirm with legal advice which incident-reporting and breach-notification duties apply (OG-10).
 
-## Proposed traceability additions (for the integrator; `traceability.json` was not edited)
+## Proposed traceability additions (historical, merged on 2026-12-22)
+
+These were merged into `traceability.json` with final numbers. GAP-16 has since been closed by removing the listener.
 
 Fragment in the format of COMMON rule 8, ready to be saved as docs/regulatory/fragments/A23.json (the integrator
 renumbers). Standards strings name topics only; clause numbers are not asserted.

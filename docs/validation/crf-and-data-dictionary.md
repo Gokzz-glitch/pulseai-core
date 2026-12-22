@@ -55,7 +55,8 @@ One device capture per attempt, saved unchanged. The same loader and QA the benc
 | `screening_ref` | text | screening-log line | operator | study-log | everyone approached |
 | `consent_id` | text | the product's random `c_` id | system | study-log | links to the consent ledger, not to a person |
 | `consent_language` | code | language | operator | study-log | |
-| `notice_version` | text | version | system | study-log | the research purpose must exist first (protocol section 9) |
+| `notice_version` | text | version | system | study-log | version 2 or later, with `research_study` offered (protocol section 9) |
+| `research_use_allowed` | code | yes/no | system | study-log | `GET /api/consent/{id}`; checked before the capture is saved and before analysis |
 | `implanted_device_declared` | code | `none`, `pacemaker`, `icd`, `unknown` | operator | study-log | product session field `implanted_device` |
 | `eligibility_gate_result` | code | confirmed, or refusal `code` (`age_below_18`, `device_unknown`, ...) | system | study-log | audit event `analysis_refused` |
 | `ecg_a_file`, `ecg_b_file` | text | coded file names | data manager | study-log | the two 12-lead ECGs |
@@ -67,6 +68,6 @@ One device capture per attempt, saved unchanged. The same loader and QA the benc
 | `electrode_lot` | text | lot id | operator | study-log | |
 | `capture_file` | text | coded file name | system | study-log | the section B file |
 | `capture_poor_fraction` | number | 0 to 1 | harness `quality_rejection` | study-log | share of samples in windows rated `POOR_RECORDING` |
-| `paced_advisory_flag` | code | `possible_paced_rhythm` or empty | system | study-log | E1; needs `PULSEAI_PACED_ADVISORY=1` |
+| `spike_filter_refusal` | code | yes/no | system | study-log | E1; result reason `pacing_like_spikes` |
 | `adverse_event`, `adverse_event_text` | code, text | yes/no; no identifiers | operator | study-log | |
 | `deviation`, `deviation_text` | code, text | none, minor, major, critical; no identifiers | operator | study-log | |

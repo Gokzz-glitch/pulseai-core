@@ -46,7 +46,7 @@ npm_audit() {
   command -v npm >/dev/null 2>&1 || { echo "npm not found" >&2; status=1; return; }
   echo "== npm $(npm --version), node $(node --version 2>/dev/null)"
   local d w
-  for d in frontend frontend_runtime; do
+  for d in frontend; do
     w="$TMP/$d"
     mkdir -p "$w"
     tar -C "$ROOT/$d" --exclude=node_modules --exclude=dist -cf - . | tar -C "$w" -xf -

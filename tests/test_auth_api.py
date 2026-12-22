@@ -46,6 +46,7 @@ EXPECTED = {
     ("DELETE", "/api/patient"): "operator",
     ("GET", "/api/privacy/notice"): "viewer",
     ("POST", "/api/consent"): "operator",
+    ("GET", "/api/consent/{consent_id}"): "operator",
     ("DELETE", "/api/consent/{consent_id}"): "operator",
     ("POST", "/api/privacy/erase"): "admin",
     ("POST", "/api/auth/login"): "public",

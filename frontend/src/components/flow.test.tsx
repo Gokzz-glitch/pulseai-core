@@ -85,6 +85,33 @@ describe('ConsentStep', () => {
     expect(await noRuleViolations(container)).toEqual([]);
   });
 
+  it('optional purposes have their own unticked boxes and are sent only when ticked', async () => {
+    const onAccepted = vi.fn();
+    const { client, calls } = mkClient({
+      'GET /api/privacy/notice': { body: { ...NOTICE_BODY, purposes: [
+        { id: 'screening', required: true, description: 'Analyse my ECG strip' },
+        { id: 'cloud_summary', required: false, description: 'Send a short result summary' },
+        { id: 'research_study', required: false, description: 'Let the study team keep a coded copy' },
+      ] } },
+      'POST /api/consent': { body: { consent_id: 'c-123', notice_version: '1' } },
+    });
+    const { container } = render(<ConsentStep client={client} onAccepted={onAccepted} />);
+    await screen.findByTestId('consent-notice');
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes).toHaveLength(3); // the check itself plus two optional ones; `screening` is not a separate box
+    expect(boxes.every((b) => !b.checked)).toBe(true);
+    const accept = screen.getByRole('button', { name: 'Accept and continue' }) as HTMLButtonElement;
+    fireEvent.click(screen.getByLabelText('Let the study team keep a coded copy'));
+    expect(accept.disabled).toBe(true); // an optional tick is not agreement to the check
+    fireEvent.click(screen.getByLabelText('Send a short result summary'));
+    fireEvent.click(screen.getByLabelText('Send a short result summary')); // changed their mind
+    fireEvent.click(screen.getByLabelText(/has read this notice/));
+    expect(await noRuleViolations(container)).toEqual([]);
+    fireEvent.click(accept);
+    await waitFor(() => expect(onAccepted).toHaveBeenCalled());
+    expect(calls.find((c) => c.key === 'POST /api/consent')?.json).toEqual({ notice_version: '1', purposes: ['screening', 'research_study'], accepted: true });
+  });
+
   it('if the notice cannot be loaded there is nothing to accept: an alert, a retry button, no checkbox', async () => {
     const onAccepted = vi.fn();
     const { client } = mkClient({ 'GET /api/privacy/notice': { status: 404, body: { detail: 'Not Found' } } });
