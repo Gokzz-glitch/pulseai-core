@@ -1,7 +1,10 @@
 # Runbook (A12)
 
 Symptom -> check -> fix for the most likely failures. Commands assume the backend answers at `$URL`
-(for example `http://127.0.0.1:8000`). Commands were written from reading the code and were not executed against a
+(for example `http://127.0.0.1:8000`). In the Docker stack the backend publishes no port and nginx passes on only `/api` and
+`/ws`, so ask from inside the container:
+`docker exec pulseai-backend python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/ready').read().decode())"`
+(the same with `/metrics`; a 503 shows as an `HTTPError`). Commands were written from reading the code and were not executed against a
 deployed system (UNVERIFIED). `/metrics` needs loopback, the admin role or `PULSEAI_METRICS_TOKEN`.
 First move for any incident: `curl -s $URL/ready` shows which gating check failed. Use the `request_id` from a
 failing response (`X-Request-ID` header) to find the matching log lines.

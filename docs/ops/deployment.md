@@ -4,11 +4,14 @@ Scope: one Linux host running the dashboard front door, the API and (optionally)
 ESP32 devices. PULSEAI is a research prototype for AF spot-check screening, not a medical device
 (`docs/regulatory/intended-use.md`). Nothing here changes that.
 
-**Verification status.** There was no Docker daemon where these files were written. NOT run:
-`docker build`, `docker compose up`, a real TLS handshake, a real MQTT device connection.
-Run: YAML parsing, `docker compose config -q` (when the CLI is present), `nginx -t` (when nginx is
-present), regex lint of the Dockerfiles, and the backup/restore scripts on temporary directories
-(`python -m pytest -q tests/test_deploy_*.py`). Treat the first deploy as a test deploy.
+**Verification status.** Both images were built and this stack was run, broker included, on Docker Engine
+29.10.1 with Compose v5.8.1 on Linux x86_64 (2026-12-22). `scripts/compose_smoke.sh` repeats that run with
+throwaway secrets, its own project name, ports and volumes, and removes everything it made. It checks
+sign-in, roles, consent, analysis of two public strips, the WebSocket through nginx, signed device frames
+over MQTT with TLS (a simulated device, not an ESP32), revoking a device and removing a user while the
+stack runs, a restart, and backup, wipe and restore on real volumes.
+NOT run: Caddy in front of the stack, any other host or CPU architecture, a real ESP32, a load or flood
+test, an image vulnerability scan. Treat the first deploy on your host as a test deploy.
 
 ## Layout
 
@@ -22,8 +25,7 @@ All containers: read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`,
 limits, rotated JSON logs. `app` and `mq` are Docker `internal` networks: the backend has no route to
 the internet unless you add `deploy/compose.egress.yml` (Firebase summaries, remote broker).
 
-Port change: the frontend container now listens on **8080** (unprivileged), not 80. The CI job that runs
-`docker run -p 8080:80 pulseai-frontend-ci` must become `-p 8080:8080`.
+The frontend container listens on **8080** (unprivileged), not 80.
 
 State lives on named volumes, one per kind of record (retention and restore rules differ):
 
@@ -37,11 +39,26 @@ State lives on named volumes, one per kind of record (retention and restore rule
 ## First deploy
 
 1. Host: Docker Engine with the Compose plugin; clone the repository at the tag you intend to run.
-2. Secrets in `.env` (mode 0600, never committed; compose refuses to start if one is unset):
-   `PULSEAI_TOKEN_SECRET` (`openssl rand -base64 48`), `PULSEAI_ID_KEY` and `PULSEAI_AUDIT_RECEIPT_KEY`
-   (`openssl rand -base64 32`, three different values), `PULSEAI_USERS_FILE_HOST` (host path of the users
-   file: JSON `{"<user>": {"pw_hash": "scrypt$N$r$p$salt_b64$hash_b64", "role": "viewer|operator|admin"}}`,
-   mode 0600). The users file is mounted as a Docker secret, not baked into an image.
+2. Secrets. One command writes `.env` (mode 0600, three different random secrets) and `deploy/secrets/`;
+   it never replaces a file that exists, and git ignores both:
+
+       deploy/scripts/init-secrets.sh                                    # dashboard and API only
+       deploy/scripts/init-secrets.sh -n broker.example.org -i 192.0.2.10   # also the MQTT broker
+
+   Then set `PULSEAI_FIDUCIARY_NAME` and `PULSEAI_GRIEVANCE_CONTACT` in `.env`. Until both are set the API
+   answers consent requests with 503, so no strip can be analysed. In `.env`, write a comment on its own
+   line: Compose takes `KEY=  # note` as the value `# note`, and the backend refuses to start on it.
+
+   | Directory | Seen by | Files |
+   |---|---|---|
+   | `deploy/secrets/api` (0750) | backend, read-only, `/run/pulseai` | `users.json`, `device_keys.json`, `mqtt-ca.crt` |
+   | `deploy/secrets/broker` (0750) | broker, read-only, `/mosquitto/secrets` | `passwd`, `ca.crt`, `server.crt`, `server.key` |
+   | `deploy/secrets/ca` (0700) | no container | `ca.key`: move it offline |
+
+   The files are 0640 and belong to one group, `PULSEAI_SECRETS_GID`, which both containers get as an extra
+   group. That is how an unprivileged container reads a file that is not world-readable. Mount the
+   directories, never single files: the tools replace a file with an atomic rename, and a single-file mount
+   (a Compose `secrets: file:` entry is one) keeps showing the old file, so a removed user could still sign in.
 3. Release files. The backend build context is `./backend`, so `release/` is not inside the image and
    production startup would refuse (`PULSEAI_REQUIRE_RELEASE_MANIFEST=1`). Stage them first:
 
@@ -58,15 +75,20 @@ State lives on named volumes, one per kind of record (retention and restore rule
 
        export PULSEAI_VERSION=<version> PULSEAI_REVISION=$(git rev-parse HEAD) PULSEAI_BUILD_DATE=$(date -u +%FT%TZ)
        export PULSEAI_IMAGE_TAG=$PULSEAI_VERSION
-       docker compose -f docker-compose.prod.yml up -d --build
-       docker compose -f docker-compose.prod.yml --profile with-broker up -d --build   # with the broker
+       docker compose -f docker-compose.prod.yml build
+       deploy/scripts/users.sh add <name> --role admin          # asks for the password; needs the image
+       docker compose -f docker-compose.prod.yml up -d
+       docker compose -f docker-compose.prod.yml --profile with-broker up -d            # with the broker
 
-   Broker files (`deploy/mosquitto/{mosquitto.conf,acl.conf,passwd,certs/}`) must exist first; compose
-   does not create them (`create_host_path: false`).
+   `users.sh add|remove|list` works while the stack runs; a removed user is refused on the next request.
 5. Check: `docker compose -f docker-compose.prod.yml ps` (backend and frontend healthy),
    `curl -fsS http://127.0.0.1:8080/api/health`, and the backend log for the startup release check and the
    audit chain/receipt verification (`docker compose -f docker-compose.prod.yml logs backend | head -50`).
-6. Pin base images by digest once you have pulled them (instructions are in the Dockerfile comments).
+   Point an external monitor at **`/api/health`**, not `/health`: nginx answers any path it does not know with
+   the dashboard page and status 200, also when the API is down.
+6. Optional, before real use on this host: `scripts/compose_smoke.sh` (about two minutes after the images
+   are built). It does not touch the `pulseai` stack or its volumes.
+7. Pin base images by digest once you have pulled them (instructions are in the Dockerfile comments).
 
 ## TLS
 
@@ -96,8 +118,9 @@ are never deleted by a rollback. Data-format changes are not reversed by it.
 The backup script covers `audit`, `consent` and `anchor`. `-q` stops the backend for a consistent copy and
 restarts it, including when the backup fails. Restore refuses to run while the backend is up and refuses
 non-empty volumes without `-f` (which saves the current content first). Restoring discards audit entries
-written after the backup; record that. Not covered: `.env` and the users file (keep them in your own
-secret store), the broker volume, and encryption (archives are not encrypted: encrypt before copying
+written after the backup; record that. Run the restore as root on the host: it writes into the volume
+directories, and it creates the volumes first when the host is new. Not covered: `.env` and `deploy/secrets/`
+(keep them in your own secret store), the broker volume, and encryption (archives are not encrypted: encrypt before copying
 them off the host). No schedule is installed; use cron or a systemd timer and test a restore on a spare
 host before relying on it.
 
@@ -120,6 +143,10 @@ write-once or off-box location on a schedule (not provided).
 | `PULSEAI_CONSENT_LEDGER_PATH` | `/app/consent/consent_ledger.jsonl` | consent ledger file |
 | `PULSEAI_REQUIRE_RELEASE_MANIFEST` | `1` (fixed in compose) | refuse to start without a matching manifest |
 | `PULSEAI_REQUIRE_RELEASE_SIGNATURE` | `0` | set `1` once the manifest is signed |
+| `PULSEAI_SECRETS_GID` | required | numeric group that owns the files in `deploy/secrets/`; the containers join it |
+| `PULSEAI_SECRETS_DIR`, `PULSEAI_ENV_FILE` | `./deploy/secrets`, `.env` | where the secret files and the backend's settings are |
+| `PULSEAI_USERS_FILE`, `PULSEAI_DEVICE_KEYS_FILE`, `PULSEAI_MQTT_CA_FILE` | fixed in compose | paths under `/run/pulseai` inside the backend |
+| `PULSEAI_TRUSTED_PROXY_HOPS` | `1` (fixed in compose) | the bundled nginx passes on exactly one client address; with `0` all users share one sign-in throttle |
 | `PULSEAI_BIND_ADDR`, `PULSEAI_UI_PORT`, `PULSEAI_NAME`, `PULSEAI_IMAGE_TAG` | `127.0.0.1`, `8080`, `pulseai`, `local` | publish address/port, resource prefix, image tag |
 
 ## What is not hardened
@@ -127,9 +154,10 @@ write-once or off-box location on a schedule (not provided).
 - Single host, single backend worker: no high availability, no failover; a host loss means restore from backup.
 - One worker is deliberate (audit chain, receipt counter, replay source are per-process state; `docs/adr/0002`).
 - No WAF, no IDS/IPS, no intrusion alerting, no host hardening or patching of the OS and Docker Engine.
-- Secrets sit in an env file and a mounted file, not a secret manager; no key rotation procedure yet.
+- Secrets sit in an env file and mounted files, not a secret manager; no key rotation procedure yet.
 - Images are not scanned, signed or attested here; base tags are pinned, digests are your step.
 - The audit anchor is same-host unless you do the extra step above; backups are unencrypted and unscheduled.
 - No rate limiting at the TLS proxy; nginx and the API apply their own limits only.
 - The broker's certificates and ACLs belong to `deploy/mosquitto/`; this stack only mounts them read-only.
-- Not exercised against a Docker daemon (see Verification status).
+- When Firebase is not configured the backend logs one `Firebase key not found` error at each start; it is harmless.
+- Exercised with Docker on one Linux machine only (see Verification status).

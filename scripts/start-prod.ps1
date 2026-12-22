@@ -12,9 +12,9 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
-if (-not (Test-Path ".env")) {
-  Copy-Item ".env.example" ".env"
-  Write-Host "Created .env from .env.example"
+# .env and deploy/secrets hold random secrets and need Unix file permissions: create them once in WSL2.
+if (-not (Test-Path ".env") -or -not (Test-Path "deploy/secrets/api/users.json")) {
+  Write-Error "Run deploy/scripts/init-secrets.sh and the other first-deploy steps in WSL2 first (docs/ops/deployment.md)."
 }
 
 Write-Host "Starting PulseAI production stack..."
@@ -25,7 +25,7 @@ docker compose -f docker-compose.prod.yml ps
 
 Write-Host "\nBackend health:"
 try {
-  (Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" | ConvertTo-Json -Depth 5)
+  (Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/health" | ConvertTo-Json -Depth 5)
 } catch {
   Write-Host $_.Exception.Message
 }

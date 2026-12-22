@@ -39,12 +39,14 @@ cited by the traceability file: do not rename them.
 - `release manifest --check` fails whenever tracked files changed after `release/manifest.json` was written. The
   integrator regenerates it last, so a run taken before that sets `CI_LOCAL_MANIFEST_REGEN_LAST=1` and the stage shows as
   WARN with an explanation. A release run must show PASS.
+- `scripts/compose_smoke.sh` is the Docker half: it builds both images, starts the production stack with the broker and checks
+  it. It needs a Docker daemon and is not a stage of `ci_local.sh`; `docker-ci.yml` runs the same script by hand on GitHub.
 - "What was NOT run" lists Docker builds, GitHub Actions, real browsers and hardware. Read it before citing the file.
 
 ## Workflow notes
 
 - Actions are pinned to major tags; commit-SHA pinning is still to do (needs GitHub access).
-- Validated by parsing it as YAML, by the drift tests and by `actionlint` 1.7.12 (installed from PyPI as `actionlint-py` into a scratch venv; no findings on `ci.yml` or `docker-ci.yml`). It has never run on GitHub.
+- Validated by parsing it as YAML, by the drift tests and by `actionlint` 1.7.12 (installed from PyPI as `actionlint-py` into a scratch venv; no findings on `ci.yml`; `docker-ci.yml` was rewritten later the same day and only parsed as YAML). It has never run on GitHub.
 - The `audit` job fails when an advisory is reported; it runs on the monthly schedule and by manual dispatch only.
 
 ## Baseline problems found on 2026-12-22, both fixed the same day

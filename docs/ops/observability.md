@@ -28,6 +28,10 @@ data-stale alert, not an unready server.
 (`X-Forwarded-For` and similar) is never treated as loopback, so a reverse proxy on the same host does not
 open the endpoint. Default is closed (403).
 
+Docker stack: the backend publishes no port and nginx passes on only `/api` and `/ws`, so `/ready` and `/metrics` cannot be
+reached from the host or by a Prometheus outside the stack. Read them with `docker exec` (`docs/ops/runbook.md`) or attach a
+Prometheus container to the `app` network and set `PULSEAI_METRICS_TOKEN`. The stack ships neither.
+
 ## Request IDs and logs
 
 - `X-Request-ID`: a sane inbound value (short, restricted charset) is kept, anything else is replaced by a

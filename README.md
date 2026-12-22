@@ -78,21 +78,28 @@ not accuracy. Judge pack: [`docs/mvp/`](docs/mvp/JUDGE_README.md) (metrics card,
 ## Run it
 
 ```bash
-cp .env.example .env            # set PULSEAI_API_KEY and PULSEAI_ID_KEY at least
-docker compose -f docker-compose.prod.yml up --build -d
-curl http://localhost:8000/health   # backend (bound to 127.0.0.1)
-# dashboard: http://localhost:8080
+deploy/scripts/init-secrets.sh      # .env with fresh secrets, deploy/secrets/
+# in .env set PULSEAI_FIDUCIARY_NAME and PULSEAI_GRIEVANCE_CONTACT, or consent is refused (503)
+deploy/scripts/stage-release.sh
+docker compose -f docker-compose.prod.yml build
+deploy/scripts/users.sh add <name> --role admin
+docker compose -f docker-compose.prod.yml up -d
+curl http://localhost:8080/api/health    # dashboard: http://localhost:8080
 docker compose -f docker-compose.prod.yml down
 ```
 
-Analyse a strip directly:
+Linux or WSL2. The backend port is not published; everything goes through the dashboard's address.
+Details, the MQTT broker, TLS, backups: `docs/ops/deployment.md`. `scripts/compose_smoke.sh` checks the
+whole setup with throwaway secrets.
+
+Analyse a strip directly (`PULSEAI_API_KEY` set in `.env`, at least 16 characters):
 
 ```bash
-curl -X POST http://localhost:8000/api/predict -H 'Content-Type: application/json' \
+curl -X POST http://localhost:8080/api/predict -H 'Content-Type: application/json' \
   -H "X-API-Key: $PULSEAI_API_KEY" -d '{"ecg_window": [/* >= 10 s of samples */], "fs": 500}'
 ```
 
-In production mode the call also needs `"consent_id"` (from `POST /api/consent`) and
+In production mode (the Docker stack always runs in it) the call also needs `"consent_id"` (from `POST /api/consent`) and
 `"subject": {"age_years": 54, "implanted_device": "none"}`; without them it is refused
 (403 `consent_required`, 422 `population_not_evaluated`) and nothing is analysed.
 

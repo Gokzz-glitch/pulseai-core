@@ -29,8 +29,8 @@ TAIL_LINES = 15
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 NOT_RUN = (
-    "Docker image builds (`.github/workflows/docker-ci.yml`, `docker-compose*.yml`): no Docker daemon on this "
-    "machine; no image was built and no container was started.",
+    "Docker image builds (`.github/workflows/docker-ci.yml`, `docker-compose*.yml`): not part of this script. "
+    "`scripts/compose_smoke.sh` builds the images and checks the running stack; run it separately.",
     "GitHub Actions: no workflow ran. `.github/workflows/ci.yml` is only parsed as YAML by a unit test; the `sbom` "
     "job (anchore/sbom-action) has no local equivalent and was not run.",
     "Real browsers: the frontend stage runs the repository's vitest suite in Node only. No Chromium, Firefox or "
@@ -185,7 +185,7 @@ def machine_description() -> str:
         pass
     if "microsoft" in platform.release().lower():
         parts.append("WSL2")
-    parts.append("no GPU assumed, no Docker daemon assumed")
+    parts.append("no GPU assumed, Docker not used")
     return ", ".join(parts)
 
 
