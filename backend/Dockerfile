@@ -1,8 +1,7 @@
 # PULSEAI backend image: two stages, so no pip cache or build tooling reaches runtime.
 #
-# NOT built or run in the authoring environment (no Docker daemon there). It was linted
-# statically only (tests/test_deploy_static.py). Build it once on a machine with Docker
-# before relying on it: docker build -t pulseai-backend:local ./backend
+# Built and run on Linux x86_64 (Docker Engine 29.10.1, 2026-12-22); scripts/compose_smoke.sh repeats
+# that. Run deploy/scripts/stage-release.sh first: without release_data/ production refuses to start.
 #
 # Base image pin: the tag below is an exact Python patch release on Debian 12 (bookworm).
 # To pin by digest (recommended for releases), resolve the digest and replace the tag with

@@ -1,8 +1,10 @@
 """Startup and /health behaviour of the release check (backend/release.py)."""
 import json
 import logging
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -300,3 +302,13 @@ def test_importing_release_does_not_clash_with_a_release_directory():
     import importlib
     assert Path(importlib.import_module("release").__file__).name == "release.py"
     assert (ROOT / "release").is_dir()  # the repo-root folder is not on sys.path, so no namespace-package clash
+
+
+def test_blank_path_settings_mean_not_set(tmp_path):
+    """`PULSEAI_RHYTHM_PARAMS=` (a blank line of .env.example) must select the shipped file, not "."."""
+    code = "import main; print(main.rhythm._PARAMS_PATH.name, main.replay.PACK_PATH.name)"
+    env = {**os.environ, "PULSEAI_RHYTHM_PARAMS": "", "PULSEAI_REPLAY_PACK": " ", "PYTHONPATH": str(ROOT / "backend"),
+           "PULSEAI_AUDIT_LOG_PATH": str(tmp_path / "audit.log"), "PULSEAI_CONSENT_LEDGER_PATH": str(tmp_path / "c.jsonl")}
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, timeout=120)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert r.stdout.split()[-2:] == ["rhythm_params.json", "cinc2017-replay-pack.json"]

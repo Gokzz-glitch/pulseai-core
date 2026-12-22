@@ -2,8 +2,10 @@
 # Create a private CA, a broker (server) certificate with SAN, and optional device certificates.
 # Uses openssl only. Output directory is created with mode 0700; private keys are 0600.
 #
-#   deploy/mosquitto/gen_certs.sh -o ./certs -n broker.example.org [-i 203.0.113.10] [-d device-01 -d device-02]
+#   deploy/mosquitto/gen_certs.sh -o ./certs -n broker.example.org [-n broker] [-i 203.0.113.10] [-d device-01]
 #
+# -n may be repeated: the first name is the certificate's CN, all of them go into its SAN. The compose
+# stack needs the extra name "broker", because that is how the backend container reaches the broker.
 # Files: ca.crt (give to devices and the backend: PULSEAI_MQTT_CA_FILE), ca.key (keep OFFLINE after
 # signing), server.crt/server.key (broker), <device>.crt/<device>.key (only for mutual TLS).
 # Re-running reuses an existing CA; it never overwrites an existing server or device certificate
@@ -11,15 +13,17 @@
 set -euo pipefail
 umask 077
 
-OUT=""; DNS=""; IP=""; FORCE=0; DEVICES=()
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+OUT=""; NAMES=(); IP=""; FORCE=0; DEVICES=()
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 while getopts "o:n:i:d:fh" opt; do
   case "$opt" in
-    o) OUT="$OPTARG" ;; n) DNS="$OPTARG" ;; i) IP="$OPTARG" ;; d) DEVICES+=("$OPTARG") ;; f) FORCE=1 ;; h) usage 0 ;; *) usage 2 ;;
+    o) OUT="$OPTARG" ;; n) NAMES+=("$OPTARG") ;; i) IP="$OPTARG" ;; d) DEVICES+=("$OPTARG") ;; f) FORCE=1 ;; h) usage 0 ;; *) usage 2 ;;
   esac
 done
-[[ -n "$OUT" && -n "$DNS" ]] || usage 2
-[[ "$DNS" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "error: -n must be a DNS name ([A-Za-z0-9.-])" >&2; exit 2; }
+[[ -n "$OUT" && "${#NAMES[@]}" -gt 0 ]] || usage 2
+for n in "${NAMES[@]}"; do
+  [[ "$n" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "error: -n must be a DNS name ([A-Za-z0-9.-])" >&2; exit 2; }
+done
 [[ -z "$IP" || "$IP" =~ ^[0-9A-Fa-f:.]+$ ]] || { echo "error: -i must be an IP address" >&2; exit 2; }
 for d in "${DEVICES[@]:-}"; do
   [[ -z "$d" || "$d" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo "error: bad device id '$d'" >&2; exit 2; }
@@ -53,8 +57,8 @@ issue() {  # issue <basename> <subject CN> <extfile contents>
   echo "issued $base.crt (CN=$cn)"
 }
 
-SAN="DNS:$DNS"; [[ -n "$IP" ]] && SAN="$SAN,IP:$IP"
-issue server "$DNS" "basicConstraints=critical,CA:FALSE
+SAN="$(printf ',DNS:%s' "${NAMES[@]}")"; SAN="${SAN#,}"; [[ -n "$IP" ]] && SAN="$SAN,IP:$IP"
+issue server "${NAMES[0]}" "basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
 subjectAltName=$SAN
@@ -74,4 +78,4 @@ chmod 644 ca.crt
 echo
 echo "CA SHA-256 fingerprint (compare on the device and the backend host):"
 openssl x509 -in ca.crt -noout -fingerprint -sha256
-echo "Broker: copy ca.crt, server.crt, server.key to /mosquitto/certs; chown to the mosquitto user; server.key stays 0600."
+echo "Broker: give it ca.crt, server.crt and server.key only (never ca.key); server.key must not be world-readable."

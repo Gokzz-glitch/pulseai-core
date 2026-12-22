@@ -56,6 +56,22 @@ def test_file_is_0600_and_no_temp_files_are_left(cli, monkeypatch, tmp_path):
     assert stat.S_IMODE(os.stat(f).st_mode) == 0o600 and [p.name for p in f.parent.iterdir()] == ["users.json"]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+def test_group_read_and_group_survive_an_update(cli, monkeypatch, tmp_path):
+    """The backend container reads the file through its group (0640); an update must not lock it out."""
+    f = tmp_path / "users.json"
+    f.write_text("{}")
+    gid = 10001 if os.geteuid() == 0 else os.getegid()
+    os.chown(f, -1, gid)
+    os.chmod(f, 0o640)
+    run(cli, monkeypatch, f, "add", "alice", "--role", "operator", "--password-stdin", "--n-log2", "10", password="a long enough password")
+    st = os.stat(f)
+    assert stat.S_IMODE(st.st_mode) == 0o640 and st.st_gid == gid
+    os.chmod(f, 0o666)
+    run(cli, monkeypatch, f, "remove", "alice")
+    assert stat.S_IMODE(os.stat(f).st_mode) == 0o640, "never writable by others"
+
+
 def test_update_keeps_the_role_unless_changed(cli, monkeypatch, tmp_path):
     f = tmp_path / "users.json"
     run(cli, monkeypatch, f, "add", "alice", "--role", "operator", "--password-stdin", "--n-log2", "10", password="a long enough password")

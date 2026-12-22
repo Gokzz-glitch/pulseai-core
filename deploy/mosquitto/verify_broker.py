@@ -33,7 +33,7 @@ def free_port():
 
 def provision(tmp, *args):
     r = sh([sys.executable, str(ROOT / "scripts/provision_device.py"), "--keys-file", str(tmp / "keys.json"),
-            "--passwd-file", str(tmp / "config/passwd"), *args])
+            "--passwd-file", str(tmp / "secrets/passwd"), *args])
     if r.returncode:
         raise SystemExit(f"provision_device.py failed: {r.stderr[-300:]}")
     return r.stdout + r.stderr
@@ -98,8 +98,8 @@ def main():
     (tmp / "config").mkdir()
     proc = None
     try:
-        r = sh(["bash", str(HERE / "gen_certs.sh"), "-o", str(tmp / "certs"), "-n", "localhost", "-i", "127.0.0.1"])
-        check("gen_certs.sh creates CA + server certificate", r.returncode == 0 and (tmp / "certs/server.crt").exists(),
+        r = sh(["bash", str(HERE / "gen_certs.sh"), "-o", str(tmp / "secrets"), "-n", "localhost", "-i", "127.0.0.1"])
+        check("gen_certs.sh creates CA + server certificate", r.returncode == 0 and (tmp / "secrets/server.crt").exists(),
               r.stderr[-120:] if r.returncode else "")
         be = provision(tmp, "--backend-user")
         be_pw = re.search(r"PULSEAI_MQTT_PASSWORD=(\S+)", be).group(1)
@@ -110,7 +110,7 @@ def main():
         shutil.copy(HERE / "acl.conf", tmp / "config/acl.conf")
         port = free_port()
         conf = (HERE / "mosquitto.conf").read_text()
-        conf = conf.replace("/mosquitto/config/", f"{tmp}/config/").replace("/mosquitto/certs/", f"{tmp}/certs/")
+        conf = conf.replace("/mosquitto/config/", f"{tmp}/config/").replace("/mosquitto/secrets/", f"{tmp}/secrets/")
         conf, n = re.subn(r"(?m)^listener 8883$", f"listener {port} 127.0.0.1", conf)
         assert n == 1, "mosquitto.conf must contain exactly the line 'listener 8883'"
         if os.geteuid() == 0:
@@ -130,7 +130,7 @@ def main():
               (tmp / "broker.log").read_text()[-200:] if not up else "")
         if not up:
             return 1
-        ca = tmp / "certs/ca.crt"
+        ca = tmp / "secrets/ca.crt"
 
         # --- authentication -------------------------------------------------------------------
         rc, c = connect(mqtt, port, ca, None, None, "anon-1")

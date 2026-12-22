@@ -3,15 +3,15 @@
 #   docker compose -f docker-compose.prod.yml up -d --build
 #   docker compose -f docker-compose.prod.yml --profile with-broker up -d --build
 #
-# STATUS: validated statically (YAML parse, `docker compose config`, tests/test_deploy_*.py).
-# `docker compose up` and `docker build` were NOT run when this file was written (no Docker
-# daemon available). Read docs/ops/deployment.md before the first deploy.
+# STATUS: built and run with the broker on a Linux Docker engine; scripts/compose_smoke.sh repeats
+# that run with throwaway secrets. Read docs/ops/deployment.md before the first deploy.
 #
-# Required in .env or the shell (the stack refuses to start without them, on purpose):
+# Required in .env or the shell (the stack refuses to start without them, on purpose);
+# deploy/scripts/init-secrets.sh writes all of them:
 #   PULSEAI_TOKEN_SECRET      >= 32 random bytes, signs dashboard session tokens
 #   PULSEAI_ID_KEY            secret for pseudonymous references in logs
 #   PULSEAI_AUDIT_RECEIPT_KEY HMAC key for audit receipts (a third, different secret)
-#   PULSEAI_USERS_FILE_HOST   host path of the dashboard users file (scrypt hashes)
+#   PULSEAI_SECRETS_GID       numeric group that owns the files under deploy/secrets (`id -g`)
 # Before `build`, run deploy/scripts/stage-release.sh: the backend build context is ./backend, so
 # release/ is not inside the image unless it is staged into backend/release_data/ first.
 # Optional knobs (defaults in the ${VAR:-default} expressions below):
@@ -19,7 +19,16 @@
 #   PULSEAI_NAME (pulseai)  PULSEAI_IMAGE_TAG (local)  PULSEAI_BIND_ADDR (127.0.0.1)
 #   PULSEAI_UI_PORT (8080)  PULSEAI_CSP_CONNECT_EXTRA  PULSEAI_TRUSTED_PROXY (172.16.0.0/12)
 #   PULSEAI_MQTT_BIND_ADDR (127.0.0.1)  PULSEAI_MQTT_PUBLISHED_PORT (8883)
-#   PULSEAI_MQTT_CA_HOST (./deploy/mosquitto/certs/ca.crt)  VITE_BACKEND_URL
+#   PULSEAI_SECRETS_DIR (./deploy/secrets)  PULSEAI_ENV_FILE (.env)  VITE_BACKEND_URL
+#
+# Secret files (never in an image, never in git). Each container gets its own directory, read-only:
+#   deploy/secrets/api     users.json, device_keys.json, mqtt-ca.crt        -> backend /run/pulseai
+#   deploy/secrets/broker  passwd, ca.crt, server.crt, server.key           -> broker /mosquitto/secrets
+#   deploy/secrets/ca      the CA private key: mounted nowhere, move it offline
+# They are DIRECTORY mounts on purpose. The tools replace a file with an atomic rename; a single-file
+# mount (which is also what a compose `secrets: file:` is) keeps showing the old file, so removing a
+# user or a device would have no effect until the container is recreated. The containers run as
+# unprivileged users and read the files (mode 0640) through the extra group PULSEAI_SECRETS_GID.
 #
 # Network layout (only the dashboard front door is published, on loopback by default):
 #   front   -> frontend (published port)            normal bridge
@@ -53,8 +62,10 @@ services:
         BUILD_DATE: ${PULSEAI_BUILD_DATE:-unknown}
     image: ${PULSEAI_BACKEND_IMAGE:-pulseai-backend}:${PULSEAI_IMAGE_TAG:-local}
     container_name: ${PULSEAI_NAME:-pulseai}-backend
+    group_add:
+      - "${PULSEAI_SECRETS_GID:?set PULSEAI_SECRETS_GID to the numeric group that owns deploy/secrets, e.g. the output of id -g}"
     env_file:
-      - .env
+      - ${PULSEAI_ENV_FILE:-.env}
     environment:
       # Values here win over .env. Production mode makes the API refuse to start on unsafe settings.
       PULSEAI_DEPLOYMENT_ENV: production
@@ -75,21 +86,23 @@ services:
       PULSEAI_REQUIRE_RELEASE_SIGNATURE: ${PULSEAI_REQUIRE_RELEASE_SIGNATURE:-0}
       PULSEAI_TOKEN_SECRET: ${PULSEAI_TOKEN_SECRET:?set PULSEAI_TOKEN_SECRET to at least 32 random bytes, e.g. openssl rand -base64 48}
       PULSEAI_ID_KEY: ${PULSEAI_ID_KEY:?set PULSEAI_ID_KEY to a random secret, e.g. openssl rand -base64 32}
-      PULSEAI_USERS_FILE: /run/secrets/pulseai_users
-      PULSEAI_MQTT_CA_FILE: /run/mqtt/ca.crt
+      PULSEAI_USERS_FILE: /run/pulseai/users.json
+      PULSEAI_DEVICE_KEYS_FILE: /run/pulseai/device_keys.json
+      PULSEAI_MQTT_CA_FILE: /run/pulseai/mqtt-ca.crt
+      # The API is reachable only through the frontend's nginx, which sets X-Forwarded-For to exactly one
+      # address. With 0 hops every user would share nginx's address, and with it one sign-in throttle.
+      PULSEAI_TRUSTED_PROXY_HOPS: "1"
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8080}
-    secrets:
-      - pulseai_users
     volumes:
       # Three separate volumes: the audit chain, the consent ledger and the audit receipt anchor
       # have different retention and restore rules, so none may share a filesystem with another.
       - pulseai-audit:/app/audit
       - pulseai-consent:/app/consent
       - pulseai-anchor:/anchor
-      # Only the broker's CA certificate (never its private key) is mounted into the backend.
+      # Users, device keys and the broker's CA certificate (never a private key of the broker or CA).
       - type: bind
-        source: ${PULSEAI_MQTT_CA_HOST:-./deploy/mosquitto/certs/ca.crt}
-        target: /run/mqtt/ca.crt
+        source: ${PULSEAI_SECRETS_DIR:-./deploy/secrets}/api
+        target: /run/pulseai
         read_only: true
         bind:
           create_host_path: false
@@ -150,14 +163,18 @@ services:
     pids_limit: 64
     logging: *logging
 
-  # Optional MQTT broker for the ESP32 devices. The configuration files are owned by the
-  # device-security work (deploy/mosquitto/) and are mounted read-only. The listener there
-  # must be TLS on container port 8883.
+  # Optional MQTT broker for the ESP32 devices. deploy/mosquitto/ holds its configuration, mounted
+  # read-only. The listener there must be TLS on container port 8883.
   broker:
     <<: *hardening
     profiles:
       - with-broker
     image: eclipse-mosquitto:2.0.22
+    # The image starts as root, chowns its files and drops to uid 1883. With every capability dropped
+    # it can do neither and restarts forever, so start as that user.
+    user: "1883:1883"
+    group_add:
+      - "${PULSEAI_SECRETS_GID:?set PULSEAI_SECRETS_GID to the numeric group that owns deploy/secrets, e.g. the output of id -g}"
     container_name: ${PULSEAI_NAME:-pulseai}-broker
     volumes:
       - type: bind
@@ -172,15 +189,10 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # After changing passwd: docker kill --signal=HUP pulseai-broker
       - type: bind
-        source: ./deploy/mosquitto/passwd
-        target: /mosquitto/config/passwd
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./deploy/mosquitto/certs
-        target: /mosquitto/certs
+        source: ${PULSEAI_SECRETS_DIR:-./deploy/secrets}/broker
+        target: /mosquitto/secrets
         read_only: true
         bind:
           create_host_path: false
@@ -214,10 +226,6 @@ networks:
     internal: true
   devices: {}
   egress: {}
-
-secrets:
-  pulseai_users:
-    file: ${PULSEAI_USERS_FILE_HOST:?set PULSEAI_USERS_FILE_HOST to the host path of the dashboard users file (see docs/ops/deployment.md)}
 
 volumes:
   pulseai-audit:

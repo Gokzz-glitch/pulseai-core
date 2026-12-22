@@ -1,7 +1,7 @@
 # PULSEAI dashboard image: build stage (Node) + unprivileged nginx runtime.
 #
-# NOT built or run in the authoring environment (no Docker daemon there). The build-stage
-# commands were run directly with Node (see docs/ops/deployment.md for what was checked).
+# Built and run on Linux x86_64 (Docker Engine 29.10.1, 2026-12-22); scripts/compose_smoke.sh repeats
+# that (see docs/ops/deployment.md for what it checks).
 #
 # Base image pins (exact tags; pin by digest for releases, see backend/Dockerfile):
 #   docker buildx imagetools inspect node:22-alpine3.22

@@ -27,3 +27,10 @@ def test_removed_or_unsafe_variables_are_not_advertised():
     text = (ROOT / ".env.example").read_text(encoding="utf-8")
     assert "PULSEAI_ALLOW_PHI_LOGS" not in text      # removed: logs never carry identifiers
     assert "VITE_PULSEAI_API_KEY" not in text        # the bundle must not embed a key
+
+
+def test_no_comment_on_an_assignment_line():
+    """Docker's env files keep `NAME=   # text` as the value `# text`: every blank secret would become a public string."""
+    bad = [ln for ln in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+           if re.match(r"[A-Za-z_][A-Za-z0-9_]*=.*\s#", ln) or re.match(r"[A-Za-z_][A-Za-z0-9_]*=\s*#", ln)]
+    assert not bad, bad

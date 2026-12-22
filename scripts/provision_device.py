@@ -96,9 +96,15 @@ def atomic_write(path: str, text: str, default_mode: int = 0o600) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
-        if owner is not None and hasattr(os, "chown") and os.geteuid() == 0:
-            os.chown(tmp, *owner)
+        if owner is not None and hasattr(os, "chown"):
+            st = os.stat(tmp)
+            if (st.st_uid, st.st_gid) != owner:
+                try:  # only root can change the owner; the group is kept so a 0640 file stays readable
+                    os.chown(tmp, owner[0] if os.geteuid() == 0 else -1, owner[1])
+                except OSError:
+                    print(f"WARNING: could not keep group {owner[1]} on {path}; check that its reader still can read it",
+                          file=sys.stderr)
+        os.chmod(tmp, mode)  # after chown, which may clear mode bits
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):

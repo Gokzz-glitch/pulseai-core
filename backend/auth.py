@@ -822,6 +822,13 @@ def production_problems(cfg: AuthConfig, users: Optional[UserStore], allow_origi
         return []
     env = os.environ if env is None else env
     problems: List[str] = []
+    # Docker Compose reads `KEY=   # note` in an env file as the value "# note": a public string would
+    # then be the API key, or an unset switch would read as set. Names only, never the value.
+    commented = sorted(k for k, v in env.items()
+                       if k.startswith(("PULSEAI_", "FIREBASE_", "CORS_")) and v.lstrip().startswith("# "))
+    if commented:
+        problems.append("these variables hold a comment instead of a value (put the comment on its own line in .env): "
+                        + ", ".join(commented))
     if cfg.token_secret_generated or len(cfg.token_secret) < 32:
         problems.append("PULSEAI_TOKEN_SECRET is required in production and must be at least 32 bytes.")
     elif cfg.api_key and cfg.token_secret == cfg.api_key.encode("utf-8"):
@@ -843,8 +850,8 @@ def production_problems(cfg: AuthConfig, users: Optional[UserStore], allow_origi
             logger.warning("users file problems: %s", "; ".join(users.problems))
         try:
             mode = stat.S_IMODE(os.stat(cfg.users_file).st_mode)
-            if mode & 0o077:
-                logger.warning("users file %s is accessible to group/other (mode %o); use 0600", cfg.users_file, mode)
+            if mode & 0o027:  # same rule as the device key file: 0640 lets a container read it through a group
+                logger.warning("users file %s is too open (mode %o); use 0600, or 0640 with a group", cfg.users_file, mode)
         except OSError:
             pass
     if "*" in allow_origins:

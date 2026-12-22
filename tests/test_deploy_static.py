@@ -91,7 +91,7 @@ def test_images_are_tagged_and_never_latest(compose):
 
 def test_required_secrets_fail_fast_when_unset():
     text = COMPOSE.read_text(encoding="utf-8")
-    for var in ("PULSEAI_TOKEN_SECRET", "PULSEAI_ID_KEY", "PULSEAI_USERS_FILE_HOST"):
+    for var in ("PULSEAI_TOKEN_SECRET", "PULSEAI_ID_KEY", "PULSEAI_AUDIT_RECEIPT_KEY", "PULSEAI_SECRETS_GID"):
         assert "${%s:?" % var in text, f"{var} must use ${{VAR:?message}}"
 
 
@@ -103,7 +103,7 @@ def test_no_secret_literals_in_compose(compose):
         for key, value in env.items():
             if secretish.search(key):
                 v = str(value)
-                assert v.startswith("${") or v.startswith("/run/secrets/") or v.endswith(".crt") or v == "", \
+                assert v.startswith("${") or v.endswith(".crt") or v == "", \
                     f"{name}.{key} looks like a literal secret"
         for arg, value in (svc.get("build", {}) or {}).get("args", {}).items():
             assert not secretish.search(arg), f"{name}: build arg {arg} must not carry a secret"
@@ -143,23 +143,56 @@ def test_state_lives_on_three_separate_named_volumes(compose):
     assert env["PULSEAI_AUDIT_LOG_PATH"].startswith(named["pulseai-audit"].split(":")[0])
 
 
-def test_backend_mounts_no_private_key_material(compose):
-    for m in services(compose)["backend"]["volumes"]:
-        if isinstance(m, dict) and m.get("type") == "bind":
-            assert m["source"].endswith("ca.crt") or "ca.crt" in m["source"], "only the broker CA certificate may be mounted"
-            assert m["read_only"] is True
+SECRETS = "${PULSEAI_SECRETS_DIR:-./deploy/secrets}"
+
+
+def test_secret_files_are_directory_mounts(compose):
+    """The tools replace a file by an atomic rename. A single-file mount (also what a compose
+    `secrets: file:` is) keeps the old inode, so removing a user or a device would do nothing."""
+    assert "secrets" not in compose
+    want = {"backend": (f"{SECRETS}/api", "/run/pulseai"), "broker": (f"{SECRETS}/broker", "/mosquitto/secrets")}
+    for name, svc in services(compose).items():
+        assert "secrets" not in svc, name
+        binds = [m for m in svc.get("volumes", []) if isinstance(m, dict) and SECRETS in m["source"]]
+        assert [(m["source"], m["target"]) for m in binds] == ([want[name]] if name in want else []), name
+        for m in binds:
+            assert m["type"] == "bind" and m["read_only"] is True
+            assert m["bind"]["create_host_path"] is False, "a missing directory must stop the deploy"
+            assert svc["group_add"] == ["${PULSEAI_SECRETS_GID:?" + svc["group_add"][0].split(":?", 1)[1]], name
+    text = COMPOSE.read_text(encoding="utf-8")
+    assert "secrets/ca" not in "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#")), \
+        "the CA private key is mounted nowhere"
+
+
+def test_backend_reads_its_secret_files_from_that_mount(compose):
+    env = services(compose)["backend"]["environment"]
+    assert {k: env[k] for k in ("PULSEAI_USERS_FILE", "PULSEAI_DEVICE_KEYS_FILE", "PULSEAI_MQTT_CA_FILE")} == {
+        "PULSEAI_USERS_FILE": "/run/pulseai/users.json",
+        "PULSEAI_DEVICE_KEYS_FILE": "/run/pulseai/device_keys.json",
+        "PULSEAI_MQTT_CA_FILE": "/run/pulseai/mqtt-ca.crt"}
+
+
+def test_backend_takes_the_client_address_from_its_own_nginx(compose):
+    """With 0 hops all users would share nginx's address, and with it one sign-in throttle."""
+    assert services(compose)["backend"]["environment"]["PULSEAI_TRUSTED_PROXY_HOPS"] == "1"
+    nginx = (ROOT / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+    assert set(re.findall(r"X-Forwarded-For (\S+);", nginx)) == {"$remote_addr"}, "nginx must send exactly one address"
 
 
 def test_broker_config_is_mounted_read_only(compose):
     binds = [m for m in services(compose)["broker"]["volumes"] if isinstance(m, dict)]
     targets = {m["target"] for m in binds}
     assert {"/mosquitto/config/mosquitto.conf", "/mosquitto/config/acl.conf",
-            "/mosquitto/config/passwd", "/mosquitto/certs"} <= targets
+            "/mosquitto/secrets"} == targets
     for m in binds:
         assert m["type"] == "bind" and m["read_only"] is True
-        assert m["source"].startswith("./deploy/mosquitto/")
+        assert m["source"].startswith(("./deploy/mosquitto/", SECRETS + "/broker"))
         assert m["bind"]["create_host_path"] is False, "a missing file must stop the deploy, not become a directory"
     assert services(compose)["broker"]["image"].startswith("eclipse-mosquitto:2.")
+    assert services(compose)["broker"]["user"] == "1883:1883", "its root entrypoint cannot work with cap_drop ALL"
+    conf = (ROOT / "deploy" / "mosquitto" / "mosquitto.conf").read_text(encoding="utf-8")
+    paths = re.findall(r"^(?:password_file|cafile|certfile|keyfile) (\S+)", conf, re.M)
+    assert len(paths) == 4 and all(p.startswith("/mosquitto/secrets/") for p in paths)
 
 
 def test_frontend_secrets_are_not_baked_into_the_bundle(compose):
@@ -193,13 +226,11 @@ def test_docker_compose_config_accepts_the_file_and_enforces_required_vars(tmp_p
     project = tmp_path / "proj"
     project.mkdir()
     (project / ".env").write_text("")
-    users = tmp_path / "users.json"
-    users.write_text("{}")
     base_env = {k: v for k, v in os.environ.items() if not k.startswith(("PULSEAI_", "COMPOSE_", "DOCKER_HOST"))}
     cmd = ["docker", "compose", "--project-directory", str(project), "-f", str(COMPOSE), "config", "-q"]
 
     ok = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env={
-        **base_env, "PULSEAI_TOKEN_SECRET": "x", "PULSEAI_ID_KEY": "y", "PULSEAI_AUDIT_RECEIPT_KEY": "z", "PULSEAI_USERS_FILE_HOST": str(users)})
+        **base_env, "PULSEAI_TOKEN_SECRET": "x", "PULSEAI_ID_KEY": "y", "PULSEAI_AUDIT_RECEIPT_KEY": "z", "PULSEAI_SECRETS_GID": "1000"})
     assert ok.returncode == 0, ok.stderr
 
     missing = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=base_env)

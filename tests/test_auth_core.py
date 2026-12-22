@@ -350,6 +350,23 @@ def test_production_checks_pass_for_a_good_config(tmp_path):
     assert auth.production_problems(cfg, users, ["https://dash.example"], env) == []
 
 
+def test_production_refuses_a_value_that_is_the_comment_after_it(tmp_path):
+    """`NAME=   # text` in a Docker env file gives the value `# text`: a public string as a secret."""
+    env, cfg, users = _good_prod_env(tmp_path)
+    env["PULSEAI_MQTT_PASSWORD"] = "# broker password of the backend"
+    (problem,) = auth.production_problems(cfg, users, ["https://dash.example"], env)
+    assert "PULSEAI_MQTT_PASSWORD" in problem and "broker password" not in problem
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+@pytest.mark.parametrize("mode,warns", [(0o600, False), (0o640, False), (0o644, True), (0o660, True)])
+def test_users_file_mode_warning(tmp_path, caplog, mode, warns):
+    env, cfg, users = _good_prod_env(tmp_path)
+    os.chmod(cfg.users_file, mode)
+    auth.production_problems(cfg, users, ["https://dash.example"], env)
+    assert ("too open" in caplog.text) is warns
+
+
 def test_production_checks_are_off_in_development():
     cfg = auth.AuthConfig.from_env({})
     assert auth.production_problems(cfg, None, ["*"], {}) == []
