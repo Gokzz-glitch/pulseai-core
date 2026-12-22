@@ -83,7 +83,7 @@ class State:
         self.latest_prediction: Optional[dict] = None
         self.latest_diagnostic: Optional[dict] = None
         self.leads_off: bool = False
-        self.active_patient: Optional[privacy.PatientSession] = None
+        self.active_patient: Optional[privacy.PatientSession] = None  # A04: has age_years / implanted_device
         self.transition_until: float = 0.0  # Timestamp after which inference is re-enabled
         self.filter_config: dict = {
             "mains_hz": 50,
@@ -122,6 +122,7 @@ class State:
         manager.broadcast_from_thread(json.dumps(payload))
 
 state = State()
+State.patient = property(lambda self: self.active_patient)  # A04: alias read by eligibility (age_years, implanted_device)
 
 # --- Data Ingestion Engine ---
 def on_raw_sample(val: float):

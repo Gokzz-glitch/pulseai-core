@@ -254,6 +254,8 @@ def test_access_and_end_of_session_endpoints(api):
     view = client.get("/api/patient").json()
     assert view["active"] is True and view["age_years"] == AGE and view["label"] == LABEL
     assert 0 < view["expires_in_s"] <= 86400
+    assert main.state.patient is main.state.active_patient and main.state.patient.age_years == AGE
+    assert main.state.patient.implanted_device == "none"
     assert client.delete("/api/patient").json() == {"status": "ended"}
     assert client.delete("/api/patient").json() == {"status": "no_active_session"}
     assert main.state.active_patient is None
