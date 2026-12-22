@@ -8,7 +8,7 @@ export interface ApiClientOptions {
   baseUrl: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-  /** Called when an authenticated request got 401: the token is gone, show sign-in. */
+  /** Called when a request got 401: the token (if any) is gone, show sign-in. */
   onUnauthorized?: () => void;
   /** Called when any request got 403 consent_required: back to the consent step. */
   onConsentRequired?: () => void;
@@ -60,10 +60,10 @@ export class ApiClient {
     if (!res.ok) {
       const ra = Number(res.headers.get('Retry-After'));
       const err = new ApiError(res.status, body, Number.isFinite(ra) && ra > 0 ? ra : undefined);
-      // A 401 on a call that carried our token means the token is no longer good. A 401 on
-      // sign-in itself is just "wrong credentials" and is handled by the form.
-      if (res.status === 401 && sentToken && !skipAuthHandling && this.token === sentToken) {
-        this.token = null;
+      // A 401 on any call except sign-in itself means credentials are needed (or the token we sent is no
+      // longer good): drop it and let the app show sign-in. A 401 from /api/auth/login is just "wrong password".
+      if (res.status === 401 && !skipAuthHandling) {
+        if (sentToken && this.token === sentToken) this.token = null;
         this.opts.onUnauthorized?.();
       }
       if (res.status === 403 && err.detail === 'consent_required') this.opts.onConsentRequired?.();

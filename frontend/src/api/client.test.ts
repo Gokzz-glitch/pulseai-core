@@ -46,6 +46,13 @@ describe('ApiClient auth header and token storage', () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
+  it('a 401 with no token (backend needs auth, health said it did not) also tells the app', async () => {
+    const onUnauthorized = vi.fn();
+    const { client } = make({ 'GET /api/ecg': { status: 401, body: { detail: 'missing credentials' } } }, { onUnauthorized });
+    await expect(client.ecg()).rejects.toBeInstanceOf(ApiError);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
   it('a 401 on an authenticated call drops the token and tells the app (back to sign-in)', async () => {
     const onUnauthorized = vi.fn();
     const { client } = make({ 'GET /api/ecg': { status: 401, body: { detail: 'token expired' } } }, { onUnauthorized });
