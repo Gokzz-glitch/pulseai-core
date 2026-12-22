@@ -49,8 +49,9 @@ cited by the traceability file: do not rename them.
 
 ## Known baseline problems (measured 2026-12-22 at e5b84ca, see the evidence file)
 
-- `pytest` fails in a venv built from `requirements-ci.lock` (fastapi 0.162.5, starlette 1.7.0, pytest 9.2.0): the earlier
-  figure of 1427 passed was measured in a shared venv with older packages (fastapi 0.111.0, starlette 0.37.2). The `tests`
+- `pytest` fails in a venv built from `requirements-ci.lock` (fastapi 0.162.5, starlette 1.7.0, pytest 9.2.0): the same suite
+  in a shared venv with older packages (fastapi 0.111.0, starlette 0.37.2) gave 1437 passed, 4 failed (the 4 are
+  `tests/test_release_manifest.py`: package-lock hash drift, the manifest is regenerated last). The `tests`
   job installs the lock, so it would fail the same way until the code or the pins are reconciled.
 - `audit` fails: `npm audit` reports 22 vulnerabilities in the `frontend_runtime` build and lint tool chain
   (1 low, 10 moderate, 9 high, 2 critical); the Python locks and `frontend` report none.
