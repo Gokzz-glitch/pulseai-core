@@ -142,7 +142,8 @@ def live(monkeypatch, audit):
     sent = []
     monkeypatch.setattr(main.manager, "broadcast_from_thread", lambda msg: sent.append(json.loads(msg)))
     monkeypatch.setattr(main.state, "firebase_service", SimpleNamespace(push_prediction_event=lambda e: sent.append({"firebase": e})))
-    monkeypatch.setattr(main.state, "ecg_buffer", main.collections.deque(strip(hr=72), maxlen=main.BUFFER_SIZE))
+    buf = main.StripBuffer(strip(hr=72), maxlen=main.BUFFER_SIZE)  # the production type (A20 counts clears)
+    monkeypatch.setattr(main.state, "ecg_buffer", buf)
     monkeypatch.setattr(main.state, "active_patient", None)
     monkeypatch.setattr(main.state, "patient", None, raising=False)
     monkeypatch.setattr(main.state, "latest_prediction", None)
