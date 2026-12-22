@@ -23,7 +23,7 @@ RESTORE = ROOT / "deploy" / "scripts" / "restore-volumes.sh"
 pytestmark = pytest.mark.skipif(not (shutil.which("bash") and shutil.which("tar") and shutil.which("sha256sum")),
                                 reason="needs bash, GNU tar and sha256sum")
 
-NAMES = ("pulseai-audit", "pulseai-consent", "pulseai-receipts")
+NAMES = ("pulseai-audit", "pulseai-consent", "pulseai-anchor")
 
 
 def run(script, *args, env=None, cwd=None):
@@ -172,7 +172,7 @@ def test_restore_refuses_archives_for_unknown_volumes(vols, tmp_path):
 
 
 def test_backup_fails_clearly_when_a_volume_is_missing(vols, tmp_path):
-    shutil.rmtree(vols / "pulseai-receipts")
+    shutil.rmtree(vols / "pulseai-anchor")
     r = run(BACKUP, "-o", str(tmp_path / "out"), env={"PULSEAI_VOLUME_ROOT": str(vols)})
     assert r.returncode != 0 and "volume directory not found" in r.stderr
     assert not list((tmp_path / "out").glob("pulseai-backup-*")), "a failed backup must leave no backup directory behind"
@@ -180,7 +180,7 @@ def test_backup_fails_clearly_when_a_volume_is_missing(vols, tmp_path):
 
 def test_prefix_follows_pulseai_name(tmp_path):
     root = tmp_path / "vols"
-    for n in ("edge-audit", "edge-consent", "edge-receipts"):
+    for n in ("edge-audit", "edge-consent", "edge-anchor"):
         (root / n / "_data").mkdir(parents=True)
         (root / n / "_data" / "f").write_text("x")
     r = run(BACKUP, "-o", str(tmp_path / "out"), env={"PULSEAI_VOLUME_ROOT": str(root), "PULSEAI_NAME": "edge"})

@@ -133,7 +133,7 @@ def test_only_frontend_and_broker_publish_ports_and_on_loopback(compose):
 def test_state_lives_on_three_separate_named_volumes(compose):
     mounts = [m for m in services(compose)["backend"]["volumes"] if isinstance(m, str)]
     named = dict(m.split(":", 1) for m in mounts)
-    assert set(named) == {"pulseai-audit", "pulseai-consent", "pulseai-receipts"}
+    assert set(named) == {"pulseai-audit", "pulseai-consent", "pulseai-anchor"}
     assert len(set(named.values())) == 3
     for vol in named:
         assert vol in compose["volumes"]
@@ -199,7 +199,7 @@ def test_docker_compose_config_accepts_the_file_and_enforces_required_vars(tmp_p
     cmd = ["docker", "compose", "--project-directory", str(project), "-f", str(COMPOSE), "config", "-q"]
 
     ok = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env={
-        **base_env, "PULSEAI_TOKEN_SECRET": "x", "PULSEAI_ID_KEY": "y", "PULSEAI_USERS_FILE_HOST": str(users)})
+        **base_env, "PULSEAI_TOKEN_SECRET": "x", "PULSEAI_ID_KEY": "y", "PULSEAI_AUDIT_RECEIPT_KEY": "z", "PULSEAI_USERS_FILE_HOST": str(users)})
     assert ok.returncode == 0, ok.stderr
 
     missing = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=base_env)

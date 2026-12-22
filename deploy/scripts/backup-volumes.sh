@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Back up the PULSEAI data volumes (audit chain, consent ledger, release receipts) as
+# Back up the PULSEAI data volumes (audit chain, consent ledger, audit receipt anchor) as
 # gzip tarballs with a SHA-256 manifest.
 #
 # Usage: deploy/scripts/backup-volumes.sh [-o OUT_ROOT] [-q] [-h]
@@ -37,7 +37,7 @@ done
 NAME="${PULSEAI_NAME:-pulseai}"
 COMPOSE_FILE="${PULSEAI_COMPOSE_FILE:-docker-compose.prod.yml}"
 VOLUME_ROOT="${PULSEAI_VOLUME_ROOT:-}"
-VOLUMES=("${NAME}-audit" "${NAME}-consent" "${NAME}-receipts")
+VOLUMES=("${NAME}-audit" "${NAME}-consent" "${NAME}-anchor")
 
 volume_dir() {
   if [[ -n "$VOLUME_ROOT" ]]; then

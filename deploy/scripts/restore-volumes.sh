@@ -49,12 +49,12 @@ VOLUME_ROOT="${PULSEAI_VOLUME_ROOT:-}"
 mapfile -t ARCHIVES < <(cd "$BACKUP_DIR" && ls -1 -- *.tar.gz 2>/dev/null)
 [[ ${#ARCHIVES[@]} -gt 0 ]] || { echo "no *.tar.gz archives in ${BACKUP_DIR}" >&2; exit 1; }
 
-# Only this volume set may be restored: names must be <prefix>-audit|consent|receipts.
+# Only this volume set may be restored: names must be <prefix>-audit|consent|anchor.
 for a in "${ARCHIVES[@]}"; do
   v="${a%.tar.gz}"
   case "$v" in
-    "${NAME}-audit"|"${NAME}-consent"|"${NAME}-receipts") ;;
-    *) echo "unexpected archive ${a} (expected ${NAME}-audit|consent|receipts)" >&2; exit 1 ;;
+    "${NAME}-audit"|"${NAME}-consent"|"${NAME}-anchor") ;;
+    *) echo "unexpected archive ${a} (expected ${NAME}-audit|consent|anchor)" >&2; exit 1 ;;
   esac
   # 2. archive member checks
   if tar -tzf "${BACKUP_DIR}/${a}" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then

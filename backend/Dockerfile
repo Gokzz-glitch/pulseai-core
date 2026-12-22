@@ -67,9 +67,9 @@ RUN apt-get update \
 RUN groupadd --system --gid 10001 pulseai \
     && useradd --system --uid 10001 --gid 10001 --no-create-home \
                --home-dir /nonexistent --shell /usr/sbin/nologin pulseai \
-    && mkdir -p /app/audit /app/consent /app/receipts \
-    && chown 10001:10001 /app/audit /app/consent /app/receipts \
-    && chmod 0750 /app/audit /app/consent /app/receipts
+    && mkdir -p /app/audit /app/consent /anchor \
+    && chown 10001:10001 /app/audit /app/consent /anchor \
+    && chmod 0750 /app/audit /app/consent /anchor
 
 COPY --from=builder /opt/venv /opt/venv
 

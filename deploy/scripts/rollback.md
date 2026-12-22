@@ -8,7 +8,7 @@ images again". Nothing here has been exercised against a real Docker daemon yet.
 
 1. Note the time and the symptom. Save logs before restarting anything:
    `docker compose -f docker-compose.prod.yml logs --no-color --since 2h > incident-$(date -u +%Y%m%dT%H%MZ).log`
-2. Do not delete volumes. The audit chain, consent ledger and receipts are not part of a
+2. Do not delete volumes. The audit chain, consent ledger and audit receipt anchor are not part of a
    code rollback and must survive it.
 
 ## 1. Find the previous good version

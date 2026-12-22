@@ -10,8 +10,12 @@
 # Required in .env or the shell (the stack refuses to start without them, on purpose):
 #   PULSEAI_TOKEN_SECRET      >= 32 random bytes, signs dashboard session tokens
 #   PULSEAI_ID_KEY            secret for pseudonymous references in logs
+#   PULSEAI_AUDIT_RECEIPT_KEY HMAC key for audit receipts (a third, different secret)
 #   PULSEAI_USERS_FILE_HOST   host path of the dashboard users file (scrypt hashes)
+# Before `build`, run deploy/scripts/stage-release.sh: the backend build context is ./backend, so
+# release/ is not inside the image unless it is staged into backend/release_data/ first.
 # Optional knobs (defaults in the ${VAR:-default} expressions below):
+#   PULSEAI_REQUIRE_RELEASE_SIGNATURE (0)
 #   PULSEAI_NAME (pulseai)  PULSEAI_IMAGE_TAG (local)  PULSEAI_BIND_ADDR (127.0.0.1)
 #   PULSEAI_UI_PORT (8080)  PULSEAI_CSP_CONNECT_EXTRA  PULSEAI_TRUSTED_PROXY (172.16.0.0/12)
 #   PULSEAI_MQTT_BIND_ADDR (127.0.0.1)  PULSEAI_MQTT_PUBLISHED_PORT (8883)
@@ -55,10 +59,20 @@ services:
       # Values here win over .env. Production mode makes the API refuse to start on unsafe settings.
       PULSEAI_DEPLOYMENT_ENV: production
       PULSEAI_AUDIT_LOG_PATH: /app/audit/pulseai_audit.log
-      # Names for the consent ledger and receipt directories belong to the privacy and release
-      # modules; confirm them against those modules when integrating (see docs/ops/deployment.md).
-      PULSEAI_CONSENT_LEDGER_DIR: /app/consent
-      PULSEAI_RECEIPTS_DIR: /app/receipts
+      # Consent ledger file (privacy module): own volume, own retention and restore rules.
+      PULSEAI_CONSENT_LEDGER_PATH: /app/consent/consent_ledger.jsonl
+      # Audit receipts (backend/audit_log.py): HMAC-keyed head-hash lines on a SEPARATE volume at
+      # /anchor, so truncating or rewriting the audit volume alone is detectable at startup.
+      # Same host disk unless you mount /anchor from another device or ship the file off-box
+      # (docs/ops/deployment.md). Exactly one uvicorn worker (backend/Dockerfile CMD): audit chain,
+      # receipt counter and replay source are per-process state (docs/adr/0002).
+      PULSEAI_AUDIT_RECEIPT_PATH: /anchor/receipts.jsonl
+      PULSEAI_AUDIT_RECEIPT_KEY: ${PULSEAI_AUDIT_RECEIPT_KEY:?set PULSEAI_AUDIT_RECEIPT_KEY to a random secret different from the others, e.g. openssl rand -base64 32}
+      PULSEAI_AUDIT_REQUIRE_RECEIPTS: "1"
+      # Release manifest (backend/release.py) is read from /app/release_data, staged into the build
+      # context by deploy/scripts/stage-release.sh. Set REQUIRE_SIGNATURE=1 once the manifest is signed.
+      PULSEAI_REQUIRE_RELEASE_MANIFEST: "1"
+      PULSEAI_REQUIRE_RELEASE_SIGNATURE: ${PULSEAI_REQUIRE_RELEASE_SIGNATURE:-0}
       PULSEAI_TOKEN_SECRET: ${PULSEAI_TOKEN_SECRET:?set PULSEAI_TOKEN_SECRET to at least 32 random bytes, e.g. openssl rand -base64 48}
       PULSEAI_ID_KEY: ${PULSEAI_ID_KEY:?set PULSEAI_ID_KEY to a random secret, e.g. openssl rand -base64 32}
       PULSEAI_USERS_FILE: /run/secrets/pulseai_users
@@ -67,11 +81,11 @@ services:
     secrets:
       - pulseai_users
     volumes:
-      # Three separate volumes: the audit chain, the consent ledger and release receipts have
-      # different retention and restore rules, so none may share a filesystem with another.
+      # Three separate volumes: the audit chain, the consent ledger and the audit receipt anchor
+      # have different retention and restore rules, so none may share a filesystem with another.
       - pulseai-audit:/app/audit
       - pulseai-consent:/app/consent
-      - pulseai-receipts:/app/receipts
+      - pulseai-anchor:/anchor
       # Only the broker's CA certificate (never its private key) is mounted into the backend.
       - type: bind
         source: ${PULSEAI_MQTT_CA_HOST:-./deploy/mosquitto/certs/ca.crt}
@@ -210,7 +224,7 @@ volumes:
     name: ${PULSEAI_NAME:-pulseai}-audit
   pulseai-consent:
     name: ${PULSEAI_NAME:-pulseai}-consent
-  pulseai-receipts:
-    name: ${PULSEAI_NAME:-pulseai}-receipts
+  pulseai-anchor:
+    name: ${PULSEAI_NAME:-pulseai}-anchor
   pulseai-mqtt-data:
     name: ${PULSEAI_NAME:-pulseai}-mqtt-data
