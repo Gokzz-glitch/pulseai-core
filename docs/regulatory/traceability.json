@@ -1,63 +1,2097 @@
 {
   "_about": "Source of truth for hazards, risk controls (requirements) and open gaps. Render with scripts/regulatory/trace.py --write. Research prototype: links show what the code does, not a risk-acceptance decision.",
   "requirements": [
-    {"id": "REQ-001", "text": "Rhythm output is one of six fixed categories; no label names VT, VF, flutter, heart block, ST change or infarction.", "standards": ["ISO 14971 7.1", "21 CFR 870.2345 special controls (output description)"], "tests": ["tests/test_rhythm_safety.py::test_fast_regular_rhythm_is_never_called_vt", "tests/test_rhythm_safety.py::test_regular_sinus_is_regular_with_correct_rate"]},
-    {"id": "REQ-002", "text": "Strips shorter than 10 s, device-reported leads-off and non-finite samples give POOR_RECORDING.", "standards": ["ISO 14971 7.1"], "tests": ["tests/test_rhythm_safety.py::test_leads_off_and_short_and_nan_are_poor_recording", "tests/test_api_and_transport.py::test_short_strip_is_poor_recording_not_error"]},
-    {"id": "REQ-003", "text": "Flat, saturated, noisy or chaotic signals give POOR_RECORDING, never a rhythm call.", "standards": ["ISO 14971 7.1"], "tests": ["tests/test_rhythm_safety.py::test_unanalysable_input_is_poor_recording_never_regular", "tests/test_rhythm_safety.py::test_saturated_amplifier_is_poor_recording"]},
-    {"id": "REQ-004", "text": "AF is called only at 50-120 bpm and a regular rhythm only at 50-100 bpm; other rates are inconclusive.", "standards": ["21 CFR 870.2345 precedent (DEN180044 output ranges)"], "tests": ["tests/test_rhythm_safety.py::test_fast_regular_rhythm_is_never_called_vt", "tests/test_rhythm_safety.py::test_slow_rhythm_is_inconclusive_not_heart_block"]},
-    {"id": "REQ-005", "text": "AF-screen weights and thresholds are fitted on the CinC 2017 development half only and frozen; the held-out half is reported with Wilson intervals.", "standards": ["IMDRF N88 GMLP", "21 CFR 870.2345 special controls (testing on an adjudicated dataset)"], "tests": ["tests/test_rhythm_safety.py::test_params_file_is_fitted_and_complete", "tests/test_rhythm_safety.py::test_irregular_rhythm_without_p_waves_is_possible_af"]},
-    {"id": "REQ-006", "text": "QRS detection is checked on MIT-BIH with beat-by-beat matching (150 ms).", "standards": ["ANSI/AAMI EC57 (method style only)"], "tests": ["tests/test_rhythm_safety.py::test_qrs_detector_finds_every_beat_on_clean_strip"]},
-    {"id": "REQ-007", "text": "Analysis is independent of signal units (ADC counts or mV) and removes 50 or 60 Hz mains.", "standards": ["ISO 14971 7.1"], "tests": ["tests/test_rhythm_safety.py::test_scale_free_adc_counts_match_millivolts", "tests/test_rhythm_safety.py::test_60hz_mains_setting"]},
-    {"id": "REQ-008", "text": "Every result says clinician review is required, carries the not-licensed / not-for-emergencies notice, and marks the score as uncalibrated.", "standards": ["IEC 62366-1 (information for safety)", "ISO 14971 7.1 (c)"], "tests": ["tests/test_api_and_transport.py::test_predict_returns_closed_category_and_no_internal_fields", "tests/test_api_and_transport.py::test_health_reports_algorithm_and_status"]},
-    {"id": "REQ-009", "text": "A leads-off event clears the live strip; samples during leads-off are dropped.", "standards": ["ISO 14971 7.1"], "tests": ["tests/test_api_and_transport.py::test_leads_off_clears_strip_and_reports_poor_recording"]},
-    {"id": "REQ-010", "text": "Public MQTT brokers are refused; a non-local broker needs TLS and a username; production startup fails on unsafe settings.", "standards": ["IEC 81001-5-1", "CDSCO MDSW guidance 2026 (cybersecurity)", "FD&C Act s.524B"], "tests": ["tests/test_api_and_transport.py::test_public_mqtt_broker_is_refused"]},
-    {"id": "REQ-011", "text": "API keys are compared in constant time; /api/predict validates sample rate, type and length.", "standards": ["IEC 81001-5-1", "OWASP ASVS 4.0 V5 (validation)"], "tests": ["tests/test_api_and_transport.py::test_predict_rejects_bad_input"]},
-    {"id": "REQ-012", "text": "The audit log is a hash chain that can be verified; logs and cloud events carry keyed pseudonymous patient references.", "standards": ["ISO 13485 4.2.5", "DPDP Act 2023 s.8"], "tests": ["tests/test_api_and_transport.py::test_audit_chain_detects_edits", "tests/test_api_and_transport.py::test_pseudonymous_id_hides_identifier"]},
-    {"id": "REQ-013", "text": "FHIR reports stay preliminary, carry no unvalidated codes and omit a missing score.", "standards": ["HL7 FHIR R4"], "tests": ["tests/test_api_and_transport.py::test_fhir_report_stays_preliminary_and_uncoded", "tests/test_api_and_transport.py::test_possible_af_carries_preliminary_fhir_report"]},
-    {"id": "REQ-014", "text": "CI blocks unsupported accuracy, regulatory, compliance and VT/VF-detection claims in user-facing text.", "standards": ["MDR 2017 (labelling)", "EU MDR Art. 7 (claims)"], "tests": ["tests/test_claims_gate.py::test_regulatory_claims_caught", "tests/test_claims_gate.py::test_negated_or_provisional_statements_pass", "ci:checks"]},
-    {"id": "REQ-015", "text": "Every CI run produces a CycloneDX SBOM.", "standards": ["FD&C Act s.524B", "IEC 81001-5-1", "CDSCO MDSW guidance 2026 (cybersecurity)"], "tests": ["ci:sbom"]},
-    {"id": "REQ-016", "text": "No remote inference in the analysis path; Firebase is off unless configured and never raises dashboard alerts.", "standards": ["ISO 14971 7.1", "DPDP Act 2023 s.8"], "tests": ["tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path"]},
-    {"id": "REQ-017", "text": "Demo replay of public recordings: the strip goes through the same analysis path as live data, the dashboard names the record and its dataset label beside the screen result, the FHIR report stays preliminary, and the 8-strip pack is shown as behaviour, never as accuracy (accuracy is the held-out CinC 2017 report).", "standards": ["ISO 14971 7.1", "IMDRF N88 GMLP (performance claims)"], "tests": ["tests/test_replay.py::test_live_analysis_of_each_strip_matches_the_recorded_result", "tests/test_replay.py::test_replay_streams_one_strip_through_the_live_pipeline", "tests/test_replay.py::test_pack_does_not_hide_disagreements", "tests/test_replay.py::test_pack_follows_the_fixed_selection_rule"]}
+    {
+      "id": "REQ-001",
+      "text": "Rhythm output is one of six fixed categories; no label names VT, VF, flutter, heart block, ST change or infarction.",
+      "standards": [
+        "ISO 14971 7.1",
+        "21 CFR 870.2345 special controls (output description)"
+      ],
+      "tests": [
+        "tests/test_rhythm_safety.py::test_fast_regular_rhythm_is_never_called_vt",
+        "tests/test_rhythm_safety.py::test_regular_sinus_is_regular_with_correct_rate"
+      ]
+    },
+    {
+      "id": "REQ-002",
+      "text": "Strips shorter than 10 s, device-reported leads-off and non-finite samples give POOR_RECORDING.",
+      "standards": [
+        "ISO 14971 7.1"
+      ],
+      "tests": [
+        "tests/test_rhythm_safety.py::test_leads_off_and_short_and_nan_are_poor_recording",
+        "tests/test_api_and_transport.py::test_short_strip_is_poor_recording_not_error"
+      ]
+    },
+    {
+      "id": "REQ-003",
+      "text": "Flat, saturated, noisy or chaotic signals give POOR_RECORDING, never a rhythm call.",
+      "standards": [
+        "ISO 14971 7.1"
+      ],
+      "tests": [
+        "tests/test_rhythm_safety.py::test_unanalysable_input_is_poor_recording_never_regular",
+        "tests/test_rhythm_safety.py::test_saturated_amplifier_is_poor_recording"
+      ]
+    },
+    {
+      "id": "REQ-004",
+      "text": "AF is called only at 50-120 bpm and a regular rhythm only at 50-100 bpm; other rates are inconclusive.",
+      "standards": [
+        "21 CFR 870.2345 precedent (DEN180044 output ranges)"
+      ],
+      "tests": [
+        "tests/test_rhythm_safety.py::test_fast_regular_rhythm_is_never_called_vt",
+        "tests/test_rhythm_safety.py::test_slow_rhythm_is_inconclusive_not_heart_block"
+      ]
+    },
+    {
+      "id": "REQ-005",
+      "text": "AF-screen weights and thresholds are fitted on the CinC 2017 development half only and frozen; the held-out half is reported with Wilson intervals.",
+      "standards": [
+        "IMDRF N88 GMLP",
+        "21 CFR 870.2345 special controls (testing on an adjudicated dataset)"
+      ],
+      "tests": [
+        "tests/test_rhythm_safety.py::test_params_file_is_fitted_and_complete",
+        "tests/test_rhythm_safety.py::test_irregular_rhythm_without_p_waves_is_possible_af"
+      ]
+    },
+    {
+      "id": "REQ-006",
+      "text": "QRS detection is checked on MIT-BIH with beat-by-beat matching (150 ms).",
+      "standards": [
+        "ANSI/AAMI EC57 (method style only)"
+      ],
+      "tests": [
+        "tests/test_rhythm_safety.py::test_qrs_detector_finds_every_beat_on_clean_strip"
+      ]
+    },
+    {
+      "id": "REQ-007",
+      "text": "Analysis is independent of signal units (ADC counts or mV) and removes 50 or 60 Hz mains.",
+      "standards": [
+        "ISO 14971 7.1"
+      ],
+      "tests": [
+        "tests/test_rhythm_safety.py::test_scale_free_adc_counts_match_millivolts",
+        "tests/test_rhythm_safety.py::test_60hz_mains_setting"
+      ]
+    },
+    {
+      "id": "REQ-008",
+      "text": "Every result says clinician review is required, carries the not-licensed / not-for-emergencies notice, and marks the score as uncalibrated.",
+      "standards": [
+        "IEC 62366-1 (information for safety)",
+        "ISO 14971 7.1 (c)"
+      ],
+      "tests": [
+        "tests/test_api_and_transport.py::test_predict_returns_closed_category_and_no_internal_fields",
+        "tests/test_api_and_transport.py::test_health_reports_algorithm_and_status"
+      ]
+    },
+    {
+      "id": "REQ-009",
+      "text": "A leads-off event clears the live strip; samples during leads-off are dropped.",
+      "standards": [
+        "ISO 14971 7.1"
+      ],
+      "tests": [
+        "tests/test_api_and_transport.py::test_leads_off_clears_strip_and_reports_poor_recording"
+      ]
+    },
+    {
+      "id": "REQ-010",
+      "text": "Public MQTT brokers are refused; a non-local broker needs TLS and a username; production startup fails on unsafe settings.",
+      "standards": [
+        "IEC 81001-5-1",
+        "CDSCO MDSW guidance 2026 (cybersecurity)",
+        "FD&C Act s.524B"
+      ],
+      "tests": [
+        "tests/test_api_and_transport.py::test_public_mqtt_broker_is_refused"
+      ]
+    },
+    {
+      "id": "REQ-011",
+      "text": "API keys are compared in constant time; /api/predict validates sample rate, type and length.",
+      "standards": [
+        "IEC 81001-5-1",
+        "OWASP ASVS 4.0 V5 (validation)"
+      ],
+      "tests": [
+        "tests/test_api_and_transport.py::test_predict_rejects_bad_input"
+      ]
+    },
+    {
+      "id": "REQ-012",
+      "text": "The audit log is a hash chain that can be verified; logs and cloud events carry keyed pseudonymous patient references.",
+      "standards": [
+        "ISO 13485 4.2.5",
+        "DPDP Act 2023 s.8"
+      ],
+      "tests": [
+        "tests/test_api_and_transport.py::test_audit_chain_detects_edits",
+        "tests/test_api_and_transport.py::test_pseudonymous_id_hides_identifier"
+      ]
+    },
+    {
+      "id": "REQ-013",
+      "text": "FHIR reports stay preliminary, carry no unvalidated codes and omit a missing score.",
+      "standards": [
+        "HL7 FHIR R4"
+      ],
+      "tests": [
+        "tests/test_api_and_transport.py::test_fhir_report_stays_preliminary_and_uncoded",
+        "tests/test_api_and_transport.py::test_possible_af_carries_preliminary_fhir_report"
+      ]
+    },
+    {
+      "id": "REQ-014",
+      "text": "CI blocks unsupported accuracy, regulatory, compliance and VT/VF-detection claims in user-facing text.",
+      "standards": [
+        "MDR 2017 (labelling)",
+        "EU MDR Art. 7 (claims)"
+      ],
+      "tests": [
+        "tests/test_claims_gate.py::test_regulatory_claims_caught",
+        "tests/test_claims_gate.py::test_negated_or_provisional_statements_pass",
+        "ci:checks"
+      ]
+    },
+    {
+      "id": "REQ-015",
+      "text": "Every CI run produces a CycloneDX SBOM.",
+      "standards": [
+        "FD&C Act s.524B",
+        "IEC 81001-5-1",
+        "CDSCO MDSW guidance 2026 (cybersecurity)"
+      ],
+      "tests": [
+        "ci:sbom"
+      ]
+    },
+    {
+      "id": "REQ-016",
+      "text": "No remote inference in the analysis path; Firebase is off unless configured and never raises dashboard alerts.",
+      "standards": [
+        "ISO 14971 7.1",
+        "DPDP Act 2023 s.8"
+      ],
+      "tests": [
+        "tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path"
+      ]
+    },
+    {
+      "id": "REQ-017",
+      "text": "Demo replay of public recordings: the strip goes through the same analysis path as live data, the dashboard names the record and its dataset label beside the screen result, the FHIR report stays preliminary, and the 8-strip pack is shown as behaviour, never as accuracy (accuracy is the held-out CinC 2017 report).",
+      "standards": [
+        "ISO 14971 7.1",
+        "IMDRF N88 GMLP (performance claims)"
+      ],
+      "tests": [
+        "tests/test_replay.py::test_live_analysis_of_each_strip_matches_the_recorded_result",
+        "tests/test_replay.py::test_replay_streams_one_strip_through_the_live_pipeline",
+        "tests/test_replay.py::test_pack_does_not_hide_disagreements",
+        "tests/test_replay.py::test_pack_follows_the_fixed_selection_rule"
+      ]
+    },
+    {
+      "id": "REQ-018",
+      "text": "The API shall authenticate dashboard users with per-user scrypt-hashed passwords and short-lived HMAC bearer tokens; unknown user and wrong password shall be indistinguishable.",
+      "standards": [
+        "OWASP ASVS V2/V3 (aligned, not assessed)",
+        "IEC 81001-5-1 (security, partial)"
+      ],
+      "tests": [
+        "tests/test_auth_core.py::test_hash_format_and_roundtrip",
+        "tests/test_auth_core.py::test_tampered_or_malformed_tokens_are_refused",
+        "tests/test_auth_api.py::test_unknown_user_and_bad_password_are_indistinguishable",
+        "tests/test_auth_api.py::test_expired_token_is_401_and_refresh_cannot_revive_it"
+      ]
+    },
+    {
+      "id": "REQ-019",
+      "text": "Every HTTP route shall require a minimum role (viewer<operator<admin) from one policy table; routes missing from the table shall require admin; X-API-Key shall be operator only.",
+      "standards": [
+        "IEC 81001-5-1 (partial)",
+        "OWASP ASVS V4 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_role_matrix",
+        "tests/test_auth_api.py::test_every_route_in_the_app_has_an_expected_level",
+        "tests/test_auth_api.py::test_unknown_routes_fail_closed_to_admin",
+        "tests/test_auth_api.py::test_x_api_key_cannot_reach_admin_routes"
+      ]
+    },
+    {
+      "id": "REQ-020",
+      "text": "Tokens shall be revocable (logout) and expire; removed or demoted users shall lose access on the next request.",
+      "standards": [
+        "OWASP ASVS V3 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_logout_revokes_the_token",
+        "tests/test_auth_api.py::test_removed_user_loses_access_immediately",
+        "tests/test_auth_core.py::test_demoted_user_gets_the_lower_role",
+        "tests/test_auth_core.py::test_expired_token_is_refused_at_exactly_exp"
+      ]
+    },
+    {
+      "id": "REQ-021",
+      "text": "Login shall be throttled per username and client IP (429 with Retry-After) and per IP; /api/predict shall be token-bucket limited per principal.",
+      "standards": [
+        "OWASP ASVS V2.2 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_login_throttle_per_username_and_ip",
+        "tests/test_auth_api.py::test_login_ip_bucket",
+        "tests/test_auth_api.py::test_predict_token_bucket_per_principal",
+        "tests/test_auth_core.py::test_failure_throttle_blocks_then_expires_and_hammering_does_not_extend_it"
+      ]
+    },
+    {
+      "id": "REQ-022",
+      "text": "The WebSocket shall authenticate with a first message and close with 4401 on timeout or bad token; no credential shall be accepted in a URL.",
+      "standards": [
+        "OWASP ASVS V3/V13 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_ws_ok_then_snapshot",
+        "tests/test_auth_api.py::test_ws_no_first_message_times_out_with_4401",
+        "tests/test_auth_api.py::test_ws_expired_and_revoked_and_tampered_tokens_are_4401",
+        "tests/test_auth_api.py::test_ws_credentials_in_the_url_do_not_authenticate",
+        "tests/test_auth_api.py::test_no_route_takes_a_credential_as_a_query_parameter"
+      ]
+    },
+    {
+      "id": "REQ-023",
+      "text": "Request bodies shall be capped (default 2 MiB, 8 KiB on auth routes) and /api/predict shall bound sample count and fs; API responses shall carry security headers.",
+      "standards": [
+        "OWASP ASVS V13/V14 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_body_cap_by_content_length",
+        "tests/test_auth_api.py::test_body_cap_applies_to_chunked_uploads_without_content_length",
+        "tests/test_auth_api.py::test_predict_sample_cap_and_fs_bounds",
+        "tests/test_auth_api.py::test_security_headers_on_api_responses"
+      ]
+    },
+    {
+      "id": "REQ-024",
+      "text": "In production the API shall refuse to start without a >=32-byte token secret, without a users file or API key, with weak scrypt parameters or a CORS wildcard.",
+      "standards": [
+        "IEC 81001-5-1 (secure by default, partial)"
+      ],
+      "tests": [
+        "tests/test_auth_core.py::test_production_refuses_unsafe_settings",
+        "tests/test_auth_core.py::test_production_refuses_wildcard_cors_empty_users_and_weak_hashes",
+        "tests/test_auth_api.py::test_main_startup_refuses_unsafe_production_config"
+      ]
+    },
+    {
+      "id": "REQ-025",
+      "text": "Credentials, tokens and raw unknown usernames shall not appear in audit records; users shall be managed with a CLI that writes the users file 0600.",
+      "standards": [
+        "OWASP ASVS V7 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_login_audit_never_holds_passwords_tokens_or_unknown_names",
+        "tests/test_auth_cli.py::test_file_is_0600_and_no_temp_files_are_left",
+        "tests/test_auth_cli.py::test_weak_passwords_are_refused"
+      ]
+    },
+    {
+      "id": "REQ-026",
+      "text": "The backend shall accept ECG data only as strictly validated frame v2 batches (exact key set, integer types and ranges, dev regex and topic binding, n equals len(adc), payload size cap, no duplicate keys or non-finite numbers) and shall never re-read a malformed v2 payload as a legacy sample.",
+      "standards": [
+        "IEC 62304:2006+A1:2015 5.5 (software unit implementation and verification, aligned with)",
+        "IEC 81001-5-1 (input validation, aligned with)"
+      ],
+      "tests": [
+        "tests/test_frames_parser.py::test_malformed_frames_are_rejected_with_a_reason",
+        "tests/test_frames_parser.py::test_dev_must_equal_the_topic_device",
+        "tests/test_frames_parser.py::test_extreme_valid_frame_fits_the_payload_cap",
+        "tests/test_frames_pipeline.py::test_bad_frames_are_counted_not_analysed_and_never_read_as_legacy"
+      ]
+    },
+    {
+      "id": "REQ-027",
+      "text": "The backend shall detect, per device stream, a boot change, duplicate or older seq (replay or reorder), seq gaps, t0 jumps, clock drift beyond the jitter tolerance and leads-off batches, and shall never let a duplicated or reordered batch alter a strip.",
+      "standards": [
+        "IEC 62304:2006+A1:2015 5.5 (aligned with)"
+      ],
+      "tests": [
+        "tests/test_frames_timing.py::test_replayed_and_reordered_batches_are_dropped_and_do_not_change_the_strip",
+        "tests/test_frames_timing.py::test_boot_change_resets_the_strip_and_reports_the_restart",
+        "tests/test_frames_timing.py::test_seq_wraps_at_uint32_without_a_false_gap",
+        "tests/test_frames_timing.py::test_t0_going_backwards_restarts_the_strip",
+        "tests/test_frames_timing.py::test_leads_off_batch_restarts_the_strip"
+      ]
+    },
+    {
+      "id": "REQ-028",
+      "text": "A strip shall be analysed only if it is one contiguous run of samples, or its total missing time is below 0.5 percent and no single gap exceeds 100 ms; otherwise the result shall be POOR_RECORDING with a reason string, with no new result category and no silent interpolation (filled samples and gap count are always reported).",
+      "standards": [
+        "IEC 62304:2006+A1:2015 5.5 (aligned with)",
+        "ISO 14971:2019 7 (risk control, aligned with)"
+      ],
+      "tests": [
+        "tests/test_frames_timing.py::test_120_ms_gap_is_not_analysable",
+        "tests/test_frames_timing.py::test_exactly_100_ms_gap_is_tolerated_and_the_fill_is_reported",
+        "tests/test_frames_timing.py::test_scattered_loss_under_half_a_percent_is_analysed",
+        "tests/test_frames_timing.py::test_scattered_loss_over_half_a_percent_is_not_analysed",
+        "tests/test_frames_timing.py::test_clean_stream_analysis_equals_direct_analysis_of_the_same_samples",
+        "tests/test_frames_pipeline.py::test_gap_strip_comes_out_as_poor_recording_with_the_timing_reason"
+      ]
+    },
+    {
+      "id": "REQ-029",
+      "text": "Legacy single-sample input (no timing evidence) shall be refused in production unless PULSEAI_ALLOW_LEGACY_SAMPLES=1, and every result built from it shall carry timing_verified false; only results from v2 frames carry timing_verified true.",
+      "standards": [
+        "ISO 14971:2019 7 (aligned with)"
+      ],
+      "tests": [
+        "tests/test_frames_pipeline.py::test_legacy_samples_refused_in_production_unless_opted_in",
+        "tests/test_frames_pipeline.py::test_legacy_samples_accepted_in_development",
+        "tests/test_frames_pipeline.py::test_http_and_serial_legacy_paths_are_gated_too",
+        "tests/test_frames_pipeline.py::test_legacy_buffer_path_and_rest_predict_are_marked_not_timing_verified",
+        "tests/test_frames_pipeline.py::test_clean_v2_strip_is_analysed_at_the_device_rate_and_marked_verified"
+      ]
+    },
+    {
+      "id": "REQ-030",
+      "text": "Every v2 frame shall pass through the single hook device_auth_hook(frame) -> (ok, reason) before it reaches the stream tracker; a veto drops the frame, and in production the default hook fails closed until a device-authentication module replaces it. The frames module builds the canonical MAC string and passes the contract known-answer vector but does not verify MACs.",
+      "standards": [
+        "IEC 81001-5-1 (authentication, aligned with)"
+      ],
+      "tests": [
+        "tests/test_frames_pipeline.py::test_device_auth_hook_can_veto_a_frame",
+        "tests/test_frames_pipeline.py::test_device_auth_hook_default_fails_closed_in_production",
+        "tests/test_frames_parser.py::test_known_answer_vector_canonical_string_and_mac"
+      ]
+    },
+    {
+      "id": "REQ-031",
+      "text": "Consent is recorded in an append-only ledger (separate file from the audit chain) holding only opaque ids, notice version, purposes, timestamps and a keyed pseudonymous subject reference; withdrawals are events; state is rebuilt from the ledger after restart and a ledger write failure fails closed.",
+      "standards": [
+        "DPDP Act 2023 s.5-6",
+        "DPDP Rules 2025 r.3 (from 13 May 2027)",
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_privacy_service.py::test_ledger_holds_only_opaque_fields_and_is_append_only",
+        "tests/test_privacy_service.py::test_ledger_is_a_different_file_from_the_audit_chain",
+        "tests/test_privacy_service.py::test_withdrawal_survives_a_restart",
+        "tests/test_privacy_service.py::test_consent_state_is_rebuilt_from_the_ledger",
+        "tests/test_privacy_service.py::test_ledger_write_failure_fails_closed",
+        "tests/test_privacy_service.py::test_bad_consent_bodies_record_nothing"
+      ]
+    },
+    {
+      "id": "REQ-032",
+      "text": "In production no patient session starts without an active, current-notice consent (403 consent_required); a stale, withdrawn, unknown or malformed consent id is refused; a missing fiduciary identity is visible in the notice and blocks production consent.",
+      "standards": [
+        "DPDP Act 2023 s.6",
+        "ISO 14971"
+      ],
+      "tests": [
+        "tests/test_privacy_api.py::test_production_without_consent_is_403_consent_required",
+        "tests/test_privacy_service.py::test_production_needs_a_valid_consent_and_development_does_not",
+        "tests/test_privacy_service.py::test_stale_consent_cannot_start_a_session",
+        "tests/test_privacy_service.py::test_a_bad_consent_id_is_refused_even_in_development",
+        "tests/test_privacy_service.py::test_unset_fiduciary_is_visible_in_the_notice_and_blocks_production_consent"
+      ]
+    },
+    {
+      "id": "REQ-033",
+      "text": "POST /api/patient accepts only consent_id, age_years, implanted_device and an optional pseudonymous label (<=24 chars, [A-Za-z0-9 _-]); names or free text are refused without echo; age_years and implanted_device are exposed on state.patient / state.active_patient for eligibility; defaults are fail-safe (device unknown).",
+      "standards": [
+        "DPDP Act 2023 (section not verified in-repo)",
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_privacy_service.py::test_patient_body_is_validated_and_values_are_never_echoed",
+        "tests/test_privacy_service.py::test_pseudonymous_labels_are_accepted",
+        "tests/test_privacy_service.py::test_session_defaults_are_fail_safe_and_repr_hides_personal_fields",
+        "tests/test_privacy_api.py::test_old_style_body_with_a_name_is_refused_and_nothing_is_kept",
+        "tests/test_privacy_api.py::test_label_that_is_not_a_pseudonym_is_refused_without_echo",
+        "tests/test_privacy_api.py::test_access_and_end_of_session_endpoints"
+      ]
+    },
+    {
+      "id": "REQ-034",
+      "text": "No label, age, device, consent id or name appears in the audit chain, the consent ledger, application logs or API outputs after a full session.",
+      "standards": [
+        "DPDP Act 2023 (section not verified in-repo)",
+        "CERT-In Directions 2022"
+      ],
+      "tests": [
+        "tests/test_privacy_api.py::test_full_session_leaves_no_label_or_age_in_audit_ledger_logs_or_outputs"
+      ]
+    },
+    {
+      "id": "REQ-035",
+      "text": "Withdrawal ends the bound session and clears ECG-derived session data; erasure (admin) drops session data, writes a ledger tombstone and an identifier-free audit tombstone, stays verifiable, survives restart and blocks reuse of the consent id; a new session never inherits the previous person's ECG.",
+      "standards": [
+        "DPDP Act 2023 (section not verified in-repo)"
+      ],
+      "tests": [
+        "tests/test_privacy_api.py::test_withdrawal_ends_the_session_and_erases_what_was_derived_from_the_ecg",
+        "tests/test_privacy_api.py::test_erase_end_to_end",
+        "tests/test_privacy_api.py::test_a_new_session_never_inherits_the_previous_persons_ecg",
+        "tests/test_privacy_service.py::test_erase_writes_tombstones_and_blocks_reuse",
+        "tests/test_privacy_service.py::test_erase_state_survives_a_restart",
+        "tests/test_privacy_service.py::test_withdrawal_ends_only_the_session_bound_to_that_consent"
+      ]
+    },
+    {
+      "id": "REQ-036",
+      "text": "Session data expires after PULSEAI_SESSION_TTL_SECONDS (default 24 h, clamped); consent-ledger records of ended consents are purged after a configurable retention (default 365 days); audit retention is not shortened below 180 days by this module.",
+      "standards": [
+        "DPDP Act 2023 (section not verified in-repo)",
+        "CERT-In Directions 2022 (180-day log retention)"
+      ],
+      "tests": [
+        "tests/test_privacy_service.py::test_session_expires_after_the_ttl_and_the_hook_runs",
+        "tests/test_privacy_service.py::test_sweep_enforces_the_ttl_without_any_request",
+        "tests/test_privacy_service.py::test_ttl_comes_from_the_environment_and_is_clamped",
+        "tests/test_privacy_service.py::test_ledger_retention_purges_old_ended_consents_only",
+        "tests/test_privacy_service.py::test_ledger_retention_is_configurable_and_defaults_to_one_year",
+        "tests/test_privacy_api.py::test_session_ttl_ends_the_session_and_clears_the_ecg"
+      ]
+    },
+    {
+      "id": "REQ-037",
+      "text": "Firebase summary publishing needs an active consent including the cloud_summary purpose AND PULSEAI_FIREBASE_CONSENT_OK=1 (cross-border acknowledgement); withdrawn consent stops publication; a missing acknowledgement is warned at startup.",
+      "standards": [
+        "DPDP Act 2023 (section not verified in-repo)"
+      ],
+      "tests": [
+        "tests/test_privacy_api.py::test_firebase_summary_needs_consent_and_acknowledgement",
+        "tests/test_privacy_service.py::test_cloud_gate_needs_acknowledgement_and_a_cloud_summary_consent",
+        "tests/test_privacy_service.py::test_withdrawn_consent_stops_publication",
+        "tests/test_privacy_service.py::test_firebase_acknowledgement_warning"
+      ]
+    },
+    {
+      "id": "REQ-038",
+      "text": "The served privacy notice equals docs/privacy/notice-v1.md, names version, purposes and retention, and states its own unfinished status.",
+      "standards": [
+        "DPDP Act 2023 s.5"
+      ],
+      "tests": [
+        "tests/test_privacy_service.py::test_notice_doc_matches_the_text_the_api_serves",
+        "tests/test_privacy_service.py::test_notice_names_version_purposes_retention_and_its_own_status",
+        "tests/test_privacy_api.py::test_notice_endpoint_is_open_and_versioned"
+      ]
+    },
+    {
+      "id": "REQ-039",
+      "text": "The audit hash chain stays verifiable across rotated segments; verification reports an edited, deleted, inserted, reordered or missing record or segment.",
+      "standards": [
+        "ISO 13485 4.2.5"
+      ],
+      "tests": [
+        "tests/test_audit_receipts.py::test_edit_in_place_detected",
+        "tests/test_audit_receipts.py::test_deleted_record_detected",
+        "tests/test_audit_receipts.py::test_inserted_record_detected",
+        "tests/test_audit_receipts.py::test_reordered_records_detected",
+        "tests/test_audit_rotation_retention.py::test_size_rotation_keeps_the_chain_verifiable",
+        "tests/test_audit_rotation_retention.py::test_deleted_middle_segment_detected",
+        "tests/test_audit_rotation_retention.py::test_swapped_segments_detected"
+      ]
+    },
+    {
+      "id": "REQ-040",
+      "text": "HMAC-keyed prefix receipts are written to a separate path; verification detects tail truncation, a re-chained rewrite and forged, reordered or deleted receipts. A rewrite by someone holding the key and both files is NOT detected (documented).",
+      "standards": [
+        "ISO 13485 4.2.5",
+        "OWASP ASVS 4.0 V7 (log integrity)"
+      ],
+      "tests": [
+        "tests/test_audit_receipts.py::test_tail_truncation_is_caught_by_receipts_not_by_the_chain",
+        "tests/test_audit_receipts.py::test_rewrite_with_recomputed_hashes_is_caught_by_receipts",
+        "tests/test_audit_receipts.py::test_forged_receipt_detected",
+        "tests/test_audit_receipts.py::test_deleted_receipt_tail_and_file_detected_through_the_chain",
+        "tests/test_audit_receipts.py::test_documented_limit_attacker_holding_key_and_both_files_is_not_detected"
+      ]
+    },
+    {
+      "id": "REQ-041",
+      "text": "The audit chain and receipts are verified at startup; production refuses to start on a mismatch or on receipt misconfiguration, development logs a loud error.",
+      "standards": [
+        "ISO 13485 4.2.5",
+        "IEC 81001-5-1"
+      ],
+      "tests": [
+        "tests/test_audit_startup.py::test_production_refuses_to_start_on_a_broken_chain",
+        "tests/test_audit_startup.py::test_production_refuses_to_start_when_receipts_show_truncation",
+        "tests/test_audit_startup.py::test_development_warns_loudly_and_keeps_running",
+        "tests/test_audit_startup.py::test_production_misconfiguration_is_fatal"
+      ]
+    },
+    {
+      "id": "REQ-042",
+      "text": "Retention deletes only whole rotated segments older than the retention period, never below 180 days, and logs the purge in the chain before deleting.",
+      "standards": [
+        "CERT-In Directions 2022 (180-day logs)",
+        "ISO 13485 4.2.5"
+      ],
+      "tests": [
+        "tests/test_audit_rotation_retention.py::test_retention_floor_is_180_days",
+        "tests/test_audit_rotation_retention.py::test_retention_purges_only_whole_expired_segments",
+        "tests/test_audit_rotation_retention.py::test_retention_never_touches_the_active_segment_or_young_segments",
+        "tests/test_audit_rotation_retention.py::test_purge_is_logged_before_files_are_removed"
+      ]
+    },
+    {
+      "id": "REQ-043",
+      "text": "An offline, stdlib-only CLI verifies a directory of segments and receipts and exits 0 (verified), 1 (failed) or 2 (usage error).",
+      "standards": [
+        "ISO 13485 4.2.5"
+      ],
+      "tests": [
+        "tests/test_audit_cli.py::test_clean_directory_exits_zero_and_reports_json",
+        "tests/test_audit_cli.py::test_tampered_segment_exits_one",
+        "tests/test_audit_cli.py::test_truncation_needs_receipts_to_be_seen"
+      ]
+    },
+    {
+      "id": "REQ-044",
+      "text": "The analysis entry point used by the backend (input_guard.safe_analyze_strip) never raises and always returns one of the six defined categories, for any input including non-finite, out-of-range, wrong-type, empty and oversize input; rejected input yields POOR_RECORDING with a reason string and never a new category.",
+      "standards": [
+        "IEC 62304",
+        "ISO 14971"
+      ],
+      "tests": [
+        "tests/test_robust_guard.py::test_hostile_input_never_raises_and_stays_in_the_closed_set",
+        "tests/test_robust_guard.py::test_main_analyse_never_raises_on_what_the_live_buffer_could_hold",
+        "tests/test_robust_guard.py::test_predict_endpoint_answers_hostile_json_without_a_server_error",
+        "tests/test_robust_fuzz.py::test_seeded_corpus_has_no_invariant_violation"
+      ]
+    },
+    {
+      "id": "REQ-045",
+      "text": "The guard never alters a decision: for input inside the algorithm's domain its result is byte-identical to the frozen rhythm.analyze_strip result.",
+      "standards": [
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_robust_guard.py::test_guard_returns_the_frozen_result_unchanged_for_in_domain_input",
+        "tests/test_robust_guard.py::test_main_analyse_goes_through_the_guard",
+        "tests/test_robust_fuzz.py::test_seeded_corpus_has_no_invariant_violation"
+      ]
+    },
+    {
+      "id": "REQ-046",
+      "text": "Heart-rate gates hold for any input: POSSIBLE_AF is returned only at 50-120 bpm and REGULAR_NO_AF only at 50-100 bpm; no output text names a ventricular or other non-AF rhythm.",
+      "standards": [
+        "ISO 14971"
+      ],
+      "tests": [
+        "tests/test_robust_fuzz.py::test_hr_gates_hold_on_a_rate_sweep",
+        "tests/test_robust_fuzz.py::test_seeded_corpus_has_no_invariant_violation"
+      ]
+    },
+    {
+      "id": "REQ-047",
+      "text": "Runtime and memory are bounded: sampling rate 100-2000 Hz, strip length at most 600 s, finite amplitude at most 1e12; a 10 min strip analyses in well under 5 s on a 4-vCPU box (measured 0.09-0.61 s, see the evidence doc).",
+      "standards": [
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_robust_guard.py::test_fs_boundaries_follow_the_api_envelope",
+        "tests/test_robust_guard.py::test_length_and_amplitude_boundaries",
+        "tests/test_robust_fuzz.py::test_runtime_is_bounded_for_30_s_and_10_min_strips"
+      ]
+    },
+    {
+      "id": "REQ-048",
+      "text": "The analysis is deterministic (same input, same result, no hidden global state) and does not mutate its input.",
+      "standards": [
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_robust_fuzz.py::test_deterministic_and_free_of_hidden_global_state",
+        "tests/test_robust_guard.py::test_guard_does_not_mutate_its_input"
+      ]
+    },
+    {
+      "id": "REQ-049",
+      "text": "release/manifest.json pins SHA-256 hashes of backend/rhythm.py, rhythm_params.json, the replay pack, the evaluation JSONs cited in the README and regulatory documents, and the frontend lockfile, plus the algorithm version. Output is deterministic and has no wall-clock time in the hashed part; `scripts/release_manifest.py --check` exits 1 when any covered file, entry or version differs from the manifest.",
+      "standards": [
+        "IEC 62304 8.1",
+        "FDA PCCP guidance (Dec 2024)",
+        "CDSCO MDSW guidance 2026 (algorithm change)"
+      ],
+      "tests": [
+        "tests/test_release_manifest.py::test_committed_manifest_matches_the_tree",
+        "tests/test_release_manifest.py::test_check_is_deterministic_across_runs",
+        "tests/test_release_manifest.py::test_changed_parameter_without_regenerating_fails_check",
+        "tests/test_release_manifest.py::test_one_extra_byte_in_any_covered_file_fails_check",
+        "tests/test_release_manifest.py::test_generate_refuses_when_params_and_code_disagree_on_the_algorithm_version"
+      ]
+    },
+    {
+      "id": "REQ-050",
+      "text": "At startup the backend re-hashes the rhythm.py, parameter file and replay pack it actually loaded and compares them with the manifest. Production (or PULSEAI_REQUIRE_RELEASE_MANIFEST=1) refuses to start when the manifest is missing or any file differs; development logs a warning. /health and /api/health report release {algorithm_version, manifest_present, verified, signature} without file paths.",
+      "standards": [
+        "IEC 62304 8.1",
+        "IEC 81001-5-1"
+      ],
+      "tests": [
+        "tests/test_release_runtime.py::test_production_refuses_a_tampered_release_by_default",
+        "tests/test_release_runtime.py::test_production_refuses_a_missing_manifest_by_default",
+        "tests/test_release_runtime.py::test_development_warns_but_starts",
+        "tests/test_release_runtime.py::test_the_params_file_actually_loaded_is_the_one_hashed",
+        "tests/test_release_runtime.py::test_startup_event_in_production_stops_on_a_mismatched_release",
+        "tests/test_release_runtime.py::test_health_exposes_the_release_block_and_no_paths"
+      ]
+    },
+    {
+      "id": "REQ-051",
+      "text": "The manifest carries a detached Ed25519 signature over its canonical bytes. Verification at startup is pure Python (RFC 8032) and is tested against the RFC vectors and against openssl; signing uses openssl with a private key kept outside the repository; a present public key makes a valid signature mandatory. This gives integrity and provenance for the owner's releases, not a regulator's certificate.",
+      "standards": [
+        "IEC 81001-5-1",
+        "FD&C Act s.524B"
+      ],
+      "tests": [
+        "tests/test_release_signature.py::test_rfc8032_vectors_verify",
+        "tests/test_release_signature.py::test_fixture_signature_verifies_without_openssl",
+        "tests/test_release_signature.py::test_keygen_sign_verify_roundtrip_and_cross_check",
+        "tests/test_release_signature.py::test_keygen_refuses_repo_paths_and_overwrite",
+        "tests/test_release_signature.py::test_no_private_key_is_committed",
+        "tests/test_release_runtime.py::test_public_key_without_signature_is_a_failure_not_a_silent_downgrade"
+      ]
+    },
+    {
+      "id": "REQ-052",
+      "text": "Population eligibility gate: a declared subject who is under 18, over 110, has an implanted pacemaker or ICD, or whose age or device value cannot be read gets NO rhythm result. POST /api/predict returns HTTP 422 {status: not_analysed, reason: population_not_evaluated, detail} and the live stream publishes the same status; neither carries a category or a FHIR report, and the live path pushes nothing to the cloud and clears the previous diagnostic. Replay of public recordings and development without a subject are exempt and report eligibility_confirmed false.",
+      "standards": [
+        "ISO 14971",
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_eligibility_gate.py::test_out_of_range_ages_are_refused",
+        "tests/test_eligibility_gate.py::test_pacemaker_and_icd_are_always_refused",
+        "tests/test_eligibility_gate.py::test_demo_replay_is_exempt_whatever_the_session_holds",
+        "tests/test_eligibility_gate.py::test_refusal_body_is_exactly_status_reason_detail_without_category",
+        "tests/test_eligibility_api.py::test_excluded_subject_gets_422_not_analysed_with_no_category",
+        "tests/test_eligibility_api.py::test_live_excluded_session_publishes_not_analysed_without_category",
+        "tests/test_eligibility_api.py::test_live_replay_of_public_recording_is_exempt_even_in_production",
+        "tests/test_eligibility_api.py::test_six_categories_are_unchanged"
+      ]
+    },
+    {
+      "id": "REQ-053",
+      "text": "Fail closed in production: a missing subject, a missing age, or a missing or unknown implanted_device is refused; an age or device value that cannot be read (string, NaN, negative, bool, unrecognised device) is refused in every mode. eligibility_confirmed is true only for a declared adult aged 18 to 110 with implanted_device none. The declaration is operator-attested; the software does not verify it.",
+      "standards": [
+        "ISO 14971",
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_eligibility_gate.py::test_unreadable_age_is_refused_in_both_modes",
+        "tests/test_eligibility_gate.py::test_garbage_device_is_refused_in_both_modes",
+        "tests/test_eligibility_gate.py::test_unknown_device_is_refused_in_production_allowed_unconfirmed_in_development",
+        "tests/test_eligibility_gate.py::test_no_subject_in_production_is_refused",
+        "tests/test_eligibility_api.py::test_production_requires_a_subject",
+        "tests/test_eligibility_api.py::test_production_refuses_incomplete_subjects",
+        "tests/test_eligibility_api.py::test_live_production_with_incomplete_session_is_refused"
+      ]
+    },
+    {
+      "id": "REQ-054",
+      "text": "Each refusal writes an audit event analysis_refused holding only the reason, a closed rule code and the path (predict or live): no age, device value or patient reference. Live refusals are written once per change of session or rule, not every analysis cycle.",
+      "standards": [
+        "ISO 14971",
+        "IEC 62304"
+      ],
+      "tests": [
+        "tests/test_eligibility_gate.py::test_live_refusal_is_audited_once_per_change_and_carries_no_identifier",
+        "tests/test_eligibility_api.py::test_live_refusal_is_audited_once_not_every_cycle",
+        "tests/test_eligibility_api.py::test_excluded_subject_gets_422_not_analysed_with_no_category"
+      ]
+    },
+    {
+      "id": "REQ-055",
+      "text": "Optional paced-rhythm advisory (PULSEAI_PACED_ADVISORY=1, off by default, unvalidated): flags a regular train of equal narrow spikes as possible_paced_rhythm in result and audit metadata only. It never changes the category or any other result field and never refuses.",
+      "standards": [
+        "ISO 14971"
+      ],
+      "tests": [
+        "tests/test_eligibility_paced.py::test_off_by_default",
+        "tests/test_eligibility_paced.py::test_advisory_adds_metadata_but_never_changes_the_result",
+        "tests/test_eligibility_paced.py::test_flag_on_regular_equal_narrow_spikes",
+        "tests/test_eligibility_paced.py::test_no_flag_on_unpaced_synthetic_strips",
+        "tests/test_eligibility_paced.py::test_flag_audit_rows_are_rate_limited_but_every_result_carries_the_flag"
+      ]
+    },
+    {
+      "id": "REQ-056",
+      "text": "The dashboard bundle embeds no API key; the user token is held in memory only, refreshed before expiry, and a 401 returns to sign-in.",
+      "standards": [
+        "OWASP ASVS (session management, aligned with; not audited)"
+      ],
+      "tests": [
+        "frontend/src/api/client.test.ts::keeps the token in memory only: nothing in localStorage, sessionStorage or cookies",
+        "frontend/src/api/session.test.ts::refreshes before the 900 s token expires and swaps the token",
+        "frontend/src/components/flow.test.tsx::losing the session (401 elsewhere) returns to sign-in with the reason, and drops the consent"
+      ]
+    },
+    {
+      "id": "REQ-057",
+      "text": "No ECG is fetched or shown before explicit consent and person details; consent loss (403 consent_required) returns to the consent step.",
+      "standards": [
+        "IEC 62304 (software requirement, aligned with; not assessed)"
+      ],
+      "tests": [
+        "frontend/src/components/flow.test.tsx::operator: sign-in -> consent (no dashboard yet) -> person details -> an under-18 refusal keeps the dashboard closed",
+        "frontend/src/components/flow.test.tsx::a 403 consent_required at the person step sends the user back to the consent step with an explanation"
+      ]
+    },
+    {
+      "id": "REQ-058",
+      "text": "A refusal (client pre-check, 422 not_analysed, or a live message with status and no category) is shown without any rhythm category, score or heart rate, and any earlier result is dropped.",
+      "standards": [
+        "ISO 14971 (risk control, aligned with; not assessed)"
+      ],
+      "tests": [
+        "frontend/src/hooks/useLiveData.test.tsx::a live message with status \"not_analysed\" and no category becomes a refusal: no category, no earlier result kept",
+        "frontend/src/components/flow.test.tsx::a refusal shows the server detail and never a category, chip, heart rate or score"
+      ]
+    },
+    {
+      "id": "REQ-059",
+      "text": "Stale data, a dropped stream and an unreachable backend are shown as such, and a result received before the stream dropped or older than 90 s is labelled as the previous result.",
+      "standards": [
+        "IEC 62366-1 (use-related risk, aligned with; not assessed)"
+      ],
+      "tests": [
+        "frontend/src/lib/wording.test.ts::connected but no new data for longer than the stale limit is \"stale\", not live",
+        "frontend/src/components/flow.test.tsx::a result from before the stream dropped, or older than 90 s, is labelled as the previous result"
+      ]
+    },
+    {
+      "id": "REQ-060",
+      "text": "Safety wording: persistent not-a-licensed-device banner, battery-only warning at the start action, 12-lead note for possible AF, uncalibrated score note; no claim, clearance or diagnosis wording.",
+      "standards": [
+        "IEC 62366-1 (labelling, aligned with; not assessed)"
+      ],
+      "tests": [
+        "frontend/src/lib/wording.test.ts::has the persistent banner, the battery-only warning, the 12-lead note and the score note",
+        "frontend/src/lib/wording.test.ts::never uses language that implies clearance (\"normal\", \"all clear\", \"healthy\")"
+      ]
+    },
+    {
+      "id": "REQ-061",
+      "text": "Text contrast of the colour tokens is at least 4.5:1 and the focus ring at least 3:1 (computed).",
+      "standards": [
+        "WCAG 2.2 SC 1.4.3, 1.4.11 (checked by computation only; no audit)"
+      ],
+      "tests": [
+        "frontend/src/styles/contrast.test.ts::every text colour reaches 4.5:1 on every surface and tint it is used on",
+        "frontend/src/styles/contrast.test.ts::the focus ring reaches 3:1 against the page and the panels (SC 1.4.11)"
+      ]
+    },
+    {
+      "id": "REQ-062",
+      "text": "Application logs never contain ADC/sample arrays, patient identifiers, labels or ages, tokens, API keys, Authorization values or secret-bearing query strings; untrusted input cannot forge log lines; log volume is bounded.",
+      "standards": [
+        "IEC 62304 (problem-resolution/maintenance input; clauses not verified)",
+        "OWASP ASVS logging requirements (not verified)",
+        "GDPR/DPDP data minimisation principle (principle only, no compliance claim)"
+      ],
+      "tests": [
+        "tests/test_observability_logging.py::test_secret_never_reaches_the_log_stream",
+        "tests/test_observability_logging.py::test_structured_extras_are_redacted_by_key_and_by_value",
+        "tests/test_observability_logging.py::test_every_line_is_one_json_object_even_with_newline_injection",
+        "tests/test_observability_logging.py::test_rate_limit_caps_a_stream_of_ever_changing_messages",
+        "tests/test_observability_ready.py::test_no_phi_or_secrets_in_logs_during_a_full_predict_flow"
+      ]
+    },
+    {
+      "id": "REQ-063",
+      "text": "The metrics endpoint is closed by default (loopback, admin role or bearer token only), is not unlocked by a same-host reverse proxy, and exposes no identifiers; label cardinality is bounded.",
+      "standards": [
+        "OWASP ASVS access control (not verified)"
+      ],
+      "tests": [
+        "tests/test_observability_metrics.py::test_metrics_open_to_direct_loopback_only_by_default",
+        "tests/test_observability_metrics.py::test_a_reverse_proxy_on_the_same_host_does_not_unlock_metrics",
+        "tests/test_observability_metrics.py::test_public_flag_token_and_admin_hook",
+        "tests/test_observability_metrics.py::test_metrics_output_contains_no_identifiers",
+        "tests/test_observability_requests.py::test_series_cap_folds_extra_label_values_into_overflow"
+      ]
+    },
+    {
+      "id": "REQ-064",
+      "text": "Readiness reports not-ready when the audit log cannot be written, the config check fails or ingestion is stopped, without leaking paths or secrets; audit-chain breakage and append failures are exported as metrics.",
+      "standards": [
+        "IEC 62304 (maintenance input; clauses not verified)"
+      ],
+      "tests": [
+        "tests/test_observability_ready.py::test_ready_flips_when_the_audit_path_is_unwritable_and_recovers",
+        "tests/test_observability_ready.py::test_ready_flips_when_config_check_fails_and_does_not_leak_the_message",
+        "tests/test_observability_ready.py::test_ready_flips_when_the_ingestion_engine_is_stopped",
+        "tests/test_observability_metrics.py::test_audit_chain_ok_flips_when_the_file_is_tampered",
+        "tests/test_observability_metrics.py::test_audit_append_failure_is_counted_and_reraised"
+      ]
+    },
+    {
+      "id": "REQ-065",
+      "text": "Every response carries a request id (sane inbound value kept, hostile value replaced) that appears in the access log, which records route templates only and no bodies or query strings.",
+      "standards": [
+        "IEC 62304 (traceability of problem reports; clauses not verified)"
+      ],
+      "tests": [
+        "tests/test_observability_requests.py::test_sane_inbound_request_id_is_kept_and_echoed",
+        "tests/test_observability_requests.py::test_hostile_inbound_request_id_is_replaced",
+        "tests/test_observability_requests.py::test_access_log_has_template_not_path_values_query_or_body"
+      ]
+    },
+    {
+      "id": "REQ-066",
+      "text": "Stale data, rejected strips (closed reason set), leads-off events and analysis errors are exported as metrics, and the shipped alert rules reference only exported metrics and existing runbook sections.",
+      "standards": [
+        "IEC 62304 (maintenance input; clauses not verified)"
+      ],
+      "tests": [
+        "tests/test_observability_metrics.py::test_leads_off_transitions_and_sample_clock",
+        "tests/test_observability_metrics.py::test_analysis_and_rejection_counters_follow_predict_calls",
+        "tests/test_observability_metrics.py::test_reject_reason_labels_stay_in_a_closed_set",
+        "tests/test_observability_alerts.py::test_expressions_only_use_exported_metrics",
+        "tests/test_observability_alerts.py::test_runbook_links_resolve_and_runbook_has_ten_sections"
+      ]
+    },
+    {
+      "id": "REQ-067",
+      "text": "Container images and services run with least privilege: non-root numeric UID, read-only root filesystem, all capabilities dropped, no-new-privileges, memory/CPU/PID limits, urllib healthcheck, pinned non-latest base tags, no build tools in the runtime stage, no secrets baked into images.",
+      "standards": [
+        "IEC 81001-5-1 (secure deployment practices, informative alignment)",
+        "CIS Docker Benchmark (informative)"
+      ],
+      "tests": [
+        "tests/test_deploy_static.py::test_every_service_has_the_hardening_keys",
+        "tests/test_deploy_static.py::test_dockerfile_runs_as_a_non_root_user",
+        "tests/test_deploy_static.py::test_images_are_tagged_and_never_latest",
+        "tests/test_deploy_static.py::test_backend_runtime_has_no_build_tools_and_keeps_tini",
+        "tests/test_deploy_static.py::test_no_secret_literals_in_compose"
+      ]
+    },
+    {
+      "id": "REQ-068",
+      "text": "Only the dashboard front door (and the optional device broker, TLS only) is published, on loopback by default; the backend sits on internal networks with no route out unless an egress override is applied explicitly.",
+      "standards": [
+        "IEC 81001-5-1 (informative alignment)",
+        "DPDP Act 2023 (security safeguards)"
+      ],
+      "tests": [
+        "tests/test_deploy_static.py::test_networks_isolate_the_backend_and_broker",
+        "tests/test_deploy_static.py::test_only_frontend_and_broker_publish_ports_and_on_loopback",
+        "tests/test_deploy_static.py::test_egress_override_only_adds_the_egress_network"
+      ]
+    },
+    {
+      "id": "REQ-069",
+      "text": "The front door sets security headers (CSP, frame-ancestors none, nosniff, referrer and permissions policy, HSTS only behind TLS), serves hashed assets as immutable and index.html uncached, proxies /api and /ws same-origin with WebSocket upgrade and limits, and the template renders to a configuration that parses.",
+      "standards": [
+        "OWASP ASVS (informative)"
+      ],
+      "tests": [
+        "tests/test_deploy_nginx.py::test_security_headers_are_set_always_at_server_level",
+        "tests/test_deploy_nginx.py::test_hsts_is_only_sent_behind_tls",
+        "tests/test_deploy_nginx.py::test_cache_policy_hashed_assets_immutable_everything_else_revalidated",
+        "tests/test_deploy_nginx.py::test_websocket_location_upgrades_and_limits_connections",
+        "tests/test_deploy_nginx.py::test_nginx_t_when_a_binary_is_available"
+      ]
+    },
+    {
+      "id": "REQ-070",
+      "text": "Volume backups carry per-volume SHA256 checksums; restore verifies checksums and rejects traversal, absolute, link and special members before writing, refuses non-empty targets without force, and refuses to run under a live backend.",
+      "standards": [
+        "IEC 62304 (maintenance, informative)",
+        "DPDP Act 2023 (security safeguards)"
+      ],
+      "tests": [
+        "tests/test_deploy_scripts.py::test_restore_round_trips_every_byte_into_empty_volumes",
+        "tests/test_deploy_scripts.py::test_restore_rejects_a_tampered_archive_before_writing",
+        "tests/test_deploy_scripts.py::test_restore_rejects_path_traversal_and_absolute_members",
+        "tests/test_deploy_scripts.py::test_restore_refuses_while_the_backend_container_is_running",
+        "tests/test_deploy_scripts.py::test_restore_refuses_a_non_empty_volume_and_changes_nothing"
+      ]
+    },
+    {
+      "id": "REQ-071",
+      "text": "The backend image receives the release manifest, signature and public key (never a private key) through a staging step, and compose requires the manifest at production startup, so the container can check the algorithm files it runs against the release.",
+      "standards": [
+        "IEC 62304 (configuration management, informative)"
+      ],
+      "tests": [
+        "tests/test_deploy_release_anchor.py::test_stage_release_copies_the_three_files_and_ignores_them_in_git",
+        "tests/test_deploy_release_anchor.py::test_stage_release_refuses_private_keys_missing_manifest_and_half_signed",
+        "tests/test_deploy_release_anchor.py::test_dockerignore_lets_public_release_files_in_and_keeps_keys_out",
+        "tests/test_deploy_release_anchor.py::test_compose_requires_the_release_manifest_in_production"
+      ]
+    },
+    {
+      "id": "REQ-072",
+      "text": "Audit receipts are written to a separate volume (/anchor) with a required HMAC key and PULSEAI_AUDIT_REQUIRE_RECEIPTS=1, and the backend runs exactly one uvicorn worker.",
+      "standards": [
+        "IEC 62304 (records, informative)",
+        "DPDP Act 2023 (security safeguards)"
+      ],
+      "tests": [
+        "tests/test_deploy_release_anchor.py::test_audit_receipts_are_on_a_separate_anchor_volume_and_required",
+        "tests/test_deploy_release_anchor.py::test_backend_runs_exactly_one_uvicorn_worker",
+        "tests/test_deploy_static.py::test_state_lives_on_three_separate_named_volumes"
+      ]
+    },
+    {
+      "id": "REQ-073",
+      "text": "In production every frame v2 batch must carry a 128-bit truncated HMAC-SHA256 over the C2 canonical string, verified in constant time against the claimed device's own key; any change to dev, boot, seq, t0_us, fs, n or any ADC sample is rejected.",
+      "standards": [
+        "IEC 81001-5-1 (alignment only; clause text not checked)"
+      ],
+      "tests": [
+        "tests/test_device_auth_mac.py::test_known_answer_vector",
+        "tests/test_device_auth_mac.py::test_tampering_with_any_scalar_field_is_rejected",
+        "tests/test_device_auth_mac.py::test_tampering_with_any_single_adc_sample_is_rejected",
+        "tests/test_device_auth_mac.py::test_verify_uses_hmac_compare_digest"
+      ]
+    },
+    {
+      "id": "REQ-074",
+      "text": "Unknown devices, disabled (revoked) devices, topic/dev mismatches and missing MACs are refused with distinct reason strings; a revoked device is refused even with a valid MAC.",
+      "standards": [
+        "IEC 81001-5-1 (alignment only; clause text not checked)"
+      ],
+      "tests": [
+        "tests/test_device_auth_check.py::test_unknown_and_disabled_devices_have_distinct_reasons",
+        "tests/test_device_auth_check.py::test_topic_must_name_the_same_device_as_the_frame",
+        "tests/test_device_auth_check.py::test_production_rejection_reasons",
+        "tests/test_device_auth_check.py::test_valid_mac_for_a_revoked_device_is_still_refused_and_revocation_hot_reloads"
+      ]
+    },
+    {
+      "id": "REQ-075",
+      "text": "The device key file is refused in production when group/world accessible, is hot-reloaded (mtime or SIGHUP), keeps the last good keys on a bad edit, and fails closed when unavailable.",
+      "standards": [
+        "IEC 81001-5-1 (alignment only; clause text not checked)"
+      ],
+      "tests": [
+        "tests/test_device_auth_store.py::test_production_refuses_world_readable_or_group_writable_file",
+        "tests/test_device_auth_store.py::test_bad_edit_keeps_last_good_keys_and_reports_error",
+        "tests/test_device_auth_store.py::test_sighup_forces_reload_without_waiting_for_the_interval",
+        "tests/test_device_auth_check.py::test_key_store_unavailable_is_its_own_reason"
+      ]
+    },
+    {
+      "id": "REQ-076",
+      "text": "Each device is limited to a configurable number of verified batches per second (default 20); an unauthenticated flood must not consume a real device's budget; rejection counters are exposed as a plain dict by reason.",
+      "standards": [],
+      "tests": [
+        "tests/test_device_auth_check.py::test_default_rate_cap_is_20_batches_per_second",
+        "tests/test_device_auth_check.py::test_rate_cap_applies_per_device_and_refills",
+        "tests/test_device_auth_check.py::test_unauthenticated_flood_cannot_consume_a_real_devices_budget",
+        "tests/test_device_auth_check.py::test_counters_are_plain_dicts_by_reason"
+      ]
+    },
+    {
+      "id": "REQ-077",
+      "text": "A frame from an earlier boot of a device that the backend remembers is refused (partial replay control: bounded in-memory history).",
+      "standards": [],
+      "tests": [
+        "tests/test_device_auth_check.py::test_replay_of_an_earlier_boot_is_rejected_after_the_device_rebooted",
+        "tests/test_device_auth_check.py::test_forged_frames_cannot_poison_the_boot_history",
+        "tests/test_device_auth_check.py::test_boot_history_is_bounded"
+      ]
+    },
+    {
+      "id": "REQ-078",
+      "text": "The reference broker configuration allows no anonymous access and no plaintext listener, lets a device publish only to pulseai/<its id>/ecg, gives the backend read-only access, bounds packet size and connections, and keeps no ECG at rest.",
+      "standards": [
+        "IEC 81001-5-1 (alignment only; clause text not checked)"
+      ],
+      "tests": [
+        "tests/test_device_auth_broker_config.py::test_no_anonymous_access_and_authentication_files_are_configured",
+        "tests/test_device_auth_broker_config.py::test_single_tls_listener_no_plaintext_no_websockets",
+        "tests/test_device_auth_broker_config.py::test_acl_devices_write_only_their_own_topic_and_the_backend_only_reads",
+        "tests/test_device_auth_broker_config.py::test_max_packet_size_leaves_margin_over_the_worst_case_frame_v2_batch",
+        "tests/test_device_auth_broker_config.py::test_live_mosquitto_enforces_auth_acl_size_and_tls_floor"
+      ]
+    },
+    {
+      "id": "REQ-079",
+      "text": "Provisioning generates device keys from a CSPRNG, writes key and password files atomically with mode 0600, supports revoke and rotate, and never prints keys when listing.",
+      "standards": [],
+      "tests": [
+        "tests/test_device_auth_provision.py::test_files_are_0600_and_no_temp_files_are_left",
+        "tests/test_device_auth_provision.py::test_revoke_disables_in_key_file_and_removes_the_broker_user",
+        "tests/test_device_auth_provision.py::test_list_never_prints_keys",
+        "tests/test_device_auth_provision.py::test_existing_device_needs_rotate_and_rotate_replaces_the_key"
+      ]
+    },
+    {
+      "id": "REQ-080",
+      "text": "Rejection logs are throttled and never contain key material or MACs.",
+      "standards": [],
+      "tests": [
+        "tests/test_device_auth_check.py::test_rejection_logs_are_throttled_and_never_contain_secrets",
+        "tests/test_device_auth_check.py::test_never_raises_on_hostile_input"
+      ]
+    },
+    {
+      "id": "REQ-081",
+      "text": "Strip analysis shall not run on the asyncio event loop. It runs in a bounded worker pool with a hard cap on work in flight; when the cap is reached the REST endpoint answers HTTP 503 with Retry-After instead of queueing, and the live cycle is skipped rather than stacked. One slot is reserved for the live stream.",
+      "standards": [
+        "IEC 62304:2006+A1 5.5 (software unit verification, provisional)",
+        "IEC 81001-5-1 (availability, provisional)"
+      ],
+      "tests": [
+        "tests/test_resilience_gate.py::test_gate_refuses_when_full_instead_of_queueing",
+        "tests/test_resilience_gate.py::test_one_slot_is_kept_for_the_live_stream",
+        "tests/test_resilience_gate.py::test_predict_answers_503_with_retry_after_when_busy",
+        "tests/test_resilience_gate.py::test_event_loop_stays_responsive_while_analysis_runs",
+        "tests/test_resilience_gate.py::test_live_cycle_is_skipped_not_queued_when_the_gate_is_full"
+      ]
+    },
+    {
+      "id": "REQ-082",
+      "text": "Moving the analysis to a worker shall not change any analysis result: output for the 8-strip replay pack and the fixed synthetic strips is identical (floats rounded to 6 decimals) to the output of the base commit, also when several analyses run concurrently.",
+      "standards": [
+        "IEC 62304:2006+A1 5.7 (software verification, provisional)"
+      ],
+      "tests": [
+        "tests/test_resilience_gate.py::test_results_match_the_base_commit_golden_file",
+        "tests/test_resilience_gate.py::test_results_through_the_worker_are_identical_to_direct_calls_even_when_concurrent"
+      ]
+    },
+    {
+      "id": "REQ-083",
+      "text": "WebSocket fan-out shall be bounded: client cap, per-send timeout with eviction of slow or dead clients, inbound message size cap and inbound flood limit, and cleanup of per-client state on every exit path.",
+      "standards": [
+        "IEC 81001-5-1 (resource exhaustion, provisional)"
+      ],
+      "tests": [
+        "tests/test_resilience_ws.py::test_cap_refuses_extra_clients_with_1013_and_counts_them",
+        "tests/test_resilience_ws.py::test_slow_client_is_evicted_and_does_not_delay_the_others",
+        "tests/test_resilience_ws.py::test_oversize_inbound_message_closes_with_1009",
+        "tests/test_resilience_ws.py::test_inbound_flood_closes_with_1008",
+        "tests/test_resilience_ws.py::test_unexpected_receive_error_still_cleans_up",
+        "tests/test_resilience_ws.py::test_real_endpoint_refuses_the_client_over_the_cap"
+      ]
+    },
+    {
+      "id": "REQ-084",
+      "text": "All sample and strip buffers shall be bounded: the ECG ring buffer holds at most one strip, the strip length is capped at 120 s, and ten minutes of input leaves memory flat.",
+      "standards": [
+        "IEC 62304:2006+A1 5.5 (provisional)"
+      ],
+      "tests": [
+        "tests/test_resilience_buffers.py::test_ring_buffer_never_exceeds_one_strip_and_keeps_the_newest_samples",
+        "tests/test_resilience_buffers.py::test_strip_length_setting_is_capped_at_120_seconds",
+        "tests/test_resilience_buffers.py::test_ten_minutes_of_input_leaves_memory_flat"
+      ]
+    },
+    {
+      "id": "REQ-085",
+      "text": "MQTT, serial and TCP reconnects shall use exponential backoff with jitter and a 30 s cap, never a tight loop; the link state (class of the last error only) is reported in /api/health; a broker that is down at start, drops mid-stream, refuses credentials or floods shall not crash the app, and a strip is never joined across a hole.",
+      "standards": [
+        "IEC 81001-5-1 (availability, provisional)"
+      ],
+      "tests": [
+        "tests/test_resilience_backoff.py::test_schedule_without_jitter_is_exponential_and_capped_at_30s",
+        "tests/test_resilience_backoff.py::test_never_a_tight_loop_and_never_above_cap_for_absurd_inputs",
+        "tests/test_resilience_backoff.py::test_link_state_snapshot_publishes_only_the_error_class",
+        "tests/test_resilience_ingestion.py::test_broker_down_at_start_backs_off_then_connects",
+        "tests/test_resilience_ingestion.py::test_drop_mid_stream_reconnects_and_restarts_the_strip",
+        "tests/test_resilience_ingestion.py::test_refused_credentials_back_off_instead_of_hammering_the_broker",
+        "tests/test_resilience_ingestion.py::test_message_flood_is_limited_and_never_joins_across_the_hole"
+      ]
+    },
+    {
+      "id": "REQ-086",
+      "text": "Serial port loss or a permission error shall not crash the application: the port is closed, the strip restarted and the reconnect backed off; a silent device restarts the strip once.",
+      "standards": [
+        "IEC 81001-5-1 (availability, provisional)"
+      ],
+      "tests": [
+        "tests/test_resilience_ingestion.py::test_serial_permission_error_backs_off_without_a_tight_loop",
+        "tests/test_resilience_ingestion.py::test_serial_port_loss_closes_the_port_restarts_the_strip_and_reconnects",
+        "tests/test_resilience_ingestion.py::test_no_serial_port_is_a_state_not_an_error",
+        "tests/test_resilience_ingestion.py::test_silent_device_restarts_the_strip_once_and_resumes_cleanly"
+      ]
+    },
+    {
+      "id": "REQ-087",
+      "text": "Every Python dependency in backend/requirements.txt and requirements-ci.txt is an exact == pin, and packages shared by both files carry the same version.",
+      "standards": [
+        "IEC 62304 SOUP identification (clause mapping UNVERIFIED)",
+        "IEC 81001-5-1 (clause mapping UNVERIFIED)"
+      ],
+      "tests": [
+        "tests/test_supply_chain_requirements.py::test_every_requirement_is_an_exact_pin",
+        "tests/test_supply_chain_requirements.py::test_ci_pins_match_runtime_pins"
+      ]
+    },
+    {
+      "id": "REQ-088",
+      "text": "backend/requirements.lock and requirements-ci.lock are hash-pinned (sha256 on every package), resolved for Python 3.10, and contain every pin of the matching requirements file at the same version, so an image built with --require-hashes installs exactly what was audited.",
+      "standards": [
+        "IEC 81001-5-1 (clause mapping UNVERIFIED)"
+      ],
+      "tests": [
+        "tests/test_supply_chain_lock.py::test_every_locked_package_has_sha256_hashes",
+        "tests/test_supply_chain_lock.py::test_runtime_lock_contains_every_direct_pin",
+        "tests/test_supply_chain_lock.py::test_ci_lock_contains_every_ci_pin"
+      ]
+    },
+    {
+      "id": "REQ-089",
+      "text": "The numerical stack that the frozen rhythm algorithm was validated on (numpy 1.26.4, scipy 1.13.1) cannot change without a failing test that points to the reference reproduction.",
+      "standards": [
+        "IEC 62304 SOUP change control (clause mapping UNVERIFIED)"
+      ],
+      "tests": [
+        "tests/test_supply_chain_requirements.py::test_frozen_numeric_stack_pins",
+        "tests/test_supply_chain_lock.py::test_frozen_numeric_stack_in_locks"
+      ]
+    },
+    {
+      "id": "REQ-090",
+      "text": "Every third-party package in either lock file has an entry in docs/regulatory/soup-register.md, the generated register tables match the lock files, and firmware libraries are listed (versions marked UNVERIFIED where not pinned in the repository).",
+      "standards": [
+        "IEC 62304 SOUP list (clause mapping UNVERIFIED)"
+      ],
+      "tests": [
+        "tests/test_supply_chain_register.py::test_every_locked_package_is_in_the_register",
+        "tests/test_supply_chain_register.py::test_generated_register_blocks_are_current",
+        "tests/test_supply_chain_register.py::test_firmware_libraries_are_listed_and_marked_unverified"
+      ]
+    },
+    {
+      "id": "REQ-091",
+      "text": "Vulnerability monitoring is configured for every package ecosystem (Dependabot weekly) and the audit can be reproduced with scripts/deps/audit_all.sh; the update policy states patch deadlines, rollback and the optional firebase-admin rule.",
+      "standards": [
+        "IEC 81001-5-1 (clause mapping UNVERIFIED)"
+      ],
+      "tests": [
+        "tests/test_supply_chain_tooling.py::test_dependabot_covers_every_ecosystem_weekly",
+        "tests/test_supply_chain_tooling.py::test_audit_script_is_valid_bash_and_executable",
+        "tests/test_supply_chain_tooling.py::test_policy_document_has_required_sections"
+      ]
+    }
   ],
   "gaps": [
-    {"id": "GAP-01", "priority": 1, "text": "Hardware electrical safety: the AD8232 module and ESP32 board are not designed or tested to IEC 60601-1 (patient isolation, leakage current) or IEC 60601-1-2 (EMC). Battery-only use while electrodes are attached is a written instruction, not a design control.", "standards": ["IEC 60601-1", "IEC 60601-1-2", "IEC 60601-2-25 or IEC 60601-2-47 (to select)"], "owner": "hardware"},
-    {"id": "GAP-02", "priority": 1, "text": "No evaluation on AD8232 chest-lead recordings or on an Indian population; CinC 2017 strips come from AliveCor hand-held devices.", "standards": ["CDSCO MDSW guidance 2026 (clinical evidence)", "ICMR AI ethics guidelines 2023", "IMDRF N88 GMLP"], "owner": "founder + clinical partner"},
-    {"id": "GAP-03", "priority": 1, "text": "No prospective study against a cardiologist-read 12-lead ECG; reference labels are dataset annotations. 7.3% of other-rhythm strips are flagged as possible AF.", "standards": ["21 CFR 870.2345 special controls (clinical performance)", "MDR 2017 (clinical investigation)"], "owner": "founder + clinical partner"},
-    {"id": "GAP-04", "priority": 1, "text": "Sample timing integrity: firmware sends one unsequenced sample per message from a millis()-paced loop, so dropped or late samples cannot be detected and distort RR intervals. Needs hardware-timer sampling and sequence-numbered batches checked by the backend.", "standards": ["ISO 14971", "IEC 62304 5.3"], "owner": "engineering"},
-    {"id": "GAP-05", "priority": 2, "text": "Firmware TLS and credential changes have not been compiled or tested on hardware.", "standards": ["IEC 81001-5-1"], "owner": "engineering"},
-    {"id": "GAP-06", "priority": 2, "text": "No per-device identity: any client with the broker credentials can publish ECG for any topic.", "standards": ["IEC 81001-5-1", "FD&C Act s.524B"], "owner": "engineering"},
-    {"id": "GAP-07", "priority": 2, "text": "One shared API key, also embedded in the dashboard bundle (VITE_PULSEAI_API_KEY); no user accounts or roles.", "standards": ["IEC 81001-5-1", "OWASP ASVS 4.0 V2/V4"], "owner": "engineering"},
-    {"id": "GAP-08", "priority": 2, "text": "No DPDP notice or consent flow; /api/patient takes name and age without a notice; no withdrawal or erasure path.", "standards": ["DPDP Act 2023 s.5-6", "DPDP Rules 2025 r.3 (from 13 May 2027)"], "owner": "engineering + legal"},
-    {"id": "GAP-09", "priority": 3, "text": "Audit chain not anchored outside the host; no retention policy.", "standards": ["ISO 13485 4.2.5", "CERT-In Directions 2022 (180-day logs)"], "owner": "engineering"},
-    {"id": "GAP-10", "priority": 2, "text": "No signed release manifest or change-control protocol for rhythm_params.json and the algorithm version.", "standards": ["IEC 62304 8.1", "FDA PCCP guidance (Dec 2024)", "CDSCO MDSW guidance 2026 (algorithm change)"], "owner": "engineering"},
-    {"id": "GAP-11", "priority": 3, "text": "SBOM exists but there is no vulnerability triage, patch deadline or rollback procedure.", "standards": ["FD&C Act s.524B", "IEC 81001-5-1"], "owner": "engineering"},
-    {"id": "GAP-12", "priority": 2, "text": "No usability engineering file: instructions for use, user-interface evaluation, or a summative test with intended users.", "standards": ["IEC 62366-1", "21 CFR 870.2345 special controls (human factors)"], "owner": "founder"},
-    {"id": "GAP-13", "priority": 3, "text": "No QMS: ISO 13485 processes, design history file and IEC 62304 plans do not exist yet.", "standards": ["MDR 2017 Fifth Schedule (QMS)", "ISO 13485:2016", "IEC 62304"], "owner": "founder"},
-    {"id": "GAP-14", "priority": 3, "text": "Children, pacemakers and implanted defibrillators are not evaluated; they are excluded in the intended use but nothing in the software enforces it.", "standards": ["ISO 14971"], "owner": "founder + clinical partner"},
-    {"id": "GAP-15", "priority": 2, "text": "The FHIR report is a bare DiagnosticReport, not an NRCeS ndhm.in DocumentBundle, and is not validated (CHAKRA-GI's validated builder can be reused).", "standards": ["ABDM / NRCeS FHIR IG ndhm.in 6.5.0"], "owner": "engineering"}
+    {
+      "id": "GAP-01",
+      "priority": 1,
+      "text": "Hardware electrical safety: the AD8232 module and ESP32 board are not designed or tested to IEC 60601-1 (patient isolation, leakage current) or IEC 60601-1-2 (EMC). Battery-only use while electrodes are attached is a written instruction, not a design control.",
+      "standards": [
+        "IEC 60601-1",
+        "IEC 60601-1-2",
+        "IEC 60601-2-25 or IEC 60601-2-47 (to select)"
+      ],
+      "owner": "hardware"
+    },
+    {
+      "id": "GAP-02",
+      "priority": 1,
+      "text": "No evaluation on AD8232 chest-lead recordings or on an Indian population; CinC 2017 strips come from AliveCor hand-held devices.",
+      "standards": [
+        "CDSCO MDSW guidance 2026 (clinical evidence)",
+        "ICMR AI ethics guidelines 2023",
+        "IMDRF N88 GMLP"
+      ],
+      "owner": "founder + clinical partner"
+    },
+    {
+      "id": "GAP-03",
+      "priority": 1,
+      "text": "No prospective study against a cardiologist-read 12-lead ECG; reference labels are dataset annotations. 7.3% of other-rhythm strips are flagged as possible AF.",
+      "standards": [
+        "21 CFR 870.2345 special controls (clinical performance)",
+        "MDR 2017 (clinical investigation)"
+      ],
+      "owner": "founder + clinical partner"
+    },
+    {
+      "id": "GAP-04",
+      "priority": 1,
+      "text": "Sample timing integrity: firmware sends one unsequenced sample per message from a millis()-paced loop, so dropped or late samples cannot be detected and distort RR intervals. Needs hardware-timer sampling and sequence-numbered batches checked by the backend.",
+      "standards": [
+        "ISO 14971",
+        "IEC 62304 5.3"
+      ],
+      "owner": "engineering",
+      "updates": [
+        {
+          "area": "A02",
+          "status": "partly closed",
+          "note": "Backend detection done and tested (frame v2 parser, stream tracker, contiguous-segment strip rule, POOR_RECORDING with reason, legacy refusal in production); firmware not compiled or run on hardware, so real timer jitter and real loss rates are unmeasured."
+        },
+        {
+          "area": "A10",
+          "status": "unchanged",
+          "note": "Frontend unit tests added (113 vitest tests); real-browser, screen-reader and usability evaluation are not done."
+        },
+        {
+          "area": "A20",
+          "status": "unchanged",
+          "note": "A20 restarts the strip after a link drop, flood or silent device so samples are not joined across a hole. Per-sample sequence numbers and timing integrity (frame v2) remain A02's work; nothing here proves timing accuracy."
+        }
+      ]
+    },
+    {
+      "id": "GAP-05",
+      "priority": 2,
+      "text": "Firmware TLS and credential changes have not been compiled or tested on hardware.",
+      "standards": [
+        "IEC 81001-5-1"
+      ],
+      "owner": "engineering"
+    },
+    {
+      "id": "GAP-06",
+      "priority": 2,
+      "text": "No per-device identity: any client with the broker credentials can publish ECG for any topic.",
+      "standards": [
+        "IEC 81001-5-1",
+        "FD&C Act s.524B"
+      ],
+      "owner": "engineering",
+      "updates": [
+        {
+          "area": "A14",
+          "status": "partly closed",
+          "note": "key-per-device MAC + broker ACL implemented and unit-tested; firmware signing unverified on hardware. Broker config run against a real Mosquitto 2.0.18 (17/17 checks, deploy/mosquitto/verify_broker.py). Not done: firmware HMAC/TLS on ESP32, call site in the frame-v2 receive path (A02), secure element or flash encryption, patient-device binding, automatic rotation, container/load testing."
+        }
+      ]
+    },
+    {
+      "id": "GAP-07",
+      "priority": 2,
+      "text": "One shared API key, also embedded in the dashboard bundle (VITE_PULSEAI_API_KEY); no user accounts or roles.",
+      "standards": [
+        "IEC 81001-5-1",
+        "OWASP ASVS 4.0 V2/V4"
+      ],
+      "owner": "engineering",
+      "updates": [
+        {
+          "area": "A01",
+          "status": "closed in software",
+          "note": "Per-user sign-in, roles, WS first-message auth, limits and production checks implemented and unit/integration tested. Closed in software only: not pen-tested, no MFA, no SSO, no password-reset UI, in-memory revocation (single process). The dashboard no longer embeds a key: it signs in and holds a short-lived token in memory (A10; verified in jsdom only, not in a real browser)."
+        }
+      ]
+    },
+    {
+      "id": "GAP-08",
+      "priority": 2,
+      "text": "No DPDP notice or consent flow; /api/patient takes name and age without a notice; no withdrawal or erasure path.",
+      "standards": [
+        "DPDP Act 2023 s.5-6",
+        "DPDP Rules 2025 r.3 (from 13 May 2027)"
+      ],
+      "owner": "engineering + legal",
+      "updates": [
+        {
+          "area": "A04",
+          "status": "partly closed",
+          "note": "Closed in software: notice endpoint, consent ledger, consent gate in production, withdrawal, erasure with tombstones, TTL and ledger retention, Firebase consent gate, PHI-free logs test. NOT done: no fiduciary/DPO or grievance officer named (PULSEAI_FIDUCIARY_NAME / PULSEAI_GRIEVANCE_CONTACT unset), notice not reviewed by a lawyer, no DPIA, no breach-notification procedure exercised, children's-data (age < 18) handling relies on A09 eligibility refusal and no verifiable parental-consent flow, DPDP statute and Rules text not verified beyond what docs/regulatory/README.md cites; most Rules duties apply from 13 May 2027. POST /api/privacy/erase uses the operator guard until auth.py provides admin role."
+        }
+      ]
+    },
+    {
+      "id": "GAP-09",
+      "priority": 3,
+      "text": "Audit chain not anchored outside the host; no retention policy.",
+      "standards": [
+        "ISO 13485 4.2.5",
+        "CERT-In Directions 2022 (180-day logs)"
+      ],
+      "owner": "engineering",
+      "updates": [
+        {
+          "area": "A05",
+          "status": "closed in software",
+          "note": "Receipts (HMAC, separate path), rotation, retention with a 180-day floor, startup verification and an offline verifier now exist. They detect tail truncation and re-chained rewrites only if the receipt file is kept somewhere the attacker cannot rewrite; they do not detect an attacker who holds the key and can rewrite both files, a consistent rollback of both, or records lost since the last receipt. Not done: providing the off-host or append-only sink (operator), choosing the retention period with counsel (180 is the figure cited in GAP-09, not checked against the Directions' text), public-key or third-party timestamps, incremental startup verification."
+        },
+        {
+          "area": "A13",
+          "status": "partly closed",
+          "note": "Receipts volume (/anchor), required HMAC key and REQUIRE_RECEIPTS=1 are wired in compose. Not done: the anchor is on the same host disk unless the owner mounts a separate device or copies receipts off-box; no scheduled export."
+        }
+      ]
+    },
+    {
+      "id": "GAP-10",
+      "priority": 2,
+      "text": "No signed release manifest or change-control protocol for rhythm_params.json and the algorithm version.",
+      "standards": [
+        "IEC 62304 8.1",
+        "FDA PCCP guidance (Dec 2024)",
+        "CDSCO MDSW guidance 2026 (algorithm change)"
+      ],
+      "owner": "engineering",
+      "updates": [
+        {
+          "area": "A08",
+          "status": "closed in software",
+          "note": "Done: hashed manifest (algorithm, params, replay pack, evaluation JSONs, frontend lockfile), deterministic --check, startup gate that refuses production on mismatch, Ed25519 signing/verification tooling, written change-control procedure (docs/regulatory/change-control.md). Not done: no owner key exists yet, so no signed release exists and /health shows signature not_configured; the CI step for --check, the Docker build context and copying the manifest into the image, firmware and package-version pinning, a second approver and any quality-system home for the procedure (GAP-13). The procedure is internal record-keeping, not an FDA PCCP or a CDSCO algorithm-change submission."
+        },
+        {
+          "area": "A13",
+          "status": "partly closed",
+          "note": "Release manifest, signature and public key are staged into the image (stage-release.sh) and compose requires them at production startup. Not done: signing key generation and custody (owner, offline); docker build not run."
+        }
+      ]
+    },
+    {
+      "id": "GAP-11",
+      "priority": 3,
+      "text": "SBOM exists but there is no vulnerability triage, patch deadline or rollback procedure.",
+      "standards": [
+        "FD&C Act s.524B",
+        "IEC 81001-5-1"
+      ],
+      "owner": "engineering",
+      "updates": [
+        {
+          "area": "A13",
+          "status": "partly closed",
+          "note": "Rollback procedure (deploy/scripts/rollback.md) and checksummed backup/restore exist, tested on temp dirs only. Not done: vulnerability triage, patch deadlines, image scanning, a real restore drill."
+        },
+        {
+          "area": "A22",
+          "status": "partly closed",
+          "note": "Done: advisories triaged and the API stack bumped (pip-audit clean on both locks 2026-12-21), hash-pinned locks, SOUP register, Dependabot config, proposed patch deadlines and rollback in docs/security/dependency-management.md. Not done: owner has not approved the deadlines; Dependabot and the --require-hashes image build are UNVERIFIED; frontend_runtime npm audit fix and firmware library pinning are not applied; Python 3.10 is end of life."
+        }
+      ]
+    },
+    {
+      "id": "GAP-12",
+      "priority": 2,
+      "text": "No usability engineering file: instructions for use, user-interface evaluation, or a summative test with intended users.",
+      "standards": [
+        "IEC 62366-1",
+        "21 CFR 870.2345 special controls (human factors)"
+      ],
+      "owner": "founder"
+    },
+    {
+      "id": "GAP-13",
+      "priority": 3,
+      "text": "No QMS: ISO 13485 processes, design history file and IEC 62304 plans do not exist yet.",
+      "standards": [
+        "MDR 2017 Fifth Schedule (QMS)",
+        "ISO 13485:2016",
+        "IEC 62304"
+      ],
+      "owner": "founder"
+    },
+    {
+      "id": "GAP-14",
+      "priority": 3,
+      "text": "Children, pacemakers and implanted defibrillators are not evaluated; they are excluded in the intended use but nothing in the software enforces it.",
+      "standards": [
+        "ISO 14971"
+      ],
+      "owner": "founder + clinical partner",
+      "updates": [
+        {
+          "area": "A07",
+          "status": "unchanged",
+          "note": "Robustness fuzzing found a synthetic reproducer where 2 ms spikes at a fixed period over a sinus ECG reach POSSIBLE_AF (2 of 24 and 2 of 13 non-AF-source cases, seeds 20261221 and 7). Pacemaker and ICD signals are still not evaluated on real recordings and remain excluded in intended use; rhythm.py is frozen so nothing was changed. See docs/regulatory/evidence/robustness-2026-12-21.md."
+        },
+        {
+          "area": "A09",
+          "status": "closed in software",
+          "note": "Declared exclusions (age under 18 or over 110, pacemaker, ICD, unknown or unreadable values) are now refused with no rhythm result on POST /api/predict and the live stream, fail-closed in production. NOT closed: the declaration is operator-attested and cannot detect an undeclared pacemaker (HAZ-036 stays a residual risk for operator training); the paced advisory is unvalidated and off by default; no clinical evaluation of children or paced patients exists. The end-to-end path needs A04's /api/patient to store age_years and implanted_device and A10's UI to collect them and to show the refusal; until then production live sessions are refused (device unknown)."
+        }
+      ]
+    },
+    {
+      "id": "GAP-15",
+      "priority": 2,
+      "text": "The FHIR report is a bare DiagnosticReport, not an NRCeS ndhm.in DocumentBundle, and is not validated (CHAKRA-GI's validated builder can be reused).",
+      "standards": [
+        "ABDM / NRCeS FHIR IG ndhm.in 6.5.0"
+      ],
+      "owner": "engineering"
+    }
   ],
   "hazards": [
-    {"id": "HAZ-001", "title": "Fast sinus or supraventricular rhythm reported as VT", "module": "rhythm", "severity": 4, "controls": ["REQ-001", "REQ-004"], "gaps": []},
-    {"id": "HAZ-002", "title": "Noise, leads-off or a chaotic (VF-like) signal reported as a rhythm", "module": "rhythm", "severity": 5, "controls": ["REQ-002", "REQ-003", "REQ-008"], "gaps": ["GAP-12"]},
-    {"id": "HAZ-003", "title": "AF reported as a regular rhythm (false reassurance)", "module": "rhythm", "severity": 5, "controls": ["REQ-004", "REQ-005", "REQ-008"], "gaps": ["GAP-02", "GAP-03"]},
-    {"id": "HAZ-004", "title": "Normal rhythm reported as possible AF", "module": "rhythm", "severity": 3, "controls": ["REQ-005", "REQ-008", "REQ-013"], "gaps": ["GAP-03"]},
-    {"id": "HAZ-005", "title": "Missed or extra QRS detections give a wrong rate or false irregularity", "module": "rhythm", "severity": 3, "controls": ["REQ-006"], "gaps": ["GAP-02"]},
-    {"id": "HAZ-006", "title": "Dropped or late samples in firmware or transport distort RR intervals", "module": "firmware/ingestion", "severity": 4, "controls": [], "gaps": ["GAP-04"]},
-    {"id": "HAZ-007", "title": "ECG from before and after a leads-off gap joined into one strip", "module": "api", "severity": 3, "controls": ["REQ-009"], "gaps": []},
-    {"id": "HAZ-008", "title": "ECG read or injected through a public or unauthenticated MQTT broker", "module": "firmware/ingestion", "severity": 4, "controls": ["REQ-010"], "gaps": ["GAP-05", "GAP-06"]},
-    {"id": "HAZ-009", "title": "Unauthorised API access reads or alters data", "module": "api", "severity": 3, "controls": ["REQ-010", "REQ-011"], "gaps": ["GAP-07"]},
-    {"id": "HAZ-010", "title": "Patient identifiers leak into logs or cloud services", "module": "api/cloud", "severity": 3, "controls": ["REQ-012", "REQ-016"], "gaps": ["GAP-08"]},
-    {"id": "HAZ-011", "title": "Audit trail edited or forked", "module": "api", "severity": 2, "controls": ["REQ-012"], "gaps": ["GAP-09"]},
-    {"id": "HAZ-012", "title": "Leakage current through electrodes when the board is powered from mains equipment", "module": "hardware", "severity": 5, "controls": [], "gaps": ["GAP-01"]},
-    {"id": "HAZ-013", "title": "Uncalibrated score read as a probability", "module": "ui", "severity": 2, "controls": ["REQ-008", "REQ-013"], "gaps": ["GAP-12"]},
-    {"id": "HAZ-014", "title": "Algorithm parameters change without control", "module": "release", "severity": 3, "controls": ["REQ-005"], "gaps": ["GAP-10"]},
-    {"id": "HAZ-015", "title": "Unsupported accuracy or regulatory claims mislead users", "module": "docs/ui", "severity": 3, "controls": ["REQ-014"], "gaps": []},
-    {"id": "HAZ-016", "title": "Vulnerable third-party component", "module": "build", "severity": 3, "controls": ["REQ-015"], "gaps": ["GAP-11"]},
-    {"id": "HAZ-017", "title": "Remote model or cloud heart-rate alert overrides local analysis", "module": "api/cloud", "severity": 4, "controls": ["REQ-016"], "gaps": []},
-    {"id": "HAZ-018", "title": "Performance differs on chest leads, Indian patients or new hardware", "module": "rhythm", "severity": 4, "controls": ["REQ-007"], "gaps": ["GAP-02"]},
-    {"id": "HAZ-019", "title": "Used for monitoring or emergencies beyond the intended use", "module": "ui", "severity": 5, "controls": ["REQ-008", "REQ-014"], "gaps": ["GAP-12", "GAP-13"]},
-    {"id": "HAZ-020", "title": "Other arrhythmias or frequent ectopy flagged as possible AF", "module": "rhythm", "severity": 3, "controls": ["REQ-005", "REQ-008"], "gaps": ["GAP-03", "GAP-14"]},
-    {"id": "HAZ-021", "title": "Report cannot be exchanged with ABDM systems, so results are re-typed", "module": "fhir", "severity": 2, "controls": ["REQ-013"], "gaps": ["GAP-15"]},
-    {"id": "HAZ-022", "title": "A demo replay is mistaken for a patient result, or its 8 strips are read as an accuracy figure", "module": "dashboard", "severity": 2, "controls": ["REQ-017"], "gaps": []}
+    {
+      "id": "HAZ-001",
+      "title": "Fast sinus or supraventricular rhythm reported as VT",
+      "module": "rhythm",
+      "severity": 4,
+      "controls": [
+        "REQ-001",
+        "REQ-004"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-002",
+      "title": "Noise, leads-off or a chaotic (VF-like) signal reported as a rhythm",
+      "module": "rhythm",
+      "severity": 5,
+      "controls": [
+        "REQ-002",
+        "REQ-003",
+        "REQ-008"
+      ],
+      "gaps": [
+        "GAP-12"
+      ]
+    },
+    {
+      "id": "HAZ-003",
+      "title": "AF reported as a regular rhythm (false reassurance)",
+      "module": "rhythm",
+      "severity": 5,
+      "controls": [
+        "REQ-004",
+        "REQ-005",
+        "REQ-008"
+      ],
+      "gaps": [
+        "GAP-02",
+        "GAP-03"
+      ]
+    },
+    {
+      "id": "HAZ-004",
+      "title": "Normal rhythm reported as possible AF",
+      "module": "rhythm",
+      "severity": 3,
+      "controls": [
+        "REQ-005",
+        "REQ-008",
+        "REQ-013"
+      ],
+      "gaps": [
+        "GAP-03"
+      ]
+    },
+    {
+      "id": "HAZ-005",
+      "title": "Missed or extra QRS detections give a wrong rate or false irregularity",
+      "module": "rhythm",
+      "severity": 3,
+      "controls": [
+        "REQ-006"
+      ],
+      "gaps": [
+        "GAP-02"
+      ]
+    },
+    {
+      "id": "HAZ-006",
+      "title": "Dropped or late samples in firmware or transport distort RR intervals",
+      "module": "firmware/ingestion",
+      "severity": 4,
+      "controls": [],
+      "gaps": [
+        "GAP-04"
+      ]
+    },
+    {
+      "id": "HAZ-007",
+      "title": "ECG from before and after a leads-off gap joined into one strip",
+      "module": "api",
+      "severity": 3,
+      "controls": [
+        "REQ-009"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-008",
+      "title": "ECG read or injected through a public or unauthenticated MQTT broker",
+      "module": "firmware/ingestion",
+      "severity": 4,
+      "controls": [
+        "REQ-010"
+      ],
+      "gaps": [
+        "GAP-05",
+        "GAP-06"
+      ]
+    },
+    {
+      "id": "HAZ-009",
+      "title": "Unauthorised API access reads or alters data",
+      "module": "api",
+      "severity": 3,
+      "controls": [
+        "REQ-010",
+        "REQ-011"
+      ],
+      "gaps": [
+        "GAP-07"
+      ]
+    },
+    {
+      "id": "HAZ-010",
+      "title": "Patient identifiers leak into logs or cloud services",
+      "module": "api/cloud",
+      "severity": 3,
+      "controls": [
+        "REQ-012",
+        "REQ-016"
+      ],
+      "gaps": [
+        "GAP-08"
+      ]
+    },
+    {
+      "id": "HAZ-011",
+      "title": "Audit trail edited or forked",
+      "module": "api",
+      "severity": 2,
+      "controls": [
+        "REQ-012"
+      ],
+      "gaps": [
+        "GAP-09"
+      ]
+    },
+    {
+      "id": "HAZ-012",
+      "title": "Leakage current through electrodes when the board is powered from mains equipment",
+      "module": "hardware",
+      "severity": 5,
+      "controls": [],
+      "gaps": [
+        "GAP-01"
+      ]
+    },
+    {
+      "id": "HAZ-013",
+      "title": "Uncalibrated score read as a probability",
+      "module": "ui",
+      "severity": 2,
+      "controls": [
+        "REQ-008",
+        "REQ-013"
+      ],
+      "gaps": [
+        "GAP-12"
+      ]
+    },
+    {
+      "id": "HAZ-014",
+      "title": "Algorithm parameters change without control",
+      "module": "release",
+      "severity": 3,
+      "controls": [
+        "REQ-005"
+      ],
+      "gaps": [
+        "GAP-10"
+      ]
+    },
+    {
+      "id": "HAZ-015",
+      "title": "Unsupported accuracy or regulatory claims mislead users",
+      "module": "docs/ui",
+      "severity": 3,
+      "controls": [
+        "REQ-014"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-016",
+      "title": "Vulnerable third-party component",
+      "module": "build",
+      "severity": 3,
+      "controls": [
+        "REQ-015"
+      ],
+      "gaps": [
+        "GAP-11"
+      ]
+    },
+    {
+      "id": "HAZ-017",
+      "title": "Remote model or cloud heart-rate alert overrides local analysis",
+      "module": "api/cloud",
+      "severity": 4,
+      "controls": [
+        "REQ-016"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-018",
+      "title": "Performance differs on chest leads, Indian patients or new hardware",
+      "module": "rhythm",
+      "severity": 4,
+      "controls": [
+        "REQ-007"
+      ],
+      "gaps": [
+        "GAP-02"
+      ]
+    },
+    {
+      "id": "HAZ-019",
+      "title": "Used for monitoring or emergencies beyond the intended use",
+      "module": "ui",
+      "severity": 5,
+      "controls": [
+        "REQ-008",
+        "REQ-014"
+      ],
+      "gaps": [
+        "GAP-12",
+        "GAP-13"
+      ]
+    },
+    {
+      "id": "HAZ-020",
+      "title": "Other arrhythmias or frequent ectopy flagged as possible AF",
+      "module": "rhythm",
+      "severity": 3,
+      "controls": [
+        "REQ-005",
+        "REQ-008"
+      ],
+      "gaps": [
+        "GAP-03",
+        "GAP-14"
+      ]
+    },
+    {
+      "id": "HAZ-021",
+      "title": "Report cannot be exchanged with ABDM systems, so results are re-typed",
+      "module": "fhir",
+      "severity": 2,
+      "controls": [
+        "REQ-013"
+      ],
+      "gaps": [
+        "GAP-15"
+      ]
+    },
+    {
+      "id": "HAZ-022",
+      "title": "A demo replay is mistaken for a patient result, or its 8 strips are read as an accuracy figure",
+      "module": "dashboard",
+      "severity": 2,
+      "controls": [
+        "REQ-017"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-023",
+      "title": "Unauthorised party reads patient ECG/diagnostic data or changes configuration or data source via the API",
+      "module": "backend/auth.py",
+      "severity": 4,
+      "controls": [
+        "REQ-018",
+        "REQ-019",
+        "REQ-020",
+        "REQ-022",
+        "REQ-024",
+        "REQ-025",
+        "REQ-056"
+      ],
+      "gaps": [],
+      "residual": [
+        "No MFA, no SSO, not pen-tested",
+        "In-memory revocation, single process only"
+      ]
+    },
+    {
+      "id": "HAZ-024",
+      "title": "Credential guessing or request flooding degrades availability of the screening service",
+      "module": "backend/ratelimit.py, backend/http_limits.py",
+      "severity": 3,
+      "controls": [
+        "REQ-021",
+        "REQ-023"
+      ],
+      "gaps": [],
+      "residual": [
+        "Limits are per process and in memory; no network-level DDoS protection"
+      ]
+    },
+    {
+      "id": "HAZ-025",
+      "title": "Dropped, late, duplicated or reordered ECG samples silently distort RR intervals and therefore the AF screen result",
+      "module": "backend/frames.py; backend/ingestion.py; hardware/AD8232_ESP32_MQTT.ino",
+      "severity": 4,
+      "controls": [
+        "REQ-026",
+        "REQ-027",
+        "REQ-028",
+        "REQ-029",
+        "REQ-030"
+      ],
+      "gaps": [],
+      "residual": [
+        "Firmware emitting frame v2 has not been compiled or run on hardware; real sample-clock jitter and real loss rate are unmeasured.",
+        "MAC verification and key storage belong to the device-auth module."
+      ]
+    },
+    {
+      "id": "HAZ-026",
+      "title": "Personal identifiers (name, age, label) leak into audit chain, logs or cloud summaries",
+      "module": "backend/privacy.py, backend/main.py",
+      "severity": 3,
+      "controls": [
+        "REQ-033",
+        "REQ-034",
+        "REQ-037"
+      ],
+      "gaps": [
+        "GAP-08"
+      ]
+    },
+    {
+      "id": "HAZ-027",
+      "title": "One person's ECG strip or result is attributed to the next person's session",
+      "module": "backend/privacy.py, backend/main.py",
+      "severity": 4,
+      "controls": [
+        "REQ-035",
+        "REQ-036"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-028",
+      "title": "Data processed or sent abroad without a consent record or after withdrawal",
+      "module": "backend/privacy.py, Firebase publisher",
+      "severity": 3,
+      "controls": [
+        "REQ-032",
+        "REQ-035",
+        "REQ-037",
+        "REQ-031",
+        "REQ-038",
+        "REQ-057"
+      ],
+      "gaps": [
+        "GAP-08"
+      ]
+    },
+    {
+      "id": "HAZ-029",
+      "title": "Audit trail truncated, rewritten or silently lost (operator error, host compromise, disk failure)",
+      "module": "api/audit",
+      "severity": 2,
+      "controls": [
+        "REQ-039",
+        "REQ-040",
+        "REQ-041",
+        "REQ-042",
+        "REQ-043"
+      ],
+      "gaps": [
+        "GAP-09"
+      ]
+    },
+    {
+      "id": "HAZ-030",
+      "title": "Malformed or hostile input makes the analysis raise, so no result is produced (or a stale result stays on screen)",
+      "module": "backend/input_guard.py",
+      "severity": 3,
+      "controls": [
+        "REQ-044",
+        "REQ-045",
+        "REQ-048"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-031",
+      "title": "A periodic non-cardiac spike train (pacemaker-like) over a sinus ECG is labelled POSSIBLE_AF (synthetic reproducer only; real paced recordings not tested)",
+      "module": "backend/rhythm.py",
+      "severity": 2,
+      "controls": [
+        "REQ-046"
+      ],
+      "gaps": [
+        "GAP-14"
+      ]
+    },
+    {
+      "id": "HAZ-032",
+      "title": "Oversized or extreme-amplitude input exhausts CPU or memory in the analysis task",
+      "module": "backend/input_guard.py",
+      "severity": 2,
+      "controls": [
+        "REQ-047"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-033",
+      "title": "Files that run (algorithm, parameters) differ from the evaluated release after a hand edit, partial update or wrong parameter file",
+      "module": "release",
+      "severity": 4,
+      "controls": [
+        "REQ-049",
+        "REQ-050",
+        "REQ-051"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-034",
+      "title": "Published performance numbers quoted from an evaluation file that no longer matches the released algorithm",
+      "module": "release",
+      "severity": 3,
+      "controls": [
+        "REQ-049"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-035",
+      "title": "A child, or a person with an implanted pacemaker or defibrillator, receives a rhythm result although the product was never evaluated for them (a paced or paediatric rhythm reported as regular or as possible AF)",
+      "module": "eligibility",
+      "severity": 4,
+      "controls": [
+        "REQ-052",
+        "REQ-053",
+        "REQ-054",
+        "REQ-055"
+      ],
+      "gaps": [
+        "GAP-14"
+      ]
+    },
+    {
+      "id": "HAZ-036",
+      "title": "The operator declares the wrong age or implanted-device status, or an undeclared pacemaker is present, so the gate passes an excluded person",
+      "module": "eligibility",
+      "severity": 4,
+      "controls": [
+        "REQ-053",
+        "REQ-055"
+      ],
+      "gaps": [
+        "GAP-14"
+      ]
+    },
+    {
+      "id": "HAZ-037",
+      "title": "A refusal or stale screen is read as a rhythm result for the person in front of the user",
+      "module": "frontend/src/components/ResultPanel.tsx",
+      "severity": 4,
+      "controls": [
+        "REQ-058",
+        "REQ-059",
+        "REQ-060",
+        "REQ-061"
+      ],
+      "gaps": [],
+      "residual": [
+        "No usability study; wording not reviewed by a clinician"
+      ]
+    },
+    {
+      "id": "HAZ-038",
+      "title": "Device stream stops or degrades and the operator does not notice (strips silently not analysed)",
+      "module": "backend/observability.py",
+      "severity": 3,
+      "controls": [
+        "REQ-066"
+      ],
+      "gaps": [],
+      "residual": [
+        "Alert delivery (Alertmanager, paging) is not configured in this repository"
+      ]
+    },
+    {
+      "id": "HAZ-039",
+      "title": "Audit trail stops being written or is altered without anyone noticing",
+      "module": "backend/observability.py",
+      "severity": 3,
+      "controls": [
+        "REQ-064"
+      ],
+      "gaps": [],
+      "residual": [
+        "Chain break can take up to the verify cache TTL (60 s) to show"
+      ]
+    },
+    {
+      "id": "HAZ-040",
+      "title": "Patient data or credentials leak through logs or the metrics endpoint",
+      "module": "backend/observability.py",
+      "severity": 4,
+      "controls": [
+        "REQ-062",
+        "REQ-063",
+        "REQ-065",
+        "REQ-080"
+      ],
+      "gaps": [],
+      "residual": [
+        "Redaction is pattern based; new log statements must still avoid identifiers"
+      ]
+    },
+    {
+      "id": "HAZ-041",
+      "title": "Audit volume truncated or rewritten without detection",
+      "module": "docker-compose.prod.yml, backend/audit_log.py",
+      "severity": 3,
+      "controls": [
+        "REQ-072"
+      ],
+      "gaps": [
+        "GAP-09"
+      ]
+    },
+    {
+      "id": "HAZ-042",
+      "title": "Container runs algorithm files that differ from the released manifest, or refuses to start because release files are missing",
+      "module": "backend/Dockerfile, deploy/scripts/stage-release.sh",
+      "severity": 4,
+      "controls": [
+        "REQ-071"
+      ],
+      "gaps": [
+        "GAP-10"
+      ]
+    },
+    {
+      "id": "HAZ-043",
+      "title": "Health data or API reachable from outside the host or from a compromised container",
+      "module": "docker-compose.prod.yml, frontend/nginx.conf",
+      "severity": 4,
+      "controls": [
+        "REQ-067",
+        "REQ-068",
+        "REQ-069"
+      ],
+      "gaps": [
+        "GAP-07"
+      ]
+    },
+    {
+      "id": "HAZ-044",
+      "title": "Loss or corruption of audit and consent records on upgrade, restore or host failure",
+      "module": "deploy/scripts/*",
+      "severity": 3,
+      "controls": [
+        "REQ-070"
+      ],
+      "gaps": [
+        "GAP-11"
+      ]
+    },
+    {
+      "id": "HAZ-045",
+      "title": "Forged or modified ECG batch accepted as a real device's strip",
+      "module": "backend/device_auth.py",
+      "severity": 4,
+      "controls": [
+        "REQ-073",
+        "REQ-074",
+        "REQ-075",
+        "REQ-078"
+      ],
+      "gaps": [
+        "GAP-06"
+      ]
+    },
+    {
+      "id": "HAZ-046",
+      "title": "Leaked or physically captured device key used to inject frames until revoked",
+      "module": "scripts/provision_device.py",
+      "severity": 3,
+      "controls": [
+        "REQ-074",
+        "REQ-076",
+        "REQ-079"
+      ],
+      "gaps": [
+        "GAP-06"
+      ]
+    },
+    {
+      "id": "HAZ-047",
+      "title": "Flood or replay from one device degrades screening for others",
+      "module": "backend/device_auth.py",
+      "severity": 2,
+      "controls": [
+        "REQ-076",
+        "REQ-077",
+        "REQ-078"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-048",
+      "title": "Event-loop starvation delays or drops live strip analysis and dashboard updates under concurrent load",
+      "module": "backend/main.py, backend/resilience.py",
+      "severity": 3,
+      "controls": [
+        "REQ-081",
+        "REQ-082",
+        "REQ-084"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-049",
+      "title": "Link loss or flood leaves a strip joined across a gap or the dashboard showing stale data without indication",
+      "module": "backend/ingestion.py",
+      "severity": 3,
+      "controls": [
+        "REQ-085",
+        "REQ-086"
+      ],
+      "gaps": [
+        "GAP-04"
+      ]
+    },
+    {
+      "id": "HAZ-050",
+      "title": "Resource exhaustion by many or misbehaving WebSocket clients",
+      "module": "backend/main.py (ConnectionManager)",
+      "severity": 2,
+      "controls": [
+        "REQ-083"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "HAZ-051",
+      "title": "A vulnerable or compromised third-party package leaks data or disrupts the API/transport path",
+      "module": "backend/requirements.txt, backend/requirements.lock",
+      "severity": 3,
+      "controls": [
+        "REQ-087",
+        "REQ-088",
+        "REQ-090",
+        "REQ-091"
+      ],
+      "gaps": [
+        "GAP-11"
+      ]
+    },
+    {
+      "id": "HAZ-052",
+      "title": "An unreviewed numpy or scipy bump silently changes the AF screening result",
+      "module": "backend/rhythm.py",
+      "severity": 4,
+      "controls": [
+        "REQ-089"
+      ],
+      "gaps": []
+    }
   ]
 }

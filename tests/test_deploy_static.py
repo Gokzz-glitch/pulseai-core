@@ -1,7 +1,7 @@
 """Static checks for the deployment files: compose, Dockerfiles, .dockerignore, Caddyfiles.
 
 No Docker daemon is needed or used. These checks catch regressions in the hardening
-choices (REQ-A13-1..3); they do not prove an image builds or a container starts.
+choices (REQ-067..REQ-069); they do not prove an image builds or a container starts.
 """
 from __future__ import annotations
 

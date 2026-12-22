@@ -86,7 +86,7 @@ def _timed(x, fs):
 
 
 @pytest.mark.xfail(strict=True, reason=(
-    "KNOWN LIMIT of the frozen screen (GAP-14, HAZ-A07-2): a periodic non-cardiac spike train (pacemaker-like, "
+    "KNOWN LIMIT of the frozen screen (GAP-14, HAZ-031): a periodic non-cardiac spike train (pacemaker-like, "
     "2 ms) superimposed on a sinus ECG at a different period gives an irregular beat sequence and can reach "
     "POSSIBLE_AF. Reproducer = fuzz seed 20261221 case 1063. rhythm.py is frozen, so this is documented, not fixed. "
     "strict=True: if this starts to XPASS the algorithm changed and the evidence doc must be re-issued."))
