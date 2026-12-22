@@ -703,10 +703,11 @@ class AuditChainCache:
         with self._lock:
             now = self._clock()
             ttl = AUDIT_VERIFY_BASE_TTL_S
-            try:
-                ttl = max(ttl, os.path.getsize(audit.path) / 1e6 * 5.0)  # large logs are re-read less often
-            except (OSError, AttributeError):
-                pass
+            if ttl > 0:  # ttl == 0 means "never cache" (tests, debugging)
+                try:
+                    ttl = max(ttl, os.path.getsize(audit.path) / 1e6 * 5.0)  # large logs are re-read less often
+                except (OSError, AttributeError):
+                    pass
             if self._result is not None and self._for is audit and now - self._at < ttl:
                 return dict(self._result, age_s=now - self._at)
             res: dict = {"ok": False, "records": 0, "error": "unreadable"}
