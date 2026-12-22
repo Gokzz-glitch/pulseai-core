@@ -331,12 +331,14 @@ def hostile_cases() -> List[Tuple[str, Any, Any, Dict[str, Any]]]:
         ("bigint_list", [10 ** 400] + [0] * 15000), ("ragged", [[1, 2], [3]] * 7500), ("empty_list", []),
         ("empty_array", np.zeros(0)), ("generator", (v for v in range(15000))),
         ("matrix_type", np.matrix(g.reshape(1, -1))), ("dict_values", {1: 2}.values()),
+        ("bool_array", np.ones(15000, bool)),
+        ("masked_with_masked_samples", np.ma.masked_array(g, mask=np.arange(g.size) == 5)),
     ]:
         out.append((f"type:{name}", v, 500.0, {}))
     for name, v in [
-        ("tuple", tuple(g.tolist())), ("list", g.tolist()), ("range", range(15000)), ("bool_array", np.ones(15000, bool)),
+        ("tuple", tuple(g.tolist())), ("list", g.tolist()), ("range", range(15000)),
         ("numeric_strings", ["1.5"] * 15000), ("float32", g.astype(np.float32)), ("uint8", (g * 20 + 100).astype(np.uint8)),
-        ("masked", np.ma.masked_array(g)), ("fortran_stride", np.asfortranarray(np.stack([g, g], 1))[:, 0]),
+        ("masked_nothing_masked", np.ma.masked_array(g)), ("fortran_stride", np.asfortranarray(np.stack([g, g], 1))[:, 0]),
         ("reversed_view", g[::-1]), ("every_other", np.repeat(g, 2)[::2]),
     ]:
         out.append((f"ok:{name}", v, 500.0, {}))

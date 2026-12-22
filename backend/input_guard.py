@@ -66,6 +66,8 @@ def _as_float_array(strip) -> Optional[np.ndarray]:
     if isinstance(strip, np.ndarray):
         if strip.dtype.kind not in "fiu":      # complex would silently lose its imaginary part
             return None
+        if isinstance(strip, np.ma.MaskedArray) and np.ma.getmaskarray(strip).any():
+            return None                        # masked samples would be analysed as if they were data
         arr = np.asarray(strip, dtype=np.float64)
     else:
         try:
