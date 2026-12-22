@@ -68,6 +68,15 @@ PUBLIC_MQTT_BROKERS = {
 }
 
 
+# --- A14 device identity hook (CONTRACTS C2). The frame-v2 path calls this before accepting a batch:
+#     ok, reason = device_auth_hook(frame, topic=msg.topic)   # frame: dict or object with dev/boot/seq/t0_us/fs/n/adc/mac
+def device_auth_hook(frame, topic=None):
+    """Verify the per-device MAC, topic binding and rate cap. Returns (ok, reason); see backend/device_auth.py."""
+    from device_auth import check_frame
+    result = check_frame(frame, topic=topic)
+    return result.ok, result.reason
+
+
 class DataIngestor:
     """
     Unified ingestion engine for PulseAI.
