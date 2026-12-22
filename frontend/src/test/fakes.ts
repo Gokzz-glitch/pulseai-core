@@ -44,7 +44,7 @@ export function fakeFetch(routes: Record<string, Route | Route[]>) {
     if (!q || q.length === 0) return new Response(JSON.stringify({ detail: 'not routed in test' }), { status: 404 });
     const route = q.length > 1 ? q.shift()! : q[0];
     const r = typeof route === 'function' ? await route({ url, method, headers, json }) : route;
-    const body = r.body === undefined ? '' : JSON.stringify(r.body);
+    const body = r.body === undefined ? null : JSON.stringify(r.body);
     return new Response(body, { status: r.status ?? 200, headers: r.headers });
   });
   return { fetch: impl as unknown as typeof fetch, calls, impl };

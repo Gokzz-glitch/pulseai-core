@@ -41,7 +41,7 @@
   /* Text */
   --text:          #e8eaf6;
   --text-2:        #8b93b8;
-  --text-3:        #7c86b6;   /* was #4a5280 (2.5:1); now >= 5:1 on every surface, see src/styles/contrast.test.ts */
+  --text-3:        #8990bd;   /* was #4a5280 (2.5:1); >= 4.5:1 on every surface and tint, checked by src/styles/contrast.test.ts */
 
   /* Geometry */
   --r-xl:   24px;
