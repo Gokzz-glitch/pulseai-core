@@ -1,0 +1,148 @@
+{
+  "requirements": [
+    {
+      "id": "REQ-A01-1",
+      "text": "The API shall authenticate dashboard users with per-user scrypt-hashed passwords and short-lived HMAC bearer tokens; unknown user and wrong password shall be indistinguishable.",
+      "standards": [
+        "OWASP ASVS V2/V3 (aligned, not assessed)",
+        "IEC 81001-5-1 (security, partial)"
+      ],
+      "tests": [
+        "tests/test_auth_core.py::test_hash_format_and_roundtrip",
+        "tests/test_auth_core.py::test_tampered_or_malformed_tokens_are_refused",
+        "tests/test_auth_api.py::test_unknown_user_and_bad_password_are_indistinguishable",
+        "tests/test_auth_api.py::test_expired_token_is_401_and_refresh_cannot_revive_it"
+      ]
+    },
+    {
+      "id": "REQ-A01-2",
+      "text": "Every HTTP route shall require a minimum role (viewer<operator<admin) from one policy table; routes missing from the table shall require admin; X-API-Key shall be operator only.",
+      "standards": [
+        "IEC 81001-5-1 (partial)",
+        "OWASP ASVS V4 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_role_matrix",
+        "tests/test_auth_api.py::test_every_route_in_the_app_has_an_expected_level",
+        "tests/test_auth_api.py::test_unknown_routes_fail_closed_to_admin",
+        "tests/test_auth_api.py::test_x_api_key_cannot_reach_admin_routes"
+      ]
+    },
+    {
+      "id": "REQ-A01-3",
+      "text": "Tokens shall be revocable (logout) and expire; removed or demoted users shall lose access on the next request.",
+      "standards": [
+        "OWASP ASVS V3 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_logout_revokes_the_token",
+        "tests/test_auth_api.py::test_removed_user_loses_access_immediately",
+        "tests/test_auth_core.py::test_demoted_user_gets_the_lower_role",
+        "tests/test_auth_core.py::test_expired_token_is_refused_at_exactly_exp"
+      ]
+    },
+    {
+      "id": "REQ-A01-4",
+      "text": "Login shall be throttled per username and client IP (429 with Retry-After) and per IP; /api/predict shall be token-bucket limited per principal.",
+      "standards": [
+        "OWASP ASVS V2.2 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_login_throttle_per_username_and_ip",
+        "tests/test_auth_api.py::test_login_ip_bucket",
+        "tests/test_auth_api.py::test_predict_token_bucket_per_principal",
+        "tests/test_auth_core.py::test_failure_throttle_blocks_then_expires_and_hammering_does_not_extend_it"
+      ]
+    },
+    {
+      "id": "REQ-A01-5",
+      "text": "The WebSocket shall authenticate with a first message and close with 4401 on timeout or bad token; no credential shall be accepted in a URL.",
+      "standards": [
+        "OWASP ASVS V3/V13 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_ws_ok_then_snapshot",
+        "tests/test_auth_api.py::test_ws_no_first_message_times_out_with_4401",
+        "tests/test_auth_api.py::test_ws_expired_and_revoked_and_tampered_tokens_are_4401",
+        "tests/test_auth_api.py::test_ws_credentials_in_the_url_do_not_authenticate",
+        "tests/test_auth_api.py::test_no_route_takes_a_credential_as_a_query_parameter"
+      ]
+    },
+    {
+      "id": "REQ-A01-6",
+      "text": "Request bodies shall be capped (default 2 MiB, 8 KiB on auth routes) and /api/predict shall bound sample count and fs; API responses shall carry security headers.",
+      "standards": [
+        "OWASP ASVS V13/V14 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_body_cap_by_content_length",
+        "tests/test_auth_api.py::test_body_cap_applies_to_chunked_uploads_without_content_length",
+        "tests/test_auth_api.py::test_predict_sample_cap_and_fs_bounds",
+        "tests/test_auth_api.py::test_security_headers_on_api_responses"
+      ]
+    },
+    {
+      "id": "REQ-A01-7",
+      "text": "In production the API shall refuse to start without a >=32-byte token secret, without a users file or API key, with weak scrypt parameters or a CORS wildcard.",
+      "standards": [
+        "IEC 81001-5-1 (secure by default, partial)"
+      ],
+      "tests": [
+        "tests/test_auth_core.py::test_production_refuses_unsafe_settings",
+        "tests/test_auth_core.py::test_production_refuses_wildcard_cors_empty_users_and_weak_hashes",
+        "tests/test_auth_api.py::test_main_startup_refuses_unsafe_production_config"
+      ]
+    },
+    {
+      "id": "REQ-A01-8",
+      "text": "Credentials, tokens and raw unknown usernames shall not appear in audit records; users shall be managed with a CLI that writes the users file 0600.",
+      "standards": [
+        "OWASP ASVS V7 (aligned, not assessed)"
+      ],
+      "tests": [
+        "tests/test_auth_api.py::test_login_audit_never_holds_passwords_tokens_or_unknown_names",
+        "tests/test_auth_cli.py::test_file_is_0600_and_no_temp_files_are_left",
+        "tests/test_auth_cli.py::test_weak_passwords_are_refused"
+      ]
+    }
+  ],
+  "hazards": [
+    {
+      "id": "HAZ-A01-1",
+      "title": "Unauthorised party reads patient ECG/diagnostic data or changes configuration or data source via the API",
+      "module": "backend/auth.py",
+      "severity": 4,
+      "controls": [
+        "REQ-A01-1",
+        "REQ-A01-2",
+        "REQ-A01-3",
+        "REQ-A01-5",
+        "REQ-A01-7"
+      ],
+      "gaps": [
+        "No MFA, no SSO, not pen-tested",
+        "In-memory revocation, single process only"
+      ]
+    },
+    {
+      "id": "HAZ-A01-2",
+      "title": "Credential guessing or request flooding degrades availability of the screening service",
+      "module": "backend/ratelimit.py, backend/http_limits.py",
+      "severity": 3,
+      "controls": [
+        "REQ-A01-4",
+        "REQ-A01-6"
+      ],
+      "gaps": [
+        "Limits are per process and in memory; no network-level DDoS protection"
+      ]
+    }
+  ],
+  "gap_updates": [
+    {
+      "id": "GAP-07",
+      "status": "closed in software",
+      "note": "Per-user sign-in, roles, WS first-message auth, limits and production checks implemented and unit/integration tested. Closed in software only: not pen-tested, no MFA, no SSO, no password-reset UI, in-memory revocation (single process). Dashboard still has to stop embedding the shared API key (frontend change not done here)."
+    }
+  ]
+}

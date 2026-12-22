@@ -55,8 +55,8 @@ workstreams; they have levels here so they are protected as soon as they exist.
   on `/api/*` also `Cache-Control: no-store`, `Pragma: no-cache` and a `default-src 'none'` CSP; HSTS in production only.
 - **Tokens**: TTL `PULSEAI_TOKEN_TTL_SECONDS` (default 900 s, clamped 60-86400); refresh retires the old token; logout
   revokes the jti; a removed or demoted user loses access on the next request (users file is re-read when it changes).
-- **Audit**: login success/failure, forbidden, logout are written to the existing audit log with a keyed user
-  reference; passwords, tokens and unknown usernames are not logged (tested).
+- **Audit**: login success/failure, forbidden, logout are written to the existing audit log (known users by name, unknown names only as a keyed hash reference)
+  ; passwords, tokens and raw unknown usernames are not logged (tested).
 - **Production startup checks** (`PULSEAI_DEPLOYMENT_ENV=production`): refuse to start without `PULSEAI_TOKEN_SECRET`
   (>= 32 bytes, different from the API key), without a users file or an API key (>= 16 chars), with an empty/unreadable
   users file, with scrypt N below 2^14, with a CORS wildcard, or with `WEB_CONCURRENCY > 1`. OpenAPI/docs pages are off
