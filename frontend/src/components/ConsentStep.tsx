@@ -47,7 +47,13 @@ export default function ConsentStep({ client, onAccepted, notice: banner }: Cons
       const res = await client.createConsent(notice.version);
       onAccepted({ id: res.consent_id, noticeVersion: res.notice_version });
     } catch (e) {
-      setError(e instanceof ApiError && e.isNetwork ? 'Cannot reach the backend. Consent was not recorded.' : `Consent was not recorded (HTTP ${e instanceof ApiError ? e.status : '?'}). Try again.`);
+      if (e instanceof ApiError && e.isNetwork) {
+        setError('Cannot reach the backend. Consent was not recorded.');
+      } else {
+        // The server says why (for example the operator has not set the fiduciary name or grievance contact): show it.
+        const why = e instanceof ApiError && e.detail ? ` ${e.detail}` : '';
+        setError(`Consent was not recorded (HTTP ${e instanceof ApiError ? e.status : '?'}).${why} Try again.`);
+      }
     } finally {
       setBusy(false);
     }

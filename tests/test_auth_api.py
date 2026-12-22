@@ -22,7 +22,7 @@ def svc(monkeypatch, events):
     """Auth ON for main.app with fast hashes and controllable clocks; restored after the test."""
     service = make_service()
     service.audit = lambda event, payload: events.append((event, payload))
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     return service
 
 
@@ -72,11 +72,23 @@ RANK = {"public": -1, "viewer": 0, "operator": 1, "admin": 2}
 SELF_GATED = {("GET", "/metrics")}
 
 
-def _http_routes():
-    for route in main.app.routes:
+def _iter_api_routes(routes, prefix=""):
+    """Every APIRoute, including those of included routers (newer FastAPI wraps them in an _IncludedRouter)."""
+    for route in routes:
         if isinstance(route, APIRoute):
-            for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
-                yield method, route.path
+            yield prefix, route
+            continue
+        inner = getattr(route, "original_router", None) or route
+        sub = getattr(inner, "routes", None)
+        if sub:
+            ctx = getattr(route, "include_context", None)
+            yield from _iter_api_routes(sub, prefix + (getattr(ctx, "prefix", "") or ""))
+
+
+def _http_routes():
+    for prefix, route in _iter_api_routes(main.app.routes):
+        for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+            yield method, prefix + route.path
 
 
 def test_every_route_in_the_app_has_an_expected_level():
@@ -155,10 +167,9 @@ def test_machine_key_still_reaches_predict_and_ingest(svc, client):
 
 def test_no_route_takes_a_credential_as_a_query_parameter():
     banned = {"api_key", "apikey", "token", "access_token", "password", "secret", "key", "authorization"}
-    for route in main.app.routes:
-        if isinstance(route, APIRoute):
-            names = {p.name.lower() for p in route.dependant.query_params}
-            assert not names & banned, (route.path, names & banned)
+    for _, route in _iter_api_routes(main.app.routes):
+        names = {p.name.lower() for p in route.dependant.query_params}
+        assert not names & banned, (route.path, names & banned)
 
 
 def test_credentials_in_the_url_are_ignored(svc, client):
@@ -234,7 +245,7 @@ def test_throttled_attempts_do_not_extend_the_block(svc, client):
 
 def test_login_ip_bucket(monkeypatch, client):
     service = make_service(rate_limit=True, login_ip_burst=3, login_ip_per_minute=60)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     codes = [login(client, "nobody", "x").status_code for _ in range(5)]
     assert codes == [401, 401, 401, 429, 429]
     assert login(client, "nobody", "x").headers["retry-after"] == "1"
@@ -243,7 +254,7 @@ def test_login_ip_bucket(monkeypatch, client):
 
 
 def test_login_when_auth_is_off_is_404(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", make_service(enabled=False, api_key=""))
+    monkeypatch.setitem(main.app.state._state, "auth", make_service(enabled=False, api_key=""))
     assert login(client, "oscar").status_code == 404
 
 
@@ -255,7 +266,7 @@ def test_login_rejects_oversized_fields_and_bad_bodies(svc, client):
 
 
 def test_login_with_api_key_only_deployment_is_a_plain_401(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", auth.AuthService(auth.AuthConfig(enabled=True, api_key=API_KEY, token_secret=b"s" * 32)))
+    monkeypatch.setitem(main.app.state._state, "auth", auth.AuthService(auth.AuthConfig(enabled=True, api_key=API_KEY, token_secret=b"s" * 32)))
     r = login(client, "oscar")
     assert (r.status_code, r.json()) == (401, {"detail": "invalid credentials"})
 
@@ -311,7 +322,7 @@ def test_removed_user_loses_access_immediately(tmp_path, monkeypatch, client):
     path.write_text(json.dumps(mapping))
     mono = Clock(50.0)
     service = make_service(users=auth.UserStore(str(path), clock=mono), mono=mono)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     tok = login(client, "oscar").json()["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
     assert client.get("/api/ecg", headers=h).status_code == 200
@@ -334,7 +345,7 @@ def test_forbidden_is_audited_with_role_and_route_but_no_token(svc, client, even
 
 def test_predict_token_bucket_per_principal(monkeypatch, client):
     service = make_service(rate_limit=True, predict_burst=2, predict_per_minute=60)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     body = {"ecg_window": [float(v) for v in strip(seconds=3)]}
     op = bearer(service, "oscar")
     assert [client.post("/api/predict", json=body, headers=op).status_code for _ in range(2)] == [200, 200]
@@ -347,7 +358,7 @@ def test_predict_token_bucket_per_principal(monkeypatch, client):
 
 def test_unauthenticated_calls_do_not_consume_the_predict_bucket(monkeypatch, client):
     service = make_service(rate_limit=True, predict_burst=1, predict_per_minute=1)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     for _ in range(5):
         assert client.post("/api/predict", json={}).status_code == 401
     assert client.post("/api/predict", json={}, headers=bearer(service, "oscar")).status_code == 400   # bucket intact
@@ -355,7 +366,7 @@ def test_unauthenticated_calls_do_not_consume_the_predict_bucket(monkeypatch, cl
 
 def test_predict_sample_cap_and_fs_bounds(monkeypatch, client):
     service = make_service(max_predict_samples=1000)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     h = bearer(service, "oscar")
     assert client.post("/api/predict", json={"ecg_window": [0.0] * 1001}, headers=h).status_code == 413
     assert client.post("/api/predict", json={"ecg_window": [0.0] * 500, "fs": 99}, headers=h).status_code == 400
@@ -367,7 +378,7 @@ def test_predict_sample_cap_and_fs_bounds(monkeypatch, client):
 
 def test_body_cap_by_content_length(monkeypatch, client):
     service = make_service(max_body_bytes=2048)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     h = bearer(service, "oscar")
     big = json.dumps({"ecg_window": [0.123456] * 1000})
     assert len(big) > 2048
@@ -379,7 +390,7 @@ def test_body_cap_by_content_length(monkeypatch, client):
 
 def test_body_cap_applies_to_chunked_uploads_without_content_length(monkeypatch, client):
     service = make_service(max_body_bytes=2048)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     h = {**bearer(service, "oscar"), "Content-Type": "application/json"}
 
     def chunks(total):
@@ -443,13 +454,13 @@ def test_security_headers_on_api_responses(svc, client):
 
 
 def test_error_responses_from_the_limits_layer_also_carry_headers(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", make_service(max_body_bytes=1024))
+    monkeypatch.setitem(main.app.state._state, "auth", make_service(max_body_bytes=1024))
     r = client.post("/api/predict", content=b"x" * 2000, headers={"Content-Type": "application/json"})
     assert r.status_code == 413 and r.headers["x-content-type-options"] == "nosniff"
 
 
 def test_hsts_only_in_production(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", make_service(production=True))
+    monkeypatch.setitem(main.app.state._state, "auth", make_service(production=True))
     assert "max-age" in client.get("/health").headers["strict-transport-security"]
 
 
@@ -460,7 +471,7 @@ def test_docs_page_is_not_given_the_api_csp(svc, client):
 
 
 def test_cors_headers_survive_the_limits_layer(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", make_service(max_body_bytes=1024))
+    monkeypatch.setitem(main.app.state._state, "auth", make_service(max_body_bytes=1024))
     r = client.post("/api/predict", content=b"x" * 2000, headers={"Origin": "http://localhost:5173", "Content-Type": "application/json"})
     assert r.status_code == 413 and "access-control-allow-origin" in r.headers
 
@@ -488,7 +499,7 @@ def test_health_with_a_stale_token_is_the_anonymous_view_not_an_error(svc, clien
 # -------------------------------------------------------------- development mode stays open
 
 def test_dev_mode_without_auth_config_is_open_exactly_as_before(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", auth.AuthService(auth.AuthConfig.from_env({})))
+    monkeypatch.setitem(main.app.state._state, "auth", auth.AuthService(auth.AuthConfig.from_env({})))
     assert client.get("/api/ecg").status_code == 200
     assert client.get("/api/diagnostic").status_code == 200
     assert client.get("/api/audit/recent").status_code == 200
@@ -500,7 +511,7 @@ def test_dev_mode_without_auth_config_is_open_exactly_as_before(monkeypatch, cli
 
 
 def test_dev_mode_has_no_rate_limit_by_default(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", auth.AuthService(auth.AuthConfig.from_env({})))
+    monkeypatch.setitem(main.app.state._state, "auth", auth.AuthService(auth.AuthConfig.from_env({})))
     body = {"ecg_window": [float(v) for v in strip(seconds=3)]}
     assert all(client.post("/api/predict", json=body).status_code == 200 for _ in range(15))
 
@@ -578,7 +589,7 @@ def test_ws_api_key_is_not_a_ws_credential(svc, client):
 
 
 def test_ws_in_dev_mode_needs_no_auth_message(monkeypatch, client):
-    monkeypatch.setattr(main.app.state, "auth", auth.AuthService(auth.AuthConfig.from_env({})))
+    monkeypatch.setitem(main.app.state._state, "auth", auth.AuthService(auth.AuthConfig.from_env({})))
     with client.websocket_connect("/ws") as ws:
         assert ws.receive_json()["type"] == "snapshot"
 
@@ -595,7 +606,7 @@ def test_ws_reauth_extends_the_session_for_the_same_user_only(svc, client):
 
 def test_ws_closes_when_the_token_expires(monkeypatch, client):
     service = make_service(token_ttl_seconds=1)   # re-check interval is min(5 s, time left): <= 1 s here
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     with client.websocket_connect("/ws") as ws:
         ws.send_text(_auth_msg(service.issue_token("vera", "viewer")[0]))
         ws.receive_json(); ws.receive_json()
@@ -605,7 +616,7 @@ def test_ws_closes_when_the_token_expires(monkeypatch, client):
 
 def test_ws_closes_when_the_token_is_revoked_by_logout(monkeypatch, client):
     service = make_service(token_ttl_seconds=1)
-    monkeypatch.setattr(main.app.state, "auth", service)
+    monkeypatch.setitem(main.app.state._state, "auth", service)
     tok = service.issue_token("vera", "viewer")[0]
     with client.websocket_connect("/ws") as ws:
         ws.send_text(_auth_msg(tok))
@@ -619,12 +630,12 @@ def test_ws_closes_when_the_token_is_revoked_by_logout(monkeypatch, client):
 def test_main_startup_refuses_unsafe_production_config(monkeypatch):
     monkeypatch.setattr(main, "DEPLOYMENT_ENV", "production")
     bad = auth.AuthService(auth.AuthConfig(enabled=True, production=True, token_secret=b"short", token_secret_generated=True))
-    monkeypatch.setattr(main.app.state, "auth", bad)
+    monkeypatch.setitem(main.app.state._state, "auth", bad)
     with pytest.raises(RuntimeError, match="PULSEAI_TOKEN_SECRET"):
         main._startup_safety_checks()
     monkeypatch.setattr(main.ingestor, "assert_secure_transport", lambda: None)
     good = make_service(production=True, token_secret=b"p" * 40, api_key="m" * 24)
-    monkeypatch.setattr(main.app.state, "auth", good)
+    monkeypatch.setitem(main.app.state._state, "auth", good)
     monkeypatch.setattr(main, "allow_origins", ["https://dash.example"])
     main._startup_safety_checks()
     monkeypatch.setattr(main, "allow_origins", ["*"])

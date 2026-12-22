@@ -22,7 +22,7 @@ PYTHON=/tmp/ci-venv/bin/python CI_LOCAL_NOTE="venv from requirements-ci.lock, --
 
 | Stage | ci.yml job | Command |
 |---|---|---|
-| compile, claims, traceability, manifest | `checks` | `compileall`, `check_claims.py`, `regulatory/trace.py`, `release_manifest.py --check` |
+| compile, claims, traceability, threatmodel, manifest | `checks` | `compileall`, `check_claims.py`, `regulatory/trace.py`, `security/check_threat_model.py`, `release_manifest.py --check` |
 | pytest | `tests` | `python -m pytest -q tests` (CI installs `requirements-ci.lock` with `--require-hashes`) |
 | frontend | `frontend` | `npm ci`, `npm run lint`, `npm run build`, `npm test` in `frontend/` |
 | audit | `audit` | `scripts/deps/audit_all.sh` (monthly schedule in CI; needs network) |

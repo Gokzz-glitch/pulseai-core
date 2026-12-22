@@ -46,10 +46,12 @@ Known-answer vector (checked by `tests/test_frames_parser.py::test_known_answer_
 - mac = `7ee913e7cc38bfa9124787d48dfa60ab`
 
 `backend/frames.py` builds the string (`canonical_message`) but does **not** verify the MAC. Verification,
-key storage, per-device rate limits and topic/device binding belong to the device-auth module through the
-single hook `device_auth_hook(frame) -> (ok, reason)` in `backend/ingestion.py`. In development the hook
-accepts; **in production the default fails closed** until the device-auth module replaces it. A 16-byte
-tag, no nonce beyond `boot`/`seq`, and no confidentiality (TLS to the broker provides that) is the design.
+key storage, per-device rate limits and topic/device binding live in `backend/device_auth.py`, reached through
+the single hook `device_auth_hook(frame, topic=None) -> (ok, reason)` in `backend/ingestion.py`, which calls
+`device_auth.check_frame`. A device whose key is not in `PULSEAI_DEVICE_KEYS_FILE` is refused
+(`unknown_device`); provision keys with `scripts/provision_device.py` (see `docs/ops/broker.md`). A 16-byte tag, no nonce beyond
+`boot`/`seq`, and no confidentiality (TLS to the broker provides that) is the design. The device side has not
+been compiled or run on hardware (GAP-05, GAP-06).
 
 ## Timing rules (backend)
 Per device, in arrival order:

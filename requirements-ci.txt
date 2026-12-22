@@ -13,3 +13,5 @@ python-dotenv==1.2.4
 # Test tooling (httpx is the starlette TestClient transport).
 httpx==0.29.0
 pytest==9.2.0
+# Reads the compose, workflow and alert-rule files in tests (they skip without it).
+pyyaml==6.0.5

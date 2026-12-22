@@ -107,6 +107,18 @@ describe('ConsentStep', () => {
     expect(onAccepted).not.toHaveBeenCalled();
   });
 
+  it('a 503 from consent shows the server reason, such as an unset fiduciary name', async () => {
+    const reason = 'Notice contact details are not configured by the operator.';
+    const { client } = mkClient({ 'GET /api/privacy/notice': { body: NOTICE_BODY }, 'POST /api/consent': { status: 503, body: { detail: reason } } });
+    render(<ConsentStep client={client} onAccepted={vi.fn()} />);
+    await screen.findByTestId('consent-notice');
+    fireEvent.click(screen.getByLabelText(/has read this notice/));
+    fireEvent.click(screen.getByRole('button', { name: 'Accept and continue' }));
+    const text = (await screen.findByRole('alert')).textContent ?? '';
+    expect(text).toMatch(/HTTP 503/);
+    expect(text).toContain(reason);
+  });
+
   it('Decline records nothing and shows no ECG', async () => {
     const { client, calls } = mkClient({ 'GET /api/privacy/notice': { body: NOTICE_BODY } });
     render(<ConsentStep client={client} onAccepted={vi.fn()} />);

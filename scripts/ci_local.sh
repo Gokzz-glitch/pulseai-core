@@ -9,7 +9,7 @@
 #   scripts/ci_local.sh --list           # stage <TAB> ci.yml job <TAB> command (drift-tested)
 #   scripts/ci_local.sh --no-evidence    # skip the evidence file
 #
-# Stages: compile, claims, traceability, manifest (job checks); pytest (job tests); frontend (job frontend);
+# Stages: compile, claims, traceability, threat-model, manifest (job checks); pytest (job tests); frontend (job frontend);
 # audit (job audit). The sbom job (anchore/sbom-action) only exists on GitHub and is listed as "-".
 # Results: PASS, FAIL, WARN (expected, explained), SKIPPED (with reason; never counts as PASS).
 # Exit status: 0 no FAIL, 1 a stage FAILed, 2 usage error or evidence rendering failed. No sudo, no Docker.
@@ -27,11 +27,12 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
 
-STAGES=(compile claims traceability manifest pytest frontend audit)
+STAGES=(compile claims traceability threatmodel manifest pytest frontend audit)
 declare -A JOB CMD
 JOB[compile]=checks;      CMD[compile]='python -m compileall -q backend scripts tests'
 JOB[claims]=checks;       CMD[claims]='python scripts/check_claims.py'
 JOB[traceability]=checks; CMD[traceability]='python scripts/regulatory/trace.py'
+JOB[threatmodel]=checks;  CMD[threatmodel]='python scripts/security/check_threat_model.py'
 JOB[manifest]=checks;     CMD[manifest]='python scripts/release_manifest.py --check'
 JOB[pytest]=tests;        CMD[pytest]='python -m pytest -q tests'
 JOB[frontend]=frontend;   CMD[frontend]='cd frontend && npm ci && npm run lint && npm run build && npm test'

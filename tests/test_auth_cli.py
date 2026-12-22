@@ -119,7 +119,7 @@ def test_cli_created_file_works_end_to_end_through_the_api(cli, monkeypatch, tmp
     f = tmp_path / "users.json"
     run(cli, monkeypatch, f, "add", "alice", "--role", "admin", "--password-stdin", "--n-log2", "10", password="a long enough password")
     cfg = auth.AuthConfig.from_env({"PULSEAI_USERS_FILE": str(f), "PULSEAI_TOKEN_SECRET": SECRET.decode()})
-    monkeypatch.setattr(main.app.state, "auth", auth.AuthService(cfg))
+    monkeypatch.setitem(main.app.state._state, "auth", auth.AuthService(cfg))
     c = TestClient(main.app)
     r = c.post("/api/auth/login", json={"username": "alice", "password": "a long enough password"})
     assert r.status_code == 200 and r.json()["role"] == "admin"
