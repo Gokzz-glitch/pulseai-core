@@ -1,0 +1,107 @@
+{
+ "requirements": [
+  {
+   "id": "REQ-A07-1",
+   "text": "The analysis entry point used by the backend (input_guard.safe_analyze_strip) never raises and always returns one of the six defined categories, for any input including non-finite, out-of-range, wrong-type, empty and oversize input; rejected input yields POOR_RECORDING with a reason string and never a new category.",
+   "standards": [
+    "IEC 62304",
+    "ISO 14971"
+   ],
+   "tests": [
+    "tests/test_robust_guard.py::test_hostile_input_never_raises_and_stays_in_the_closed_set",
+    "tests/test_robust_guard.py::test_main_analyse_never_raises_on_what_the_live_buffer_could_hold",
+    "tests/test_robust_guard.py::test_predict_endpoint_answers_hostile_json_without_a_server_error",
+    "tests/test_robust_fuzz.py::test_seeded_corpus_has_no_invariant_violation"
+   ]
+  },
+  {
+   "id": "REQ-A07-2",
+   "text": "The guard never alters a decision: for input inside the algorithm's domain its result is byte-identical to the frozen rhythm.analyze_strip result.",
+   "standards": [
+    "IEC 62304"
+   ],
+   "tests": [
+    "tests/test_robust_guard.py::test_guard_returns_the_frozen_result_unchanged_for_in_domain_input",
+    "tests/test_robust_guard.py::test_main_analyse_goes_through_the_guard",
+    "tests/test_robust_fuzz.py::test_seeded_corpus_has_no_invariant_violation"
+   ]
+  },
+  {
+   "id": "REQ-A07-3",
+   "text": "Heart-rate gates hold for any input: POSSIBLE_AF is returned only at 50-120 bpm and REGULAR_NO_AF only at 50-100 bpm; no output text names a ventricular or other non-AF rhythm.",
+   "standards": [
+    "ISO 14971"
+   ],
+   "tests": [
+    "tests/test_robust_fuzz.py::test_hr_gates_hold_on_a_rate_sweep",
+    "tests/test_robust_fuzz.py::test_seeded_corpus_has_no_invariant_violation"
+   ]
+  },
+  {
+   "id": "REQ-A07-4",
+   "text": "Runtime and memory are bounded: sampling rate 100-2000 Hz, strip length at most 600 s, finite amplitude at most 1e12; a 10 min strip analyses in well under 5 s on a 4-vCPU box (measured 0.09-0.61 s, see the evidence doc).",
+   "standards": [
+    "IEC 62304"
+   ],
+   "tests": [
+    "tests/test_robust_guard.py::test_fs_boundaries_follow_the_api_envelope",
+    "tests/test_robust_guard.py::test_length_and_amplitude_boundaries",
+    "tests/test_robust_fuzz.py::test_runtime_is_bounded_for_30_s_and_10_min_strips"
+   ]
+  },
+  {
+   "id": "REQ-A07-5",
+   "text": "The analysis is deterministic (same input, same result, no hidden global state) and does not mutate its input.",
+   "standards": [
+    "IEC 62304"
+   ],
+   "tests": [
+    "tests/test_robust_fuzz.py::test_deterministic_and_free_of_hidden_global_state",
+    "tests/test_robust_guard.py::test_guard_does_not_mutate_its_input"
+   ]
+  }
+ ],
+ "hazards": [
+  {
+   "id": "HAZ-A07-1",
+   "title": "Malformed or hostile input makes the analysis raise, so no result is produced (or a stale result stays on screen)",
+   "module": "backend/input_guard.py",
+   "severity": 3,
+   "controls": [
+    "REQ-A07-1",
+    "REQ-A07-2",
+    "REQ-A07-5"
+   ],
+   "gaps": []
+  },
+  {
+   "id": "HAZ-A07-2",
+   "title": "A periodic non-cardiac spike train (pacemaker-like) over a sinus ECG is labelled POSSIBLE_AF (synthetic reproducer only; real paced recordings not tested)",
+   "module": "backend/rhythm.py",
+   "severity": 2,
+   "controls": [
+    "REQ-A07-3"
+   ],
+   "gaps": [
+    "GAP-14"
+   ]
+  },
+  {
+   "id": "HAZ-A07-3",
+   "title": "Oversized or extreme-amplitude input exhausts CPU or memory in the analysis task",
+   "module": "backend/input_guard.py",
+   "severity": 2,
+   "controls": [
+    "REQ-A07-4"
+   ],
+   "gaps": []
+  }
+ ],
+ "gap_updates": [
+  {
+   "id": "GAP-14",
+   "status": "unchanged",
+   "note": "Robustness fuzzing found a synthetic reproducer where 2 ms spikes at a fixed period over a sinus ECG reach POSSIBLE_AF (2 of 24 and 2 of 13 non-AF-source cases, seeds 20261221 and 7). Pacemaker and ICD signals are still not evaluated on real recordings and remain excluded in intended use; rhythm.py is frozen so nothing was changed. See docs/regulatory/evidence/robustness-2026-12-21.md."
+  }
+ ]
+}
