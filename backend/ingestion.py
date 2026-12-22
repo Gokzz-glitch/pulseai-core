@@ -128,6 +128,7 @@ class DataIngestor:
         self.mqtt_max_msgs_per_s = env_float("PULSEAI_MQTT_MAX_MSGS_PER_S", 2000.0, 1.0, 100000.0)
         self.stall_s = env_float("PULSEAI_STALL_S", 2.0, 0.5, 60.0)
         self._last_sample_mono: Optional[float] = None
+        self._watchdog_interval = 0.5
         self._stalled = False
         self.on_discontinuity: Optional[Callable[[str], None]] = None
         self._links = {"mqtt": LinkState("mqtt"), "serial": LinkState("serial"), "socket": LinkState("socket")}
@@ -146,7 +147,7 @@ class DataIngestor:
         """
         links = {"MQTT": "mqtt", "SERIAL": "serial", "SOCKET": "socket", "WIRELESS": "socket"}
         while self.is_running:
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(self._watchdog_interval)
             link = links.get(self.active_source)
             last = self._last_sample_mono
             if link and last is not None and not self._stalled and time.monotonic() - last > self.stall_s:
