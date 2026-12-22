@@ -44,5 +44,13 @@ cited by the traceability file: do not rename them.
 ## Workflow notes
 
 - Actions are pinned to major tags; commit-SHA pinning is still to do (needs GitHub access).
-- The workflow was validated only by parsing it as YAML and by the drift tests; `actionlint` was not available (unverified).
+- Validated by parsing it as YAML, by the drift tests and by `actionlint` 1.7.12 (installed from PyPI as `actionlint-py` into a scratch venv; no findings on `ci.yml` or `docker-ci.yml`). It has never run on GitHub.
 - The `audit` job fails when an advisory is reported; it runs on the monthly schedule and by manual dispatch only.
+
+## Known baseline problems (measured 2026-12-22 at e5b84ca, see the evidence file)
+
+- `pytest` fails in a venv built from `requirements-ci.lock` (fastapi 0.162.5, starlette 1.7.0, pytest 9.2.0): the earlier
+  figure of 1427 passed was measured in a shared venv with older packages (fastapi 0.111.0, starlette 0.37.2). The `tests`
+  job installs the lock, so it would fail the same way until the code or the pins are reconciled.
+- `audit` fails: `npm audit` reports 22 vulnerabilities in the `frontend_runtime` build and lint tool chain
+  (1 low, 10 moderate, 9 high, 2 critical); the Python locks and `frontend` report none.
