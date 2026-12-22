@@ -137,7 +137,7 @@ def test_analysis_and_rejection_counters_follow_predict_calls():
     assert predict(strip(hr=72)).json()["category"] == "REGULAR_NO_AF"
     assert predict(strip(seconds=3)).json()["category"] == "POOR_RECORDING"
     assert local.post("/api/predict", json={"ecg_window": [0.0] * 5}).status_code == 400
-    assert local.post("/api/predict", json={"ecg_window": [0.0] * (121 * 250)}).status_code == 413
+    assert local.post("/api/predict", json={"ecg_window": [0.0] * (121 * 250), "fs": 250}).status_code == 413
 
     p1 = scrape()
     assert value_of(p1, "analysis_total", category="REGULAR_NO_AF") == ok0 + 1
