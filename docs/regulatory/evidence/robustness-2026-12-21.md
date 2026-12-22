@@ -26,7 +26,7 @@ of every run and in every pytest failure message. hypothesis was not used (not i
 is seeded numpy, so it is fully reproducible.
 
 Invariants checked on every case: the guarded call never raises; `category` in the six; no forbidden diagnosis
-words (ventricular, VT, VF, flutter, block, STEMI, infarct, asystole, brady/tachy); POSSIBLE_AF only at 50-120 bpm
+words (ventric*, VT, VF, flutter, heart block, STEMI, infarct, myocard*, asystol*, brady*, tachy*); POSSIBLE_AF only at 50-120 bpm
 and REGULAR_NO_AF only at 50-100 bpm; result is strict-JSON serialisable (no NaN/inf); two calls give byte-identical
 results; the input array is not mutated (passed read-only); for every input the guard lets through, the result is
 byte-identical to the raw `rhythm.analyze_strip` result; per-call time under 5 s. Metamorphic checks (12 strips):
@@ -61,9 +61,14 @@ Families (generated from `scripts/fuzz_rhythm.py`; counts are for seed 20261221,
 | inverted_scaled |  | 50 | INCONCLUSIVE_HR_HIGH 7, INCONCLUSIVE_HR_LOW 6, POOR_RECORDING 8, POSSIBLE_AF 12, REGULAR_NO_AF 17 | 0 |
 | leads_off_flag |  | 50 | POOR_RECORDING 50 | 0 |
 
-The 78 hostile inputs are fixed (not random): NaN / inf / -inf / mixed non-finite, Python ints beyond float range,
-strings, dicts, complex, generators, ragged lists, 2-D arrays, `None`, fs in {0, negative, NaN, inf, 1e9, 99, 2001},
-mains_hz in {negative, 1e-9, str}, lengths 0 / 1 / 9.9 s / 10 s / 30 s / 10 min / over the cap.
+The 78 hostile inputs are fixed (not random; `hostile_cases()` in the harness): non-sequence types (None, int, float, str,
+bytes, dict, set, object, generator, dict_values); shapes (2-D, column vector, 0-d, ragged, empty list/array); element types
+(strings, None, complex, objects, bool, Python ints beyond float range, masked arrays with masked samples); `fs` of 0,
+negative, NaN, +-inf, 1e9, 1e-9, 1, 5, 99.99, 2000.01, str, None, bool, list, complex, big int; `mains_hz` of -50, NaN, inf,
+1e-9, 44.9, 65.1, 1e9, str, bool, list; a strip over the length cap; amplitude just above and below 1e12. It also holds
+in-domain controls that must be analysed, not rejected (tuple, list, range, float32, uint8, strided and reversed views,
+fs 100 / 2000 / numpy scalars, mains None / 0 / 45 / 50 / 65). Strip lengths 0, 1, 9.9 s, 10 s, 30 s and 10 min come from the
+`length` family above.
 
 ## 3. Results
 - Seed 20261221: 0 violations; categories {"INCONCLUSIVE": 42, "INCONCLUSIVE_HR_HIGH": 112, "INCONCLUSIVE_HR_LOW": 94, "POOR_RECORDING": 716, "POSSIBLE_AF": 123, "REGULAR_NO_AF": 191}; per-call time p50/p95/max
@@ -144,10 +149,10 @@ direct callers too. Worst measured: 0.61 s (600 s @ 1000 Hz). Not measured: proc
 requests, the ESP32 side.
 
 ## 6. Tests added
-- `tests/test_robust_guard.py` (A07, earlier commit): 10 test functions, parametrised.
+- `tests/test_robust_guard.py` (A07, earlier commit): 11 test functions, several parametrised.
 - `tests/test_robust_fuzz.py`: seeded corpus slices (seed 20261221 n=130, seed 7 n=60), family coverage, rate-gate sweep,
   determinism, 30 s / 10 min runtime bounds, and the strict-xfail pacer limit. Runs in ~10 s.
-- Full suite: `187 passed, 1 xfailed in 23.63s`.
+- Full suite (measured under load average ~10): `187 passed, 1 xfailed in 23.63s`.
 
 ## 7. NOT tried (limits of this evidence)
 Real noise (e.g. MIT-BIH Noise Stress Test), real or recorded pacemaker/ICD signals, real AD8232 data, children;
