@@ -7,7 +7,7 @@ rule throughout is fail-safe: refuse or skip, say so (HTTP 503 / counters in /he
 queue without bound and never join ECG across a gap.
 
 Environment variables (all optional):
-  PULSEAI_ANALYSIS_WORKERS    threads that run analysis            default 2
+  PULSEAI_ANALYSIS_WORKERS    threads that run analysis            default 1
   PULSEAI_ANALYSIS_QUEUE      extra jobs allowed to wait           default 4
   PULSEAI_ANALYSIS_TIMEOUT_S  per-request wait before giving up    default 10
   PULSEAI_MAX_WS_CLIENTS      WebSocket client cap                 default 20
@@ -217,7 +217,7 @@ class AnalysisGate:
 
     @classmethod
     def from_env(cls) -> "AnalysisGate":
-        return cls(workers=env_int("PULSEAI_ANALYSIS_WORKERS", 2, 1, 16),
+        return cls(workers=env_int("PULSEAI_ANALYSIS_WORKERS", 1, 1, 16),  # GIL-bound: 2 was slower, see docs/ops/performance.md
                    queue=env_int("PULSEAI_ANALYSIS_QUEUE", 4, 0, 64),
                    timeout_s=env_float("PULSEAI_ANALYSIS_TIMEOUT_S", 10.0, 0.1, 120.0))
 
