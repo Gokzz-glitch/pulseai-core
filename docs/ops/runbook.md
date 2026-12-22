@@ -1,0 +1,77 @@
+# Runbook (A12)
+
+Symptom -> check -> fix for the most likely failures. Commands assume the backend answers at `$URL`
+(for example `http://127.0.0.1:8000`). Commands were written from reading the code and were not executed against a
+deployed system (UNVERIFIED). `/metrics` needs loopback, the admin role or `PULSEAI_METRICS_TOKEN`.
+First move for any incident: `curl -s $URL/ready` shows which gating check failed. Use the `request_id` from a
+failing response (`X-Request-ID` header) to find the matching log lines.
+PULSEAI is a spot-check screen with no alarms: none of these incidents is a patient-safety page by itself, but a
+silent failure can leave an operator believing a strip was analysed, so treat audit and data-stale alerts seriously.
+
+## 1. Backend down or not ready
+Symptom: `PulseaiBackendDown`, `PulseaiNotReady`, dashboard cannot connect.
+Check: `curl -s -o /dev/null -w '%{http_code}\n' $URL/health`; then `curl -s $URL/ready`; read the process log for the
+traceback printed at boot.
+Fix: `/health` fails: restart the process and read the last log lines before the crash. `/ready` 503: go to the section
+named by the failing check (`ingestion` -> 2, `analysis` -> 6, `audit` -> 5, `config` -> 9).
+
+## 2. No data: broker down or serial lost
+Symptom: `PulseaiDataStale`, `PulseaiBrokerDisconnected`; `seconds_since_last_sample` climbs.
+Check: `ingest_source_info` (which source is active); `mqtt_connected`; broker reachable from the backend host; for serial,
+whether the device node exists and is not held by another process; whether the device is powered and in range.
+Fix: restart the broker or the USB link, then confirm `seconds_since_last_sample` resets. If only one device is silent,
+suspect that device (power, Wi-Fi) before the backend. A strip gap during the outage is expected to produce rejected strips,
+not guessed results.
+
+## 3. Leads-off storm
+Symptom: `PulseaiLeadsOffStorm`; `leads_off_events_total` rising; results are rejected with reason `leads_off`.
+Check: `leads_off` gauge; ask the operator whether electrodes are attached and the cable is seated.
+Fix: re-prep skin, replace the electrode or cable. If it persists with good contact, suspect the AD8232 board or lead wires.
+Do not lower any threshold to silence the alert.
+
+## 4. High poor-recording or gap rate
+Symptom: `PulseaiHighStripRejectRate`, `PulseaiTimingGapRate`.
+Check: `sum by (reason) (rate(strips_rejected_total[10m]))`. `timing_gap`: lost batches (Wi-Fi, broker load).
+`saturated` or `flat_signal`: front-end problem. `noisy`: movement or mains interference.
+Fix: by reason: improve Wi-Fi or broker QoS for `timing_gap`; fix electrodes or gain for `saturated`/`flat_signal`; ask the
+subject to stay still for `noisy`. Rejected strips are the safe outcome; do not relax rejection rules.
+
+## 5. Audit log unwritable or chain broken
+Symptom: `PulseaiAuditAppendFailing`, `PulseaiAuditChainBroken`; `/ready` check `audit` false.
+Check: path is `PULSEAI_AUDIT_LOG_PATH` (default `audit/pulseai_audit.log`): exists, owned by the service user, volume not full
+(`df -h`), not read-only. Chain: from `backend/`, `python -c "from audit_log import AuditLogger; print(AuditLogger('<path>').verify())"`.
+Fix: free space or fix permissions; `/ready` recovers on its own. If the chain is broken, do NOT edit or truncate the file:
+copy it aside as evidence, record the incident, and start a new log file only after the owner decides how to handle the gap.
+A broken chain means tampering or corruption and is an owner-level decision.
+
+## 6. High analysis latency
+Symptom: `PulseaiAnalysisSlow`, `PulseaiRequestsSlow`, `/ready` check `analysis` false ("cycle running for N s").
+Check: `analysis_inflight`, `analysis_duration_seconds` buckets, `process_cpu_seconds_total`, other load on the host; very
+long strips sent to `/api/predict` (limit 120 s).
+Fix: reduce concurrent load or move the backend to a less busy host; restart if one cycle is stuck. Algorithm parameters are
+frozen: never tune them to gain speed.
+
+## 7. High 5xx or analysis errors
+Symptom: `PulseaiHigh5xxRate`, `PulseaiAnalysisErrors`.
+Check: `sum by (route,status) (rate(http_requests_total{status=~"5.."}[5m]))`; log lines at ERROR for that `route` and `request_id`
+(tracebacks are scrubbed and bounded; client messages are generic).
+Fix: roll back the last deploy if the errors began with it; otherwise fix the failing route. Report any analysis exception to the owner
+with the request id: an analysis that raised produced no result and must not be retried silently.
+
+## 8. WebSocket storm
+Symptom: `PulseaiWebSocketStorm`; `ws_clients` high or `ws_connections_total{outcome="rejected"}` rising.
+Check: `ws_clients`; source addresses in the reverse proxy log; whether a dashboard tab is reconnecting in a loop (expired token).
+Fix: close the offending tabs or block the client at the proxy; rate limiting belongs at the proxy and in the auth layer (A01), not here.
+
+## 9. Bad configuration at boot
+Symptom: process exits at start, or `/ready` check `config` false.
+Check: first lines of the log (the message names the failing setting, never its value); `PULSEAI_DEPLOYMENT_ENV`; required secrets in
+production; presence of `backend/rhythm_params.json`.
+Fix: correct the environment, restart. Never ship without the fitted rhythm parameters: the readiness check refuses on purpose.
+
+## 10. Metrics scrape failing (403) or log flood
+Symptom: Prometheus target down with 403, or `log_records_suppressed_total` rising fast, or disk filling from logs.
+Check: 403 is the default. Scraper on the same host: connect directly, not through a proxy. Remote scraper: set `PULSEAI_METRICS_TOKEN` and
+send `Authorization: Bearer <token>`. For a flood, find the noisy logger with `jq -r .logger | sort | uniq -c`.
+Fix: configure the scraper as above; rotate logs at the platform level. Raise `PULSEAI_LOG_LEVEL` to `WARNING` temporarily if needed. Do not set
+`PULSEAI_METRICS_PUBLIC=1` on an open network.

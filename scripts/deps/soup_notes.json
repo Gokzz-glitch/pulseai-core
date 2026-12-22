@@ -1,0 +1,117 @@
+{
+  "_about": "Hand-written facts about each DIRECT dependency. render_soup_tables.py joins these with scripts/deps/soup_facts.json (PyPI/npm snapshot) and the lock files to fill docs/regulatory/soup-register.md. 'class' is the safety-relevance class defined in the register: A = can change a rhythm category or its numeric inputs; B = can drop, delay, duplicate or corrupt data on the way to or from the analysis; C = no effect on the displayed result; V = verification tooling only.",
+  "python": {
+    "numpy": {
+      "class": "A",
+      "purpose": "Array maths for filtering, R-peak detection and the rhythm features.",
+      "used_in": "backend/rhythm.py, backend/signal_processing.py, backend/replay.py, backend/reference_validation.py, backend/ingestion.py",
+      "safety": "Numeric results feed the AF / not-AF category directly. FROZEN: the published AF and QRS numbers belong to this exact version together with scipy 1.13.1 and backend/rhythm.py.",
+      "anomalies": "pip-audit (PyPI advisory data, 2026-12-21): none for 1.26.4. Not current: 2.5.5 is the latest line and needs Python >= 3.12. The 1.26 line is no longer the maintained line (age and EOL not checked against numpy's own policy: UNVERIFIED).",
+      "verification": "tests/test_rhythm_safety.py (whole file), tests/test_replay.py::test_live_analysis_of_each_strip_matches_the_recorded_result, tests/test_reference_validation.py",
+      "bump_rule": "Do not bump without re-running tests/test_rhythm_safety.py, tests/test_replay.py and the CinC 2017 / MIT-BIH reproduction."
+    },
+    "scipy": {
+      "class": "A",
+      "purpose": "Butterworth/notch filters, resampling and peak finding (scipy.signal).",
+      "used_in": "backend/rhythm.py, backend/signal_processing.py, backend/ingestion.py",
+      "safety": "Filter and peak output feed the rhythm decision. FROZEN with numpy (same reason).",
+      "anomalies": "pip-audit (2026-12-21): none for 1.13.1. Not current: 1.18.1 is the latest and needs Python >= 3.12.",
+      "verification": "tests/test_rhythm_safety.py::test_qrs_detector_finds_every_beat_on_clean_strip, ::test_regular_sinus_with_noise_hum_and_wander_is_not_af, ::test_60hz_mains_setting; tests/test_replay.py",
+      "bump_rule": "As numpy."
+    },
+    "fastapi": {
+      "class": "B",
+      "purpose": "REST and WebSocket API framework; request routing and response validation.",
+      "used_in": "backend/main.py",
+      "safety": "Carries strips in and categories out. Cannot change a category, but a routing or validation fault could reject a valid strip, accept an invalid one, or serve a stale result.",
+      "anomalies": "Bumped from 0.111.0 to 0.162.5 on 2026-12-21: 0.111.0 pinned starlette 0.37.x (7 open advisories, fixed only in starlette >= 1.3.1) and installed orjson (4 advisories, no upstream fix) and dnspython (2) by default. 0.162.5 is the newest release that supports Python 3.10 (0.168.4 needs 3.11). Deprecation: backend/main.py still uses @app.on_event, which warns and still works (follow-up for the owner of main.py: move to lifespan).",
+      "verification": "tests/test_api_and_transport.py (REST via TestClient), tests/test_replay.py (REST and /ws via TestClient), tests/test_supply_chain_runtime.py (real uvicorn on loopback)."
+    },
+    "starlette": {
+      "class": "B",
+      "purpose": "ASGI toolkit under FastAPI (routing, request/response, WebSocket, TestClient). Not pinned by us: it is chosen by fastapi.",
+      "used_in": "via fastapi (backend/main.py)",
+      "safety": "As fastapi.",
+      "anomalies": "1.7.0 resolved for fastapi 0.162.5. pip-audit (2026-12-21): none. The 7 advisories of 0.37.2 are listed in the audit log below. The latest 1.11.2 needs Python >= 3.11, so 1.7.0 is the newest on Python 3.10; the lock binds the tested set.",
+      "verification": "As fastapi."
+    },
+    "pydantic": {
+      "class": "B",
+      "purpose": "Request-body models and validation (strip arrays, patient fields).",
+      "used_in": "backend/main.py",
+      "safety": "Rejects malformed strips; tests assert bad input is refused instead of analysed.",
+      "anomalies": "Bumped from 2.7.4 to 2.14.4 (needed by the newer fastapi). pip-audit (2026-12-21): none.",
+      "verification": "tests/test_api_and_transport.py::test_predict_rejects_bad_input, ::test_short_strip_is_poor_recording_not_error"
+    },
+    "pydantic-core": {
+      "class": "B",
+      "purpose": "Rust validation core of pydantic; chosen by pydantic.",
+      "used_in": "via pydantic",
+      "safety": "As pydantic.",
+      "anomalies": "pip-audit (2026-12-21): none.",
+      "verification": "As pydantic."
+    },
+    "uvicorn": {
+      "class": "B",
+      "purpose": "ASGI server that actually listens on port 8000 in the container (CMD in backend/Dockerfile) and in start scripts.",
+      "used_in": "backend/Dockerfile, backend/main.py (__main__), start scripts",
+      "safety": "Terminates HTTP and WebSocket connections. pytest's TestClient does NOT go through uvicorn, so only the loopback test below exercises it.",
+      "anomalies": "Bumped from 0.30.1 to 0.54.0 (0.58.0 is latest but needs Python 3.11). pip-audit (2026-12-21): none. Plain uvicorn (no [standard] extra) is used on purpose: the extra would add uvloop, httptools, watchfiles, PyYAML and python-dotenv to the image.",
+      "verification": "tests/test_supply_chain_runtime.py (starts uvicorn on 127.0.0.1, GET /health and a /ws round trip). Manual smoke on 2026-12-21: /health 200, /ws message received."
+    },
+    "websockets": {
+      "class": "B",
+      "purpose": "WebSocket implementation uvicorn uses for /ws (live strip and result push to the dashboard).",
+      "used_in": "via uvicorn (backend/main.py /ws)",
+      "safety": "Dashboard push only. Without it uvicorn answers /ws with 404 (verified 2026-12-21), so it is pinned explicitly in backend/requirements.txt.",
+      "anomalies": "pip-audit (2026-12-21): none. 17.4 is latest but needs Python 3.11.",
+      "verification": "tests/test_supply_chain_runtime.py"
+    },
+    "paho-mqtt": {
+      "class": "B",
+      "purpose": "MQTT client that receives device batches from the broker (TLS + username enforced by backend/ingestion.py).",
+      "used_in": "backend/ingestion.py",
+      "safety": "Samples enter the strip here; a transport fault (loss, duplication) is caught only by strip-quality checks and, once frame v2 lands, by sequence numbers and MAC.",
+      "anomalies": "pip-audit (2026-12-21): none for 1.6.1. 1.6.1 (2021-10) is the last 1.x; 2.x changed the callback API and was not adopted (would need code changes and tests; not a security reason). Licence is EPL-2.0 / EDL-1.0 (file-level copyleft; used unmodified as a library).",
+      "verification": "tests/test_api_and_transport.py::test_public_mqtt_broker_is_refused imports and configures the client; no test connects to a broker (UNVERIFIED end to end without a broker)."
+    },
+    "pyserial": {
+      "class": "B",
+      "purpose": "USB serial input from the ESP32 bridge.",
+      "used_in": "backend/ingestion.py, backend/serial_test.py",
+      "safety": "Same data-path role as paho-mqtt.",
+      "anomalies": "pip-audit (2026-12-21): none for 3.5. Last release 2020-11-23, i.e. unmaintained for over 6 years; no replacement chosen.",
+      "verification": "Imported by backend/ingestion.py on every test run; no test opens a serial port (UNVERIFIED with hardware)."
+    },
+    "python-dotenv": {
+      "class": "C",
+      "purpose": "Declared for reading .env files. NOT imported by any file in the repository at this commit (checked with grep); it is the only package here with no caller.",
+      "used_in": "nothing (declared only)",
+      "safety": "None today. Kept pinned because other work in this round may import it; remove if still unused after integration.",
+      "anomalies": "1.0.1 had CVE-2026-28684 / GHSA-mf9w-mj56-hr94 (set_key/unset_key follow symlinks; fixed in 1.2.2). Not reachable (no caller). Bumped to 1.2.4 anyway.",
+      "verification": "None (no caller)."
+    },
+    "firebase-admin": {
+      "class": "C",
+      "purpose": "Optional publishing of summaries to Firebase RTDB; inert unless FIREBASE_KEY_PATH and FIREBASE_DB_URL are set.",
+      "used_in": "backend/firebase_service.py (guarded import)",
+      "safety": "No path into the analysis: the cloud path never raises alerts (REQ-016). It does add 30 of the 51 locked packages (itself plus 29 transitive: grpcio, protobuf, google-cloud-*, cryptography, requests, urllib3 ...; the core without it is 21, counted with uv pip compile on 2026-12-21) to every image, which is most of the supply-chain surface for an optional feature (see dependency-management.md for the proposed split).",
+      "anomalies": "pip-audit (2026-12-21): none for 6.5.0 or its resolved dependencies. Behind the current major (7.8.0, 2026-11-12). Not bumped: nothing exercises it in CI and it needs credentials.",
+      "verification": "tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path (service is off by default). `import firebase_admin` checked on the locked set 2026-12-21; initialisation and publishing are UNVERIFIED (no credentials)."
+    }
+  },
+  "python_ci": {
+    "pytest": {
+      "class": "V",
+      "purpose": "Test runner for the whole suite and the CI gate.",
+      "anomalies": "9.0.3 or later was needed for PYSEC-2026-1845 / CVE-2025-71176 (insecure /tmp/pytest-of-<user> handling, local users only); bumped 8.3.3 -> 9.2.0.",
+      "verification": "Runs itself: a faulty runner could hide failures, so CI also runs scripts/check_claims.py and the traceability check outside pytest."
+    },
+    "httpx": {
+      "class": "V",
+      "purpose": "Transport behind starlette's TestClient. Not part of the runtime image any more (fastapi 0.162.5 no longer installs it).",
+      "anomalies": "Bumped 0.27.0 -> 0.29.0 (starlette 1.x TestClient). pip-audit (2026-12-21): none.",
+      "verification": "Used by every TestClient test."
+    }
+  }
+}

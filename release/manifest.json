@@ -1,0 +1,49 @@
+{
+  "build": {
+    "build_date_utc": "2026-12-22T14:10:56Z",
+    "generator": "scripts/release_manifest.py",
+    "git_commit": "2dcab0c28b8488246ad183700ae79b58844b8e53"
+  },
+  "content": {
+    "algorithm": {
+      "id": "pulseai-rhythm",
+      "version": "pulseai-rhythm-1.0.0"
+    },
+    "files": {
+      "backend/replay_data/cinc2017-replay-pack.json": {
+        "role": "replay_pack",
+        "sha256": "c40ac32fa51f5bdb6207ff3c24fd8ea397a0462d9461feffe8fed8e9d4214f4e"
+      },
+      "backend/rhythm.py": {
+        "role": "algorithm",
+        "sha256": "b0dd8097549b7fb1075de6a86351b31545fa70b436a26a1b66529601721829f5"
+      },
+      "backend/rhythm_params.json": {
+        "role": "parameters",
+        "sha256": "10d65f8624059140ee275397f3cb7616779549a9b2b818c308caebd4efdc634b"
+      },
+      "frontend/package-lock.json": {
+        "role": "frontend_lockfile",
+        "sha256": "0a62479f9735913605553beb120c5401787684f7bab09da54e50a9ba29a0fb6c"
+      },
+      "test_results/global_benchmark_report.json": {
+        "role": "evidence",
+        "sha256": "538d3425cece85b068a5a2ef6df87ef2e245a2b7906dcd8ac3f836563e4ad93a"
+      },
+      "test_results/qrs_eval_mitdb.json": {
+        "role": "evidence",
+        "sha256": "d7e8ed55fe47a3e7db46bde666347790898d4233a4e81dfc93dd58fc65e0e53f"
+      },
+      "test_results/rhythm_eval_cinc2017.json": {
+        "role": "evidence",
+        "sha256": "93cb992a8ea169b9b1a1bc403617dd980ea2783c1991f035efa588583a230d5f"
+      },
+      "test_results/training_mitbih_realtime_report.json": {
+        "role": "evidence",
+        "sha256": "9c7aa0d35e3a50f6181c4bb6cd8ddffc488a2183522884cb1dbced66c8eaa92e"
+      }
+    }
+  },
+  "content_sha256": "bae0351e5666c659748151707f721031f884795165ebbeeac0d19b41d85403a8",
+  "schema": "pulseai-release-manifest/1"
+}

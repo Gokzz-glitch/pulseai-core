@@ -1,10 +1,12 @@
 """API contract, transport security and audit integrity."""
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import firebase_service
 import main
 from audit_log import AuditLogger, pseudonymous_id
 from ecg_synth import FS, strip
@@ -114,4 +116,23 @@ def test_leads_off_clears_strip_and_reports_poor_recording():
 def test_no_remote_inference_or_cloud_alert_path():
     assert not hasattr(main, "COLAB_INFERENCE_URL")
     assert not hasattr(main, "predict_logic")
-    assert main.state.firebase_service.on_alert is None
+    # Firebase is publish-only: no listener, no alert text, no callback into the dashboard (HAZ-056).
+    assert not hasattr(main.State, "on_firebase_alert")
+    service = main.state.firebase_service
+    assert not hasattr(service, "on_alert") and not hasattr(service, "analyze_vitals")
+
+
+def test_firebase_start_reads_nothing_from_the_cloud(monkeypatch, tmp_path):
+    key = tmp_path / "key.json"
+    key.write_text("{}")
+    touched = []
+    db = SimpleNamespace(reference=lambda path: touched.append(path))
+    monkeypatch.setattr(firebase_service, "FIREBASE_AVAILABLE", True)
+    monkeypatch.setattr(firebase_service, "db", db, raising=False)
+    monkeypatch.setattr(firebase_service, "credentials", SimpleNamespace(Certificate=lambda p: p), raising=False)
+    monkeypatch.setattr(firebase_service, "firebase_admin", SimpleNamespace(
+        initialize_app=lambda cred, opts: "app", delete_app=lambda app: None), raising=False)
+    service = firebase_service.FirebaseService(str(key), "https://example.test")
+    service.start()
+    assert service.app == "app" and touched == []
+    service.stop()

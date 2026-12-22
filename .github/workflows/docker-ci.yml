@@ -32,7 +32,7 @@ jobs:
 
       - name: Start frontend for smoke test
         run: |
-          docker run -d --name pulseai-frontend-test -p 8080:80 pulseai-frontend-ci
+          docker run -d --name pulseai-frontend-test -p 8080:8080 pulseai-frontend-ci
           sleep 10
           curl --fail http://localhost:8080
 

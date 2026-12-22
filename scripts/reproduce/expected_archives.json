@@ -1,0 +1,18 @@
+{
+  "mitdb": {
+    "file": "mit-bih-arrhythmia-database-1.0.0.zip",
+    "url": "https://physionet.org/static/published-projects/mitdb/mit-bih-arrhythmia-database-1.0.0.zip",
+    "root": "mit-bih-arrhythmia-database-1.0.0",
+    "bytes": 77030320,
+    "sha256": "47b26926927c11bd9174154d367c811afc1b186f650f8a205931ca8c520f0a87"
+  },
+  "cinc2017": {
+    "file": "training2017.zip",
+    "url": "https://physionet.org/files/challenge-2017/1.0.0/training2017.zip",
+    "root": "training2017",
+    "bytes": 99226822,
+    "sha256": "25fdbab36bb6724b66a4d2c26ff89f6b9d6ff87e6aed714d24cf5bf071cd1255",
+    "content_manifest_sha256": "1fe86c9213cb53e09d133f239f03e899a95884db87af577825096cb1cb98120a",
+    "content_files": 17059
+  }
+}

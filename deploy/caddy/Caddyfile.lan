@@ -1,0 +1,27 @@
+# PULSEAI TLS front door for a LAN with no public DNS name (Caddy 2, internal CA).
+#
+# NOT validated with `caddy validate` (no Caddy binary was available when this was written).
+#
+# Caddy issues the certificate from its own local certificate authority. Browsers and
+# phones do not trust that CA until you install its root certificate on each of them
+# (`caddy trust` does it on the machine running Caddy; see deploy/caddy/README.md for the
+# other devices). Until then they show a certificate warning: do not click through it on
+# a deployment that handles real recordings; install the root instead.
+#
+#   PULSEAI_LAN_NAME=pulseai.lan caddy run --config deploy/caddy/Caddyfile.lan --adapter caddyfile
+#
+# The name must resolve to this host on the LAN (router DNS entry or /etc/hosts).
+
+{$PULSEAI_LAN_NAME} {
+	tls internal
+
+	reverse_proxy {$PULSEAI_UPSTREAM:127.0.0.1:8080}
+
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		-Server
+	}
+}

@@ -1,13 +1,34 @@
+# Keep the build context small and keep secrets, local data and tests out of the image.
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 *.log
 .venv/
+venv/
 .env
+.env.*
+!.env.example
 .git/
+.gitignore
 .ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+audit/
+consent/
+receipts/
+tests/
 hctg_net_model.h5
 ml_model.py
 scripts/
 serial_test.py
+anchor/
+# release_data/ carries only the manifest, its signature and the PUBLIC key
+# (staged by deploy/scripts/stage-release.sh); anything else there stays out of the image.
+release_data/*
+!release_data/manifest.json
+!release_data/manifest.json.sig
+!release_data/release_public_key.pem

@@ -1,0 +1,96 @@
+{
+  "meta": {
+    "branch": "prod/readiness-2026-12-21",
+    "date": "2026-12-22",
+    "dirty": "0",
+    "machine": "Linux 6.18.44-fc-v4990, x86_64, 4 vCPU, 15.7 GiB RAM, Intel(R) Xeon(R) Processor @ 2.30GHz, no GPU assumed, no Docker daemon assumed",
+    "node": "v22.23.5",
+    "note": "venv built from requirements-ci.lock (hash-pinned)",
+    "npm": "10.9.9",
+    "python": "3.10.20 (/home/user/venv-lock/bin/python)",
+    "sha": "2dcab0c28b8488246ad183700ae79b58844b8e53",
+    "utc": "2026-12-22 14:12:39Z"
+  },
+  "not_run": [
+    "Docker image builds (`.github/workflows/docker-ci.yml`, `docker-compose*.yml`): no Docker daemon on this machine; no image was built and no container was started.",
+    "GitHub Actions: no workflow ran. `.github/workflows/ci.yml` is only parsed as YAML by a unit test; the `sbom` job (anchore/sbom-action) has no local equivalent and was not run.",
+    "Real browsers: the frontend stage runs the repository's vitest suite in Node only. No Chromium, Firefox or Safari session, no screenshot, no accessibility tool, no visual check of the dashboard.",
+    "Hardware: no ESP32 or AD8232 device, no firmware build (no Arduino toolchain here), no real ECG acquisition.",
+    "Also not run: this script under Windows or WSL2, release manifest signature verification (`--verify`), SHA-pinned workflow actions, any clinician, regulator or notified-body review."
+  ],
+  "overall": "PASS",
+  "stages": [
+    {
+      "command": "python -m compileall -q backend scripts tests",
+      "name": "compile",
+      "rc": "0",
+      "seconds": 0.3,
+      "status": "PASS",
+      "summary": "137 .py files under backend scripts tests compiled",
+      "tail": ""
+    },
+    {
+      "command": "python scripts/check_claims.py",
+      "name": "claims",
+      "rc": "0",
+      "seconds": 0.3,
+      "status": "PASS",
+      "summary": "claims check: clean",
+      "tail": ""
+    },
+    {
+      "command": "python scripts/regulatory/trace.py",
+      "name": "traceability",
+      "rc": "0",
+      "seconds": 0.1,
+      "status": "PASS",
+      "summary": "traceability: 56 hazards, 100 requirements, all links resolve",
+      "tail": ""
+    },
+    {
+      "command": "python scripts/security/check_threat_model.py",
+      "name": "threatmodel",
+      "rc": "0",
+      "seconds": 0.1,
+      "status": "PASS",
+      "summary": "OK",
+      "tail": ""
+    },
+    {
+      "command": "python scripts/release_manifest.py --check",
+      "name": "manifest",
+      "rc": "0",
+      "seconds": 0.0,
+      "status": "PASS",
+      "summary": "check: OK manifest id bae0351e5666c659, 8 files match, algorithm pulseai-rhythm-1.0.0",
+      "tail": ""
+    },
+    {
+      "command": "python -m pytest -q tests",
+      "name": "pytest",
+      "rc": "0",
+      "seconds": 61.0,
+      "status": "PASS",
+      "summary": "1532 passed, 5 skipped, 19 warnings in 60.49s (0:01:00)",
+      "tail": ""
+    },
+    {
+      "command": "cd frontend && npm ci && npm run lint && npm run build && npm test",
+      "name": "frontend",
+      "rc": "0",
+      "seconds": 17.2,
+      "status": "PASS",
+      "summary": "npm ci, lint, build, test ok;  Test Files 7 passed (7);  Tests 120 passed (120)",
+      "tail": ""
+    },
+    {
+      "command": "bash scripts/deps/audit_all.sh",
+      "name": "audit",
+      "rc": "0",
+      "seconds": 23.1,
+      "status": "PASS",
+      "summary": "pip-audit clean in 4 run(s); npm audit 0 vulnerabilities in 2 run(s)",
+      "tail": ""
+    }
+  ]
+}

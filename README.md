@@ -92,6 +92,10 @@ curl -X POST http://localhost:8000/api/predict -H 'Content-Type: application/jso
   -H "X-API-Key: $PULSEAI_API_KEY" -d '{"ecg_window": [/* >= 10 s of samples */], "fs": 500}'
 ```
 
+In production mode the call also needs `"consent_id"` (from `POST /api/consent`) and
+`"subject": {"age_years": 54, "implanted_device": "none"}`; without them it is refused
+(403 `consent_required`, 422 `population_not_evaluated`) and nothing is analysed.
+
 MQTT: run your own broker. Public test brokers are refused; any broker that is not
 on the same machine needs `PULSEAI_MQTT_TLS=1` and a username (see `.env.example`).
 The firmware (`hardware/AD8232_ESP32_MQTT.ino`) has TLS and credential placeholders;
@@ -108,9 +112,29 @@ python scripts/check_claims.py            # blocks accuracy, regulatory, complia
 python scripts/regulatory/trace.py        # requirement -> test -> hazard links
 ```
 
-GitHub Actions runs three jobs on every push: `checks` (compile, claims gate,
-traceability), `tests` (pytest) and `sbom` (CycloneDX). `docker-ci.yml` runs only
-when triggered by hand.
+GitHub Actions runs these jobs on every push: `checks` (compile, claims gate,
+traceability, cybersecurity-file links, release manifest), `tests` (pytest on the
+hash-pinned `requirements-ci.lock`), `frontend` (lint, build, tests) and `sbom`
+(CycloneDX); a monthly `audit` job checks dependencies. `docker-ci.yml` runs only
+when triggered by hand. Actions has been blocked by account billing, so
+`scripts/ci_local.sh` runs the same steps in a container and writes the evidence
+under `docs/regulatory/evidence/` (see `docs/ops/ci.md`).
+
+## Where to read next
+
+| Topic | Document |
+|---|---|
+| Run it on one machine without Docker | `docs/ops/local-run.md` |
+| Deploy, back up, restore, observe, respond | `docs/ops/deployment.md`, `broker.md`, `observability.md`, `runbook.md`, `audit-log.md` |
+| Sign-in, roles, device identity | `docs/security/authn-authz.md`, `docs/security/device-identity.md` |
+| Cybersecurity file (data flow, STRIDE, open items) | `docs/security/cybersecurity-file/` and `SECURITY.md` (draft) |
+| Dependencies and SOUP | `docs/security/dependency-management.md`, `docs/regulatory/soup-register.md` |
+| Frame format and timing rules | `docs/protocol/frame-v2.md` |
+| Privacy notice, consent, retention, erasure | `docs/privacy/` |
+| Eligibility (who is not analysed) | `docs/regulatory/eligibility.md` |
+| Requirements, hazards, open gaps | `docs/regulatory/traceability.md`, `risk-register.md` |
+| Prospective validation study (draft protocol, not started) | `docs/validation/` |
+| Review of the unmerged lane-2 branches | `docs/triage/lane2-review.md` |
 
 Reproduce the evaluations (needs `wfdb`; datasets from PhysioNet, ODC-By 1.0):
 

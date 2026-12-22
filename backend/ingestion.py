@@ -15,6 +15,8 @@ from typing import Callable, Optional, List, Any
 from paho.mqtt import client as mqtt # pyre-ignore[21]
 import numpy as np  # type: ignore
 from scipy.signal import resample  # type: ignore
+from resilience import LinkState, LogEvery, RateLimiter, backoff_delay, env_float  # type: ignore
+import frames  # type: ignore  # --- A02 --- frame v2 parser / stream tracker
 try:
     import bleak # pyre-ignore[21]
 except ImportError:
@@ -67,14 +69,29 @@ PUBLIC_MQTT_BROKERS = {
 }
 
 
+# --- A14 device identity hook (CONTRACTS C2). The frame-v2 path calls this before accepting a batch:
+#     ok, reason = device_auth_hook(frame, topic=msg.topic)   # frame: dict or object with dev/boot/seq/t0_us/fs/n/adc/mac
+def device_auth_hook(frame, topic=None):
+    """Verify the per-device MAC, topic binding and rate cap. Returns (ok, reason); see backend/device_auth.py."""
+    from device_auth import check_frame
+    result = check_frame(frame, topic=topic)
+    return result.ok, result.reason
+
+
 class DataIngestor:
     """
     Unified ingestion engine for PulseAI.
     Subscribes to multiple sources and emits a unified stream of ECG samples.
     """
-    def __init__(self, on_data_callback: Callable[[float], None], on_status_callback: Optional[Callable[[bool], None]] = None):
-        self.on_data = on_data_callback
+    def __init__(self, on_data_callback: Callable[[float], None], on_status_callback: Optional[Callable[[bool], None]] = None,
+                 on_strip_callback: Optional[Callable[[Any], None]] = None,
+                 strip_seconds: float = 30.0, analyse_every_seconds: float = 5.0):
+        self._raw_on_data = on_data_callback
+        self.on_data = self._stamped_on_data  # A20: remembers when a sample last arrived (stall watchdog)
         self.on_status = on_status_callback # True = leads on, False = leads off
+        # --- A02 --- v2 frames: validated, timing-checked strips are handed to on_strip (a frames.TimedStrip).
+        self.on_strip = on_strip_callback
+        self.frames = frames.FrameReceiver(frames.TimingConfig.from_env(strip_seconds, analyse_every_seconds))
         self.realtime_only = os.getenv("PULSEAI_REALTIME_ONLY", "1").strip().lower() not in ("0", "false", "no")
         default_source = os.getenv("PULSEAI_DEFAULT_SOURCE", "SERIAL").strip().upper() or "SERIAL"
         if self.realtime_only and default_source == "SIMULATION":
@@ -116,6 +133,111 @@ class DataIngestor:
         self._recorded_index = 0
         self._recorded_loaded = False
         self._packet_error_count = 0
+        self._serial_count = 0
+
+        # A20 resilience: reconnects back off (exponential, jittered, capped), every link reports its
+        # state, and a lost link or dropped samples restart the strip instead of splicing ECG.
+        self.reconnect_base_s = env_float("PULSEAI_RECONNECT_BASE_S", 1.0, 0.01, 60.0)
+        self.reconnect_cap_s = env_float("PULSEAI_RECONNECT_CAP_S", 30.0, 0.05, 300.0)
+        self.reconnect_stable_s = self.reconnect_cap_s  # a link that stayed up this long counts as healthy again
+        self.mqtt_max_msgs_per_s = env_float("PULSEAI_MQTT_MAX_MSGS_PER_S", 2000.0, 1.0, 100000.0)
+        self.stall_s = env_float("PULSEAI_STALL_S", 2.0, 0.5, 60.0)
+        self._last_sample_mono: Optional[float] = None
+        self._watchdog_interval = 0.5
+        self._stalled = False
+        self.on_discontinuity: Optional[Callable[[str], None]] = None
+        self._links = {"mqtt": LinkState("mqtt"), "serial": LinkState("serial"), "socket": LinkState("socket")}
+        self._discontinuity_log = LogEvery(30.0)
+
+    # --- A02 --- frame v2 + legacy single-sample policy -------------------------------------------
+    def _legacy_allowed(self, source: str) -> bool:
+        """Legacy single-sample input carries no timing evidence. Refused in production unless
+        PULSEAI_ALLOW_LEGACY_SAMPLES=1 (contract C2); always counted when refused."""
+        if frames.legacy_samples_allowed():
+            return True
+        self.frames.legacy_refused += 1
+        n = self.frames.legacy_refused
+        if n == 1 or n % 1000 == 0:
+            logger.warning("legacy single-sample input refused in production (source %s, count %d)", source, n)
+        return False
+
+    def frame_health(self) -> dict:
+        return self.frames.health()
+
+    def handle_mqtt_message(self, topic: str, payload: bytes) -> None:
+        """One MQTT message. Runs on the event loop (see _run_mqtt), never on paho's network thread,
+        so the stream trackers and the analysis callbacks are single-threaded."""
+        if self.active_source != "MQTT":
+            return
+        if payload[:1] == b"{":
+            # A payload that starts like a v2 frame is never read as a legacy sample, valid or not.
+            try:
+                frame = frames.parse_frame(payload, topic_dev=frames.topic_device(topic))
+            except frames.FrameError as exc:
+                self.frames.reject(exc.code)
+                return
+            ok, why = device_auth_hook(frame, topic=topic)   # A14: per-device MAC, topic binding, rate cap
+            if not ok:
+                self.frames.reject(f"auth:{why}")
+                return
+            out = self.frames.receive(frame)
+            if out.status != "accepted":
+                return
+            if out.lo is not None:
+                self._update_status(not out.lo)
+            if out.strip is not None and self.on_strip is not None:
+                self.on_strip(out.strip)
+            return
+        if not self._legacy_allowed("MQTT"):
+            return
+        try:
+            text = payload.decode().strip()
+            if text == "LEADS_OFF":
+                self._update_status(False)
+            else:
+                value = float(text)
+                self._update_status(True)
+                self.on_data(value)
+        except (ValueError, UnicodeDecodeError):
+            pass
+
+    def _stamped_on_data(self, value: float) -> None:
+        self._last_sample_mono = time.monotonic()
+        self._stalled = False
+        self._raw_on_data(value)
+
+    async def _run_stall_watchdog(self):
+        """No samples for `stall_s` while a device source is active: the strip has a hole in it.
+
+        Legacy single-sample messages carry no timestamp, so a device that drops off Wi-Fi for 10 s
+        and resumes would otherwise be joined onto its old samples. Clear and restart instead.
+        """
+        links = {"MQTT": "mqtt", "SERIAL": "serial", "SOCKET": "socket", "WIRELESS": "socket"}
+        while self.is_running:
+            await asyncio.sleep(self._watchdog_interval)
+            link = links.get(self.active_source)
+            last = self._last_sample_mono
+            if link and last is not None and not self._stalled and time.monotonic() - last > self.stall_s:
+                self._stalled = True
+                self._signal_discontinuity(link, f"no_samples_for_{self.stall_s:g}s")
+
+    def link_status(self) -> dict:
+        """State of each device link for /health: connected / connecting / backoff, attempts, last error class."""
+        active = {"mqtt": self.active_source == "MQTT", "serial": self.active_source == "SERIAL",
+                  "socket": self.active_source in ("SOCKET", "WIRELESS")}
+        return {name: {**link.snapshot(), "active": active[name]} for name, link in self._links.items()}
+
+    def _signal_discontinuity(self, link: str, reason: str) -> None:
+        """Samples were lost or a link dropped: tell the app to start a new strip (never join across a gap)."""
+        self._links[link].discontinuities += 1
+        if self._discontinuity_log():
+            logger.warning("Sample stream discontinuity on %s (%s): the current strip is discarded.", link, reason)
+        cb = self.on_discontinuity
+        if cb is not None:
+            cb(reason)
+
+    def _reconnect_delay(self, failures: int) -> float:
+        return backoff_delay(max(0, failures - 1), base=self.reconnect_base_s, cap=self.reconnect_cap_s)
 
     def mqtt_transport_problems(self) -> List[str]:
         """Reasons the MQTT settings are unsafe for patient data (empty list = acceptable)."""
@@ -202,6 +324,8 @@ class DataIngestor:
         # Launch recorded-real playback task
         self._tasks.append(asyncio.create_task(self._run_recorded_real()))
 
+        self._tasks.append(asyncio.create_task(self._run_stall_watchdog()))
+
     async def stop(self):
         self.is_running = False
         for t in self._tasks:
@@ -222,6 +346,8 @@ class DataIngestor:
     async def ingest_http(self, value: float):
         """Manual ingestion via HTTP POST."""
         if self.active_source == "HTTP" or self.active_source == "REMOTE":
+            if not self._legacy_allowed("HTTP"):   # --- A02 ---
+                return
             self.on_data(value)
 
     def _ensure_recorded_real_loaded(self) -> bool:
@@ -352,12 +478,39 @@ class DataIngestor:
 
     async def _run_mqtt(self):
         """Bridge MQTT data to local stream."""
+        link = self._links["mqtt"]
+        loop = asyncio.get_running_loop()  # --- A02 --- v2 frames are handled on the event loop
+        # callbacks run on the MQTT pump thread (see _mqtt_supervise), not on the event loop
+        flood = RateLimiter(self.mqtt_max_msgs_per_s, burst=self.mqtt_max_msgs_per_s)
+
         def on_connect(client, userdata, flags, rc):
+            if rc != 0:  # broker refused us (bad credentials, not authorised): the supervisor backs off
+                link.error(f"connack_refused_rc_{rc}")
+                logger.warning("MQTT broker refused the connection (CONNACK rc=%s).", rc)
+                return
             client.subscribe(self.mqtt_topic)  # type: ignore
+            link.to("connected", connected_since=time.monotonic(), retry_in_s=None)
             logger.info(f"✅ Ingestor MQTT Connected: {self.mqtt_topic}")
 
         def on_message(client, userdata, msg):
+            link.messages += 1
             if self.active_source == "MQTT":
+                if not flood.allow():
+                    # a flood: samples are being dropped, so the strip must not continue across the hole
+                    link.dropped_flood += 1
+                    self._signal_discontinuity("mqtt", "message_flood_dropped_samples")
+                    return
+                raw = bytes(msg.payload)
+                if raw[:1] == b"{":
+                    # --- A02 --- a v2 frame: parsed, authenticated (A14) and timing-checked on the event
+                    # loop so the stream trackers stay single-threaded; never read as a legacy sample.
+                    try:
+                        loop.call_soon_threadsafe(self.handle_mqtt_message, msg.topic, raw)
+                    except RuntimeError:
+                        pass  # loop already closed (shutdown)
+                    return
+                if not self._legacy_allowed("MQTT"):   # --- A02 ---
+                    return
                 try:
                     payload = msg.payload.decode().strip()
                     if payload == "LEADS_OFF":
@@ -366,7 +519,7 @@ class DataIngestor:
                         self._update_status(True)
                         self.on_data(float(payload))
                 except Exception:
-                    pass
+                    link.bad_messages += 1  # not numeric / not UTF-8: counted, never allowed to kill the network thread
 
         if self.mqtt_broker.lower() in PUBLIC_MQTT_BROKERS:
             logger.error("MQTT disabled: %s is a public broker. ECG must not travel over it.", self.mqtt_broker)
@@ -379,69 +532,194 @@ class DataIngestor:
                 client.username_pw_set(self.mqtt_username, self.mqtt_password)  # type: ignore
             if self.mqtt_tls:
                 client.tls_set(ca_certs=self.mqtt_ca_file)  # type: ignore  # verifies the broker certificate
-            client.connect_async(self.mqtt_broker, self.mqtt_port)  # type: ignore
-            client.loop_start()  # type: ignore
             self._mqtt_client = client
+            await self._mqtt_supervise(client)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error(f"MQTT Ingestion Error: {e}")
 
-    async def _run_serial(self):
-        """Read from direct USB connection."""
-        count = 0
-        while self.is_running:
-            if self.active_source == "SERIAL":
-                try:
-                    if not self._serial_conn:
-                        ports = [p.device for p in serial.tools.list_ports.comports()]
-                        target_port = None
-                        
-                        # Try preferred port first
-                        if self.serial_port in ports:
-                            target_port = self.serial_port
-                        elif ports:
-                            target_port = ports[0]
-                            
-                        if not target_port:
-                            if self._serial_missing_since is None:
-                                self._serial_missing_since = time.time()
-                            if (
-                                self.realtime_only
-                                and self.serial_fallback_source == "RECORDED_REAL"
-                                and time.time() - self._serial_missing_since >= 2.0
-                                and self.active_source == "SERIAL"
-                            ):
-                                logger.warning("⚠️ No serial port detected. Optional fallback enabled -> RECORDED_REAL.")
-                                self.set_source("RECORDED_REAL")
-                            await asyncio.sleep(2)
-                            continue
-                            
-                        self._serial_conn = serial.Serial(target_port, self.serial_baud, timeout=0.1)
-                        self._serial_missing_since = None
-                        logger.info(f"🔌 Serial connected on {target_port}")
+    def _mqtt_pump(self, client) -> None:
+        """Process MQTT network events on a worker thread until the link breaks or ingestion stops.
 
-                    conn = self._serial_conn
-                    if conn is not None and conn.in_waiting > 0:
-                        line = conn.readline().decode('utf-8', errors='ignore').strip()
-                        if line:
-                            if line == "LEADS_OFF":
-                                self._update_status(False)
-                            else:
-                                packet_val = self._decode_packetized_sample(line)
-                                try:
-                                    val = packet_val if packet_val is not None else float(line)
-                                    self._update_status(True)
-                                    self.on_data(val)
-                                    count += 1
-                                    if count % 15 == 0:
-                                        sys.stdout.write(f"\r🔌 [HW SENSOR LIVE] Telemetry: {val:+.5f} mV   ")
-                                        sys.stdout.flush()
-                                except ValueError:
-                                    pass
-                except Exception as e:
-                    logger.warning(f"Serial Ingestion Error: {e}")
-                    self._serial_conn = None
-                    if self._serial_missing_since is None:
-                        self._serial_missing_since = time.time()
+        paho's loop_start() reconnects by itself with its own un-jittered delay and no state; driving
+        loop() here keeps the reconnect schedule, state reporting and discontinuity handling ours.
+        """
+        while self.is_running:
+            rc = client.loop(timeout=0.5)  # type: ignore
+            if rc != 0:
+                raise ConnectionError(f"mqtt network loop returned rc={rc}")
+
+    async def _mqtt_supervise(self, client) -> None:
+        """Connect, pump, and on any loss back off (exponential, jittered, capped) and reconnect. Never exits on error."""
+        link = self._links["mqtt"]
+        loud = LogEvery(300.0)
+        failures = 0
+        while self.is_running:
+            link.to("connecting", attempts=failures, retry_in_s=None)
+            connected_at: Optional[float] = None
+            try:
+                await asyncio.to_thread(client.connect, self.mqtt_broker, self.mqtt_port, 60)  # type: ignore
+                connected_at = time.monotonic()
+                await asyncio.to_thread(self._mqtt_pump, client)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                link.error(exc)
+                if failures == 0 or loud():
+                    logger.warning("MQTT link down (%s); retrying with backoff (%d consecutive failures).",
+                                   type(exc).__name__, failures + 1)
+            finally:
+                link.connected_since = None
+                try:
+                    client.disconnect()  # type: ignore
+                except Exception:
+                    pass
+            if not self.is_running:
+                break
+            if connected_at is not None:
+                link.total_reconnects += 1
+                self._signal_discontinuity("mqtt", "link_lost")  # samples were missed while the link was down
+            stayed_up = connected_at is not None and time.monotonic() - connected_at >= self.reconnect_stable_s
+            failures = 0 if stayed_up else failures + 1
+            delay = self._reconnect_delay(failures)
+            link.to("backoff", attempts=failures, retry_in_s=delay)
+            await asyncio.sleep(delay)
+        link.to("idle")
+
+    @staticmethod
+    def _list_serial_ports() -> List[str]:
+        return [p.device for p in serial.tools.list_ports.comports()]
+
+    def _handle_serial_line(self, line: str) -> Optional[float]:
+        """One text line from the device: LEADS_OFF, a CB: packet, or a plain number."""
+        if line == "LEADS_OFF":
+            self._update_status(False)
+            return None
+        packet_val = self._decode_packetized_sample(line)
+        try:
+            val = packet_val if packet_val is not None else float(line)
+        except ValueError:
+            self._links["serial"].bad_messages += 1
+            return None
+        self._update_status(True)
+        self.on_data(val)
+        return val
+
+    def _drain_serial_lines(self, buf: bytearray, max_lines: int = 2000) -> int:
+        """Handle every complete line in `buf` (at most `max_lines` per call); the buffer stays bounded."""
+        handled = 0
+        count = self._serial_count
+        while handled < max_lines:
+            i = buf.find(b"\n")
+            if i < 0:
+                break
+            line = bytes(buf[:i]).decode("utf-8", errors="ignore").strip()
+            del buf[:i + 1]
+            handled += 1
+            if line and self._legacy_allowed("SERIAL"):  # --- A02 ---
+                val = self._handle_serial_line(line)
+                if val is not None:
+                    count += 1
+                    if count % 15 == 0:
+                        sys.stdout.write(f"\r🔌 [HW SENSOR LIVE] Telemetry: {val:+.5f} mV   ")
+                        sys.stdout.flush()
+        self._serial_count = count
+        if len(buf) > 512 and b"\n" not in buf:  # 512 bytes without a newline is not a sample line
+            del buf[:]
+            self._links["serial"].bad_messages += 1
+        return handled
+
+    def _close_serial(self) -> None:
+        conn, self._serial_conn = self._serial_conn, None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    async def _run_serial(self):
+        """Read from direct USB connection.
+
+        A missing port is polled every 2 s (hot-plug). A port that fails to open (permission denied,
+        busy) or breaks mid-stream (unplugged) is closed, the strip is restarted, and the next try
+        waits an exponential, jittered, capped time: no tight loop, no log flood, no crash.
+        """
+        link = self._links["serial"]
+        loud = LogEvery(60.0)
+        failures = 0
+        opened_at: Optional[float] = None
+        rxbuf = bytearray()
+        self._serial_count = 0
+        while self.is_running:
+            if self.active_source != "SERIAL":
+                if link.state not in ("idle", "disabled"):
+                    link.to("idle")
+                await asyncio.sleep(0.1)
+                continue
+            try:
+                if not self._serial_conn:
+                    ports = await asyncio.to_thread(self._list_serial_ports)
+                    target_port = None
+
+                    # Try preferred port first
+                    if self.serial_port in ports:
+                        target_port = self.serial_port
+                    elif ports:
+                        target_port = ports[0]
+
+                    if not target_port:
+                        link.to("no_port", retry_in_s=2.0)
+                        if self._serial_missing_since is None:
+                            self._serial_missing_since = time.time()
+                        if (
+                            self.realtime_only
+                            and self.serial_fallback_source == "RECORDED_REAL"
+                            and time.time() - self._serial_missing_since >= 2.0
+                            and self.active_source == "SERIAL"
+                        ):
+                            logger.warning("⚠️ No serial port detected. Optional fallback enabled -> RECORDED_REAL.")
+                            self.set_source("RECORDED_REAL")
+                        await asyncio.sleep(2)
+                        continue
+
+                    link.to("connecting", attempts=failures, retry_in_s=None)
+                    self._serial_conn = await asyncio.to_thread(serial.Serial, target_port, self.serial_baud, timeout=0.1)
+                    self._serial_missing_since = None
+                    opened_at = time.monotonic()
+                    rxbuf.clear()
+                    link.to("connected", connected_since=opened_at, retry_in_s=None)
+                    logger.info(f"🔌 Serial connected on {target_port}")
+
+                conn = self._serial_conn
+                waiting = conn.in_waiting if conn is not None else 0
+                if conn is not None and waiting > 0:
+                    # read what is there without blocking, then handle every complete line: one line per
+                    # 10 ms tick (the old behaviour) cannot keep up with a 250-500 Hz sensor
+                    rxbuf.extend(conn.read(min(waiting, 65536)))
+                    link.messages += self._drain_serial_lines(rxbuf)
+                    await asyncio.sleep(0)
+                    continue
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                link.error(exc)
+                if failures == 0 or loud():
+                    logger.warning("Serial Ingestion Error: %s (%s)", exc, type(exc).__name__)
+                was_streaming = opened_at is not None and self._serial_conn is not None
+                self._close_serial()
+                if was_streaming:
+                    self._signal_discontinuity("serial", "port_lost")
+                    link.total_reconnects += 1
+                stayed_up = opened_at is not None and time.monotonic() - opened_at >= self.reconnect_stable_s
+                failures = 0 if stayed_up else failures + 1
+                opened_at = None
+                if self._serial_missing_since is None:
+                    self._serial_missing_since = time.time()
+                delay = self._reconnect_delay(failures)
+                link.to("backoff", attempts=failures, retry_in_s=delay)
+                await asyncio.sleep(delay)
+                continue
             await asyncio.sleep(0.01)
 
     async def _run_recorded_real(self):
@@ -472,41 +750,63 @@ class DataIngestor:
                 await asyncio.sleep(1.0)
 
     async def _run_socket(self):
-        """Connect to a remote data stream (Wireless Bridge)."""
+        """Connect to a remote data stream (Wireless Bridge). Failures and short-lived connections back off."""
+        link = self._links["socket"]
+        failures = 0
         while self.is_running:
             if self.active_source == "SOCKET" or self.active_source == "WIRELESS":
+                connected_at: Optional[float] = None
                 try:
                     logger.info(f"📡 Attempting connection to Wireless Bridge at {self.socket_remote_host}:{self.socket_remote_port}...")
-                    reader, writer = await asyncio.open_connection(
-                        self.socket_remote_host, self.socket_remote_port
+                    link.to("connecting", attempts=failures, retry_in_s=None)
+                    reader, writer = await asyncio.wait_for(
+                        asyncio.open_connection(self.socket_remote_host, self.socket_remote_port), 5.0
                     )
-                    
+                    connected_at = time.monotonic()
+                    link.to("connected", connected_since=connected_at, retry_in_s=None)
                     logger.info(f"🤝 Wireless connection established with {self.socket_remote_host}")
-                    
-                    while self.is_running and self.active_source in ["SOCKET", "WIRELESS"]:
-                        data = await reader.readline()
-                        if not data:
-                            break
-                        line = data.decode().strip()
-                        if line:
-                            if line == "LEADS_OFF":
-                                self._update_status(False)
-                            else:
-                                try:
-                                    val = float(line)
-                                    self._update_status(True)
-                                    self.on_data(val)
-                                except ValueError:
-                                    pass
-                    
-                    writer.close()
-                    await writer.wait_closed()
+
+                    try:
+                        while self.is_running and self.active_source in ["SOCKET", "WIRELESS"]:
+                            # a silent half-open peer must not hang this task forever
+                            data = await asyncio.wait_for(reader.readline(), 10.0)
+                            if not data:
+                                break
+                            line = data.decode().strip()
+                            if line and self._legacy_allowed("SOCKET"):  # --- A02 ---
+                                if line == "LEADS_OFF":
+                                    self._update_status(False)
+                                else:
+                                    try:
+                                        val = float(line)
+                                        self._update_status(True)
+                                        self.on_data(val)
+                                    except ValueError:
+                                        link.bad_messages += 1
+                    finally:
+                        writer.close()
+                        try:
+                            await asyncio.wait_for(writer.wait_closed(), 2.0)
+                        except Exception:
+                            pass
                     logger.info("👋 Wireless connection closed.")
-                    
+                except asyncio.CancelledError:
+                    raise
                 except Exception as e:
-                    logger.warning(f"Socket Connection Error: {e}. Retrying in 5s...")
-                    await asyncio.sleep(5)
+                    link.error(e)
+                    logger.warning(f"Socket Connection Error: {type(e).__name__}: {e}.")
+                if self.active_source in ("SOCKET", "WIRELESS") and self.is_running:
+                    if connected_at is not None:
+                        link.total_reconnects += 1
+                        self._signal_discontinuity("socket", "link_lost")
+                    stayed_up = connected_at is not None and time.monotonic() - connected_at >= self.reconnect_stable_s
+                    failures = 0 if stayed_up else failures + 1
+                    delay = self._reconnect_delay(failures)
+                    link.to("backoff", attempts=failures, retry_in_s=delay)
+                    await asyncio.sleep(delay)
             else:
+                if link.state != "idle":
+                    link.to("idle", retry_in_s=None)
                 await asyncio.sleep(1.0)
 
     async def _run_bluetooth(self):

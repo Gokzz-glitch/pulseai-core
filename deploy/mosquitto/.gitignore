@@ -1,0 +1,9 @@
+# Never commit broker secrets or key material.
+certs/
+passwd
+passwd.*
+*.key
+*.pem
+*.srl
+*.csr
+*.lock

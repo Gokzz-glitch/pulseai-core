@@ -35,6 +35,8 @@ def _test_exists(root: Path, ref: str) -> bool:
     file = root / path
     if not rest or not file.is_file():
         return False
+    if file.suffix in (".ts", ".tsx", ".js", ".jsx"):  # vitest: the test title must appear in the file
+        return rest in file.read_text(encoding="utf-8")
     name = rest.split("::")[-1]
     return re.search(rf"^\s*(async\s+)?def {re.escape(name)}\(", file.read_text(), re.M) is not None
 
@@ -97,15 +99,18 @@ def render(data: dict) -> str:
     ]
     for h in data["hazards"]:
         controls = ", ".join(h["controls"]) or "none yet"
-        gaps = ", ".join(h["gaps"]) or "-"
+        gaps = ", ".join(h["gaps"] + [f"residual: {x}" for x in h.get("residual", [])]) or "-"
         out.append(f"| {h['id']} {h['title']} | {h['module']} | {h['severity']} | {controls} | {gaps} |")
     out += ["", "## Requirements and their tests", "", "| Requirement | Standards | Tests |", "|---|---|---|"]
     for r in data["requirements"]:
         tests = "<br>".join(f"`{t}`" for t in r["tests"])
         out.append(f"| **{r['id']}** {r['text']} | {'; '.join(r['standards'])} | {tests} |")
-    out += ["", "## Open gaps", "", "| Gap | Priority | Owner | Standards |", "|---|---|---|---|"]
+    out += ["", "## Open gaps", "",
+            "| Gap | Priority | Owner | Standards | Software work since (does not close the gap by itself) |",
+            "|---|---|---|---|---|"]
     for g in sorted(data["gaps"], key=lambda g: (g["priority"], g["id"])):
-        out.append(f"| **{g['id']}** {g['text']} | {g['priority']} | {g['owner']} | {'; '.join(g['standards'])} |")
+        notes = "<br>".join(f"**{u['status']}** ({u['area']}): {u['note']}" for u in g.get("updates", [])) or "-"
+        out.append(f"| **{g['id']}** {g['text']} | {g['priority']} | {g['owner']} | {'; '.join(g['standards'])} | {notes} |")
     covered = sum(1 for h in data["hazards"] if h["controls"])
     out += ["", f"{covered} of {len(data['hazards'])} hazards have at least one tested risk control in code; "
             f"{sum(1 for h in data['hazards'] if h['gaps'])} still have an open gap. "
