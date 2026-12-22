@@ -1,0 +1,12 @@
+# Optional override: give the backend a route out of the (otherwise internal) networks.
+# Needed only when the backend must reach the internet or another host: optional Firebase
+# summaries (FIREBASE_KEY_PATH + FIREBASE_DB_URL), or an MQTT broker that is not the bundled one.
+#
+#   docker compose -f docker-compose.prod.yml -f deploy/compose.egress.yml up -d
+#
+# Without this file the backend sits on two internal Docker networks and cannot open any
+# outbound connection, which is the intended default for a screening tool that handles ECG data.
+services:
+  backend:
+    networks:
+      - egress

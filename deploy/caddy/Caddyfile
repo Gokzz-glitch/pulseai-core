@@ -1,0 +1,39 @@
+# PULSEAI TLS front door, internet-facing host with a real DNS name (Caddy 2).
+#
+# NOT validated with `caddy validate` (no Caddy binary was available when this was written).
+# Run `caddy validate --config deploy/caddy/Caddyfile --adapter caddyfile` before use.
+#
+# Caddy gets and renews the certificate automatically (ACME) and redirects HTTP to HTTPS.
+# It needs: PULSEAI_DOMAIN pointing at this host in DNS, ports 80 and 443 reachable from the
+# internet, and the dashboard published on loopback (docker-compose.prod.yml default).
+#
+#   PULSEAI_DOMAIN=pulseai.example.org caddy run --config deploy/caddy/Caddyfile --adapter caddyfile
+#
+# For a LAN without a public name use Caddyfile.lan instead.
+
+{
+	# Uncomment to receive certificate-expiry notices from the CA:
+	# email admin@example.org
+}
+
+{$PULSEAI_DOMAIN} {
+	# The dashboard container serves static files and proxies /api and /ws on the same origin,
+	# so ONE upstream is enough. WebSocket upgrades pass through reverse_proxy unchanged.
+	# Caddy sets X-Forwarded-For and X-Forwarded-Proto itself, and replaces any value a
+	# client sent, which is what the container's nginx relies on for HSTS and real client IPs.
+	reverse_proxy {$PULSEAI_UPSTREAM:127.0.0.1:8080}
+
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		-Server
+		# Security headers (CSP, nosniff, framing, HSTS) are set by the dashboard's nginx.
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
