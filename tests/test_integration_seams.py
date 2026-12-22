@@ -77,3 +77,13 @@ def test_switching_source_flushes_a_replayed_strip_and_its_result(monkeypatch):
     assert r.status_code == 200, r.text
     assert len(main.state.ecg_buffer) == 0 and main.state._eval_counter == 0
     assert main.state.latest_prediction is None
+
+
+def test_api_docs_are_not_served_when_auth_is_on_even_outside_production():
+    """/openapi.json and /docs bypass the app-level dependency (ROUTE_POLICY says admin, but FastAPI mounts them
+    as plain routes): with auth enabled in a non-production deployment they answered 200 to anonymous callers."""
+    import auth
+    off = {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    assert auth.fastapi_kwargs({"PULSEAI_API_KEY": "k" * 24}) == off
+    assert auth.fastapi_kwargs({"PULSEAI_USERS_FILE": "/etc/pulseai/users.json"}) == off
+    assert auth.fastapi_kwargs({}) == {}                       # development without auth keeps the docs

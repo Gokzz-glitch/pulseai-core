@@ -359,9 +359,11 @@ class AuthConfig:
 
 
 def fastapi_kwargs(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
-    """Interactive docs and the OpenAPI schema are not served in production."""
+    """Interactive docs and the OpenAPI schema are not served in production, or whenever auth is on
+    (FastAPI mounts them outside the app-level role dependency, so the policy table cannot protect them)."""
     env = os.environ if env is None else env
-    if (env.get("PULSEAI_DEPLOYMENT_ENV", "") or "").strip().lower() == "production":
+    if ((env.get("PULSEAI_DEPLOYMENT_ENV", "") or "").strip().lower() == "production"
+            or (env.get("PULSEAI_API_KEY", "") or "").strip() or (env.get("PULSEAI_USERS_FILE", "") or "").strip()):
         return {"docs_url": None, "redoc_url": None, "openapi_url": None}
     return {}
 
