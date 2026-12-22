@@ -170,7 +170,10 @@ class DataIngestor:
             cb(leads_on)
 
     def set_source(self, source: str):
-        """Set the active data source (SIMULATION, MQTT, SERIAL, BLUETOOTH, HTTP, RECORDED_REAL)."""
+        """Set the active data source (SIMULATION, MQTT, SERIAL, BLUETOOTH, HTTP, RECORDED_REAL, REPLAY).
+
+        REPLAY is driven from main.py (offline replay of a public recording); no loop here reads it.
+        """
         normalized = source.upper()
         if normalized in ("REAL", "REALDATA", "RECORDED", "MITBIH"):
             normalized = "RECORDED_REAL"

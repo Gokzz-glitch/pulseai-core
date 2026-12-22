@@ -1,12 +1,15 @@
+# Host ports and container names can be moved when something else already uses them:
+#   PULSEAI_UI_PORT (8080), PULSEAI_API_PORT (8000), PULSEAI_NAME (pulseai).
+# Moving the API port also needs VITE_BACKEND_URL and CORS_ALLOW_ORIGINS in .env to match.
 services:
   backend:
     build:
       context: ./backend
-    container_name: pulseai-backend
+    container_name: ${PULSEAI_NAME:-pulseai}-backend
     env_file:
       - .env
     ports:
-      - "127.0.0.1:8000:8000"   # loopback only; put TLS in front before exposing it
+      - "127.0.0.1:${PULSEAI_API_PORT:-8000}:8000"   # loopback only; put TLS in front before exposing it
     volumes:
       - pulseai-audit:/app/audit
     restart: unless-stopped
@@ -21,12 +24,15 @@ services:
   frontend:
     build:
       context: ./frontend
-    container_name: pulseai-frontend
+      args:   # baked into the bundle at build time (see frontend/Dockerfile)
+        VITE_BACKEND_URL: ${VITE_BACKEND_URL:-http://localhost:8000}
+        VITE_PULSEAI_API_KEY: ${VITE_PULSEAI_API_KEY:-}
+    container_name: ${PULSEAI_NAME:-pulseai}-frontend
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8080:80"
+      - "127.0.0.1:${PULSEAI_UI_PORT:-8080}:80"
     restart: unless-stopped
     stop_grace_period: 10s
     healthcheck:

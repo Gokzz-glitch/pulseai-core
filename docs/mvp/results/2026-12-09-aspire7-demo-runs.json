@@ -1,0 +1,198 @@
+{
+ "passed": 5,
+ "runs": 5,
+ "cases": [
+  "A01376",
+  "A08144",
+  "A08353",
+  "A07786"
+ ],
+ "blocked_requests_total": 0,
+ "detail": [
+  {
+   "run": 1,
+   "ok": true,
+   "error": null,
+   "seconds": 42.0,
+   "blocked_requests": [],
+   "steps": [
+    {
+     "record": "A01376",
+     "label": "A",
+     "expected": "POSSIBLE_AF",
+     "chip": "REVIEW: POSSIBLE AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08144",
+     "label": "N",
+     "expected": "REGULAR_NO_AF",
+     "chip": "NO SIGN OF AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08353",
+     "label": "A",
+     "expected": "INCONCLUSIVE_HR_HIGH",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "AF not flagged"
+    },
+    {
+     "record": "A07786",
+     "label": "~",
+     "expected": "POOR_RECORDING",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "not called AF"
+    }
+   ]
+  },
+  {
+   "run": 2,
+   "ok": true,
+   "error": null,
+   "seconds": 42.8,
+   "blocked_requests": [],
+   "steps": [
+    {
+     "record": "A01376",
+     "label": "A",
+     "expected": "POSSIBLE_AF",
+     "chip": "REVIEW: POSSIBLE AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08144",
+     "label": "N",
+     "expected": "REGULAR_NO_AF",
+     "chip": "NO SIGN OF AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08353",
+     "label": "A",
+     "expected": "INCONCLUSIVE_HR_HIGH",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "AF not flagged"
+    },
+    {
+     "record": "A07786",
+     "label": "~",
+     "expected": "POOR_RECORDING",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "not called AF"
+    }
+   ]
+  },
+  {
+   "run": 3,
+   "ok": true,
+   "error": null,
+   "seconds": 43.4,
+   "blocked_requests": [],
+   "steps": [
+    {
+     "record": "A01376",
+     "label": "A",
+     "expected": "POSSIBLE_AF",
+     "chip": "REVIEW: POSSIBLE AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08144",
+     "label": "N",
+     "expected": "REGULAR_NO_AF",
+     "chip": "NO SIGN OF AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08353",
+     "label": "A",
+     "expected": "INCONCLUSIVE_HR_HIGH",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "AF not flagged"
+    },
+    {
+     "record": "A07786",
+     "label": "~",
+     "expected": "POOR_RECORDING",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "not called AF"
+    }
+   ]
+  },
+  {
+   "run": 4,
+   "ok": true,
+   "error": null,
+   "seconds": 43.8,
+   "blocked_requests": [],
+   "steps": [
+    {
+     "record": "A01376",
+     "label": "A",
+     "expected": "POSSIBLE_AF",
+     "chip": "REVIEW: POSSIBLE AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08144",
+     "label": "N",
+     "expected": "REGULAR_NO_AF",
+     "chip": "NO SIGN OF AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08353",
+     "label": "A",
+     "expected": "INCONCLUSIVE_HR_HIGH",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "AF not flagged"
+    },
+    {
+     "record": "A07786",
+     "label": "~",
+     "expected": "POOR_RECORDING",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "not called AF"
+    }
+   ]
+  },
+  {
+   "run": 5,
+   "ok": true,
+   "error": null,
+   "seconds": 44.8,
+   "blocked_requests": [],
+   "steps": [
+    {
+     "record": "A01376",
+     "label": "A",
+     "expected": "POSSIBLE_AF",
+     "chip": "REVIEW: POSSIBLE AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08144",
+     "label": "N",
+     "expected": "REGULAR_NO_AF",
+     "chip": "NO SIGN OF AF",
+     "verdict": "agrees"
+    },
+    {
+     "record": "A08353",
+     "label": "A",
+     "expected": "INCONCLUSIVE_HR_HIGH",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "AF not flagged"
+    },
+    {
+     "record": "A07786",
+     "label": "~",
+     "expected": "POOR_RECORDING",
+     "chip": "NOT CLASSIFIED",
+     "verdict": "not called AF"
+    }
+   ]
+  }
+ ]
+}

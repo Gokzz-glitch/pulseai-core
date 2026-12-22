@@ -32,4 +32,7 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD curl -f http://localhost:8000/health || exit 1
 
 ENTRYPOINT ["tini", "--"]
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+# One worker: the ECG buffer, the latest result, the device connection and the
+# WebSocket clients live in process memory, so a second worker would hold a second,
+# disconnected copy (a dashboard on one worker never saw strips arriving on the other).
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

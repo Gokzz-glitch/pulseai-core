@@ -5,6 +5,11 @@ COPY package*.json ./
 RUN npm ci
 
 COPY . .
+# Vite bakes VITE_* into the bundle at build time; compose passes them from .env.
+# Every browser that loads the dashboard can read them, so they are not secrets (GAP-07).
+ARG VITE_BACKEND_URL=http://localhost:8000
+ARG VITE_PULSEAI_API_KEY=
+ENV VITE_BACKEND_URL=$VITE_BACKEND_URL VITE_PULSEAI_API_KEY=$VITE_PULSEAI_API_KEY
 RUN npm run build
 
 FROM nginx:1.27-alpine

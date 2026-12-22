@@ -52,7 +52,29 @@ interface PredictionPayload {
   quality?: { template_corr?: number; [k: string]: unknown };
   ecg_snapshot?: number[];
   fhir_report?: DiagnosticReport;
+  replay_record?: string;          // set when the strip came from an offline replay (ADR-0002)
+  // type === 'replay'
+  record?: string;
+  label?: string;
+  label_text?: string;
+  status?: string;
+  speed?: number;
+  seconds?: number;
+  result?: string | null;
 }
+
+interface ReplayRecord { name: string; label: string; label_text: string; seconds: number; }
+interface ReplayCatalogue { records: ReplayRecord[]; source?: string; licence?: string; caveat?: string; }
+
+// What the screen would have to say to agree with the dataset label. "Other rhythm" and
+// "noisy" have no matching screen output: inconclusive or poor recording is the safe answer.
+const LABEL_SHORT: Record<string, string> = { N: 'Normal', A: 'AF', O: 'Other rhythm', '~': 'Noisy' };
+const agreement = (label?: string, category?: string): string => {
+  if (!label || !category) return '';
+  if (label === 'A') return category === 'POSSIBLE_AF' ? 'agrees' : 'AF not flagged';
+  if (label === 'N') return category === 'REGULAR_NO_AF' ? 'agrees' : category === 'POSSIBLE_AF' ? 'false flag' : 'not classified';
+  return category === 'POSSIBLE_AF' ? 'flagged for review' : 'not called AF';
+};
 
 const BACKEND = ((import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000') as string;
 const API_KEY = ((import.meta as any).env?.VITE_PULSEAI_API_KEY || '') as string;
@@ -254,25 +276,6 @@ const Background3D = () => (
   </div>
 );
 
-// ─── Robot AI Scanner ────────────────────────────────────────
-const RobotAI = ({ isAnomaly }: { isAnomaly: boolean }) => (
-  <motion.div 
-    className={`robot-scanner ${isAnomaly ? 'robot-alert' : 'robot-thinking'}`}
-    animate={{ x: isAnomaly ? [0, -2, 2, -2, 0] : 0 }}
-    transition={{ repeat: isAnomaly ? Infinity : 0, duration: 0.2 }}
-  >
-    <div className="robot-head">
-      <div className="robot-eye left" />
-      <div className="robot-eye right" />
-    </div>
-    <div className="robot-ring" />
-    <div className="laser-beam" />
-    <div className="robot-status-text">
-      {isAnomaly ? '⚡ ANOMALY DETECTED' : '● ANALYZING SIGNAL'}
-    </div>
-  </motion.div>
-);
-
 // ─── JSON Syntax Highlighter ─────────────────────────────────
 const syntaxHighlight = (json: string) => {
   return json
@@ -299,6 +302,9 @@ function App() {
   const [connectionState, setConnectionState] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [lastPrediction, setLastPrediction] = useState<PredictionPayload | null>(null);
   const [dataSource, setDataSource] = useState<string>('SERIAL');
+  const [catalogue, setCatalogue] = useState<ReplayCatalogue | null>(null);
+  const [replay, setReplay] = useState<PredictionPayload | null>(null);
+  const [replaySpeed, setReplaySpeed] = useState<number>(2);
   const [tick, setTick] = useState(0);
 
   const wsRef     = useRef<WebSocket | null>(null);
@@ -382,6 +388,7 @@ function App() {
           const payload = JSON.parse(event.data) as PredictionPayload;
           if (payload.type === 'leads_off') { setLeadsOff(true); return; }
           if (payload.type === 'leads_on') { setLeadsOff(false); return; }
+          if (payload.type === 'replay') { setReplay(payload); return; }
           if (payload.type === 'snapshot') {
             enqueueEcgSnapshot(payload.ecg_snapshot);
             return;
@@ -430,6 +437,31 @@ function App() {
     return () => { if (mockRef.current) clearInterval(mockRef.current); };
   }, [consentGiven, connectionState]);
 
+  useEffect(() => {
+    if (!consentGiven) return;
+    fetch(`${BACKEND}/api/replay`, { headers: apiHeaders() })
+      .then(r => (r.ok ? r.json() : null))
+      .then(body => { if (body?.records) setCatalogue(body); })
+      .catch(() => {});
+  }, [consentGiven]);
+
+  const startReplay = async (name: string) => {
+    try {
+      const r = await fetch(`${BACKEND}/api/replay/start?record=${encodeURIComponent(name)}&speed=${replaySpeed}`,
+        { method: 'POST', headers: apiHeaders() });
+      if (!r.ok) return;
+      const body = await r.json();
+      ecgJitterQueueRef.current = [];
+      setEcgData([]);
+      setLastPrediction(null);
+      setDiagnostic({ status: `Replaying ${name}…` });
+      setDataSource('REPLAY');
+      setReplay({ type: 'replay', ...body });
+    } catch (e) {
+      console.error('Replay failed to start:', e);
+    }
+  };
+
   const handleSourceChange = async (source: string) => {
     setDataSource(source);
     try {
@@ -460,21 +492,39 @@ function App() {
   const isRegular     = category === 'REGULAR_NO_AF';
   const resultChip    = !category ? 'AWAITING STRIP' : isAnomaly ? 'REVIEW: POSSIBLE AF' : isRegular ? 'NO SIGN OF AF' : 'NOT CLASSIFIED';
 
+  const replayDone = !!(replay?.record && lastPrediction?.replay_record === replay.record);
+  const replayVerdict = replayDone ? agreement(replay?.label, category) : '';
+
   const now = new Date();
   const timeStr = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+  // Show the last 4 s, thinned to about 500 points, on an axis fitted to the signal.
+  // Sources send raw units (ADC counts, mV, or 1000 units/mV for public recordings),
+  // so the old fixed -10..150 axis drew real ECG as a solid block.
+  const view = useMemo(() => {
+    const tail = ecgData.length > 2000 ? ecgData.slice(-2000) : ecgData;
+    const step = tail.length > 600 ? 4 : 1;
+    const pts = step === 1 ? tail : tail.filter((_: number, i: number) => i % step === 0);
+    if (pts.length === 0) return { pts, min: -10, max: 150 };
+    const sorted = [...pts].sort((x, y) => x - y);
+    const lo = sorted[Math.floor(0.005 * (sorted.length - 1))];
+    const hi = sorted[Math.ceil(0.995 * (sorted.length - 1))];
+    const pad = Math.max((hi - lo) * 0.12, 1e-6);
+    return { pts, min: lo - pad, max: hi + pad };
+  }, [ecgData]);
+
   const chartData = useMemo(() => ({
-    labels: ecgData.map((_: number, i: number) => i.toString()),
+    labels: view.pts.map((_: number, i: number) => i.toString()),
     datasets: [{
-      data: ecgData,
+      data: view.pts,
       borderColor: isAnomaly ? '#f43f5e' : '#00f5d4',
       backgroundColor: isAnomaly ? 'rgba(244,63,94,0.05)' : 'rgba(0,245,212,0.04)',
-      tension: 0.35,
+      tension: 0.15,
       borderWidth: 2,
       pointRadius: 0,
-      fill: true,
+      fill: false,
     }],
-  }), [ecgData, isAnomaly]);
+  }), [view, isAnomaly]);
 
   const chartOptions = {
     responsive: true,
@@ -483,9 +533,9 @@ function App() {
     scales: {
       x: { display: false },
       y: {
-        min: -10, max: 150,
+        min: view.min, max: view.max,
         grid: { color: 'rgba(255,255,255,0.025)' },
-        ticks: { color: '#4a5280', font: { size: 9 }, maxTicksLimit: 5 },
+        ticks: { display: false },  // raw units differ by source; the axis is fitted, not calibrated
         border: { display: false },
       },
     },
@@ -521,7 +571,7 @@ function App() {
                 🚨 DPDP Act 2023 — Explicit Consent Required
               </div>
               <p>
-                By proceeding, you grant explicit consent to collect and process your biometric ECG telemetry in real time.
+                By proceeding, you grant explicit consent to collect and process your biometric ECG signal while the session is live.
                 <br /><br />
                 <strong>Where your data goes:</strong> ECG samples are sent to the PulseAI backend you run (localhost by default). If the operator sets Firebase credentials, pseudonymous result summaries (never raw ECG) also go there. There is no federated learning in this build.
               </p>
@@ -611,6 +661,7 @@ function App() {
                 <option value="SERIAL">🔌 Serial</option>
                 <option value="RECORDED_REAL">📚 Real Dataset</option>
                 <option value="HTTP">💻 Remote</option>
+                <option value="REPLAY" disabled>🎞 Public recording</option>
               </select>
             </div>
             
@@ -642,15 +693,28 @@ function App() {
               transition={{ delay: 0.2 }}
             >
               <div className="patient-card" style={{ padding: 0, border: 'none', background: 'none', margin: 0 }}>
-                <div className="patient-avatar">RK</div>
-                <div className="patient-info">
-                  <div className="patient-name">Demo patient (fictional), 58 yrs</div>
-                  <div className="patient-meta">Male · Type 2 Diabetic · Hypertension</div>
-                  <div className="patient-abha">ABHA: not linked (demo) · Session: PLS-{now.getDate()}-001</div>
-                </div>
+                {dataSource === 'REPLAY' && replay?.record ? (
+                  <>
+                    <div className="patient-avatar">PN</div>
+                    <div className="patient-info">
+                      <div className="patient-name" data-testid="replay-record">Public recording {replay.record}</div>
+                      <div className="patient-meta">PhysioNet/CinC 2017 · hand-held single lead · {replay.seconds ?? 30} s</div>
+                      <div className="patient-abha">Dataset label: {LABEL_SHORT[replay.label || ''] || replay.label} · replayed at {replay.speed}× speed</div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="patient-avatar">RK</div>
+                    <div className="patient-info">
+                      <div className="patient-name">Demo patient (fictional), 58 yrs</div>
+                      <div className="patient-meta">Male · Type 2 Diabetic · Hypertension</div>
+                      <div className="patient-abha">ABHA: not linked (demo) · Session: PLS-{now.getDate()}-001</div>
+                    </div>
+                  </>
+                )}
                 <div className="risk-tier">
                   <span className="risk-label">Screen result</span>
-                  <span className={`badge ${isAnomaly ? 'badge-rose' : 'badge-amber'}`}>
+                  <span data-testid="result-chip" className={`badge ${isAnomaly ? 'badge-rose' : 'badge-amber'}`}>
                     {resultChip}
                   </span>
                 </div>
@@ -665,7 +729,7 @@ function App() {
             >
               <div className="panel-header">
                 <div className="panel-title-group">
-                  <div className="panel-title">Real-Time ECG Telemetry</div>
+                  <div className="panel-title">Live ECG</div>
                   <div className="panel-title-big">Source: {dataSource} · 500 Hz</div>
                 </div>
                 <span className="panel-chip">{resultChip}</span>
@@ -674,7 +738,6 @@ function App() {
               <div className="chart-container" style={{ position: 'relative' }}>
                 <div className="chart-grid-overlay" />
                 <div className="scanline" />
-                <RobotAI isAnomaly={isAnomaly} />
                 <Line data={chartData} options={chartOptions} />
                 
               </div>
@@ -725,6 +788,47 @@ function App() {
                 </div>
               </div>
             </motion.div>
+
+            {catalogue && catalogue.records.length > 0 && (
+              <motion.div
+                className="glass anim replay-panel"
+                data-testid="replay-panel"
+                initial={{ x: -20, opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                transition={{ delay: 0.35 }}
+              >
+                <div className="panel-header">
+                  <div className="panel-title-group">
+                    <div className="panel-title">Replay a public recording (offline)</div>
+                    <div className="panel-title-big">Same live pipeline as the sensor</div>
+                  </div>
+                  <select className="source-dropdown" aria-label="Replay speed" value={replaySpeed}
+                          onChange={(e) => setReplaySpeed(Number(e.target.value))}>
+                    <option value={1}>1× speed</option>
+                    <option value={2}>2× speed</option>
+                    <option value={4}>4× speed</option>
+                  </select>
+                </div>
+                <div className="replay-grid">
+                  {catalogue.records.map(r => (
+                    <button key={r.name} className={`replay-btn ${replay?.record === r.name ? 'active' : ''}`}
+                            data-record={r.name} onClick={() => startReplay(r.name)}
+                            title={`${r.name}: dataset label ${r.label_text}`}>
+                      <span className="replay-name">{r.name}</span>
+                      <span className="replay-label">{LABEL_SHORT[r.label] || r.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="replay-status" data-testid="replay-status" aria-live="polite">
+                  {!replay?.record ? 'Pick a recording. Its 30 s strip streams into the live view and is analysed when the strip is full.'
+                    : !replayDone ? `Replaying ${replay.record} (dataset label: ${LABEL_SHORT[replay.label || ''] || replay.label})…`
+                    : <>Dataset label <strong>{LABEL_SHORT[replay.label || ''] || replay.label}</strong> · screen <strong>{resultChip}</strong> · <span data-testid="replay-verdict" className={replayVerdict === 'agrees' || replayVerdict === 'not called AF' ? 'verdict-ok' : 'verdict-warn'}>{replayVerdict}</span></>}
+                </div>
+                <p className="replay-note">
+                  {catalogue.source}. {catalogue.licence}. {catalogue.caveat}
+                </p>
+              </motion.div>
+            )}
           </div>
 
           <div className="right-col">
@@ -769,9 +873,11 @@ function App() {
                     className="triage-normal"
                   >
                     <div className="success-icon-ring">
-                      <CheckCircle2 size={40} color="var(--cyan)" />
+                      {isRegular
+                        ? <CheckCircle2 size={40} color="var(--cyan)" />
+                        : <Info size={40} color={category ? 'var(--amber)' : '#94a3b8'} />}
                     </div>
-                    <p className="status-label-normal">{isRegular ? 'No sign of AF in this strip' : category ? 'Not classified' : 'Waiting for a full strip'}</p>
+                    <p className="status-label-normal" style={isRegular ? undefined : { color: category ? 'var(--amber)' : 'var(--text-dim, #94a3b8)' }}>{isRegular ? 'No sign of AF in this strip' : category ? 'Not classified' : 'Waiting for a full strip'}</p>
                     <p className="status-sub">{lastPrediction?.classification || 'The screen needs 30 s of clean ECG.'}</p>
                     {lastPrediction?.advisory && <p className="status-sub">{lastPrediction.advisory}</p>}
                   </motion.div>
@@ -807,7 +913,7 @@ function App() {
           animate={{ opacity: 1 }}
           transition={{ delay: 1 }}
         >
-          PulseAI Nexus v3.0 · Butter-Smooth 3D Engine · Framer Powered · {new Date().getFullYear()}
+          PulseAI · research prototype, not a medical device · runs offline on this machine
         </motion.footer>
 
       </div>

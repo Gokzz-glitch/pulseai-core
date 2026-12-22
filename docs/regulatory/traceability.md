@@ -29,6 +29,7 @@ risk-acceptance decision. Hazard wording is in [risk-register.md](risk-register.
 | HAZ-019 Used for monitoring or emergencies beyond the intended use | ui | 5 | REQ-008, REQ-014 | GAP-12, GAP-13 |
 | HAZ-020 Other arrhythmias or frequent ectopy flagged as possible AF | rhythm | 3 | REQ-005, REQ-008 | GAP-03, GAP-14 |
 | HAZ-021 Report cannot be exchanged with ABDM systems, so results are re-typed | fhir | 2 | REQ-013 | GAP-15 |
+| HAZ-022 A demo replay is mistaken for a patient result, or its 8 strips are read as an accuracy figure | dashboard | 2 | REQ-017 | - |
 
 ## Requirements and their tests
 
@@ -50,6 +51,7 @@ risk-acceptance decision. Hazard wording is in [risk-register.md](risk-register.
 | **REQ-014** CI blocks unsupported accuracy, regulatory, compliance and VT/VF-detection claims in user-facing text. | MDR 2017 (labelling); EU MDR Art. 7 (claims) | `tests/test_claims_gate.py::test_regulatory_claims_caught`<br>`tests/test_claims_gate.py::test_negated_or_provisional_statements_pass`<br>`ci:checks` |
 | **REQ-015** Every CI run produces a CycloneDX SBOM. | FD&C Act s.524B; IEC 81001-5-1; CDSCO MDSW guidance 2026 (cybersecurity) | `ci:sbom` |
 | **REQ-016** No remote inference in the analysis path; Firebase is off unless configured and never raises dashboard alerts. | ISO 14971 7.1; DPDP Act 2023 s.8 | `tests/test_api_and_transport.py::test_no_remote_inference_or_cloud_alert_path` |
+| **REQ-017** Demo replay of public recordings: the strip goes through the same analysis path as live data, the dashboard names the record and its dataset label beside the screen result, the FHIR report stays preliminary, and the 8-strip pack is shown as behaviour, never as accuracy (accuracy is the held-out CinC 2017 report). | ISO 14971 7.1; IMDRF N88 GMLP (performance claims) | `tests/test_replay.py::test_live_analysis_of_each_strip_matches_the_recorded_result`<br>`tests/test_replay.py::test_replay_streams_one_strip_through_the_live_pipeline`<br>`tests/test_replay.py::test_pack_does_not_hide_disagreements`<br>`tests/test_replay.py::test_pack_follows_the_fixed_selection_rule` |
 
 ## Open gaps
 
@@ -71,4 +73,4 @@ risk-acceptance decision. Hazard wording is in [risk-register.md](risk-register.
 | **GAP-13** No QMS: ISO 13485 processes, design history file and IEC 62304 plans do not exist yet. | 3 | founder | MDR 2017 Fifth Schedule (QMS); ISO 13485:2016; IEC 62304 |
 | **GAP-14** Children, pacemakers and implanted defibrillators are not evaluated; they are excluded in the intended use but nothing in the software enforces it. | 3 | founder + clinical partner | ISO 14971 |
 
-19 of 21 hazards have at least one tested risk control in code; 17 still have an open gap. 16 requirements, 27 test links.
+20 of 22 hazards have at least one tested risk control in code; 17 still have an open gap. 17 requirements, 31 test links.

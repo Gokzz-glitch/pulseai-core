@@ -3,13 +3,14 @@ import json
 import os
 import asyncio
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 import collections
 import secrets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header  # type: ignore
 from pydantic import BaseModel  # type: ignore
 from signal_processing import FS  # type: ignore
 import rhythm  # type: ignore
+import replay  # type: ignore
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
 from typing import List, Optional, Dict
@@ -101,6 +102,9 @@ class State:
         }
         self.audit_logger = AuditLogger(os.getenv("PULSEAI_AUDIT_LOG_PATH", "audit/pulseai_audit.log"))
         self.active_viewers: Dict[str, Dict[str, str]] = {}
+        # Offline replay of a public recording (ADR-0002); None when no replay has run.
+        self.replay: Optional[dict] = None
+        self.replay_task: Optional[asyncio.Task] = None
         
         # Firebase is off unless FIREBASE_KEY_PATH and FIREBASE_DB_URL are both set. Its
         # separate heart-rate stream is no longer turned into dashboard alerts: a rate
@@ -310,6 +314,9 @@ async def run_inference_cycle():
         "timestamp": datetime.now().isoformat(),
     })
 
+    if ingestor.active_source == "REPLAY" and state.replay:
+        res["replay_record"] = state.replay["record"]
+        state.replay["result"] = res["category"]
     manager.broadcast_from_thread(json.dumps({
         "type": "prediction",
         "patient_id": pid,
@@ -355,6 +362,7 @@ async def health():
         "active_patient": patient.patient_id if patient else None,
         "filter_config": state.filter_config,
         "realtime_only": REALTIME_ONLY,
+        "replay": state.replay,
         "regulatory_status": "research prototype; not CDSCO-licensed, not FDA-cleared, not CE-marked",
     }
 
@@ -362,6 +370,7 @@ async def health():
 async def set_source(source: str, x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     """Switch the data source (SIMULATION, MQTT, SERIAL, BLUETOOTH, HTTP, RECORDED_REAL)."""
     _enforce_api_key(x_api_key)
+    _stop_replay()
     if REALTIME_ONLY and source.upper() == "SIMULATION":
         raise HTTPException(status_code=403, detail="Realtime-only policy is enabled. SIMULATION source is blocked.")
     ingestor.set_source(source)
@@ -478,6 +487,71 @@ async def predict_ecg_window(payload: dict, x_api_key: Optional[str] = Header(de
         "algorithm": result["algorithm"],
     })
     return result
+
+
+
+# --- Offline replay of public recordings (ADR-0002) ---
+
+def _stop_replay() -> None:
+    task = state.replay_task
+    if task is not None and not task.done():
+        task.cancel()
+        if state.replay:
+            state.replay["status"] = "stopped"
+    state.replay_task = None
+
+
+async def _play_strip(samples: list, speed: float) -> None:
+    """Feed one strip into the live callback, paced at `speed` x the recording rate, once."""
+    chunk = 50
+    try:
+        for i in range(0, len(samples), chunk):
+            for v in samples[i:i + chunk]:
+                on_raw_sample(v)
+            await asyncio.sleep(chunk / (FS * speed))
+        await asyncio.sleep(0.2)  # let the final strip analysis broadcast first
+        if state.replay:
+            state.replay["status"] = "finished"
+            await manager.broadcast(json.dumps({"type": "replay", **state.replay}))
+    except asyncio.CancelledError:
+        pass
+
+
+@app.get("/api/replay")
+async def replay_catalogue(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    """Public recordings available for offline replay, their dataset labels and licence."""
+    _enforce_api_key(x_api_key)
+    return {"records": replay.catalogue(), "active": state.replay, **replay.pack_info()}
+
+
+@app.post("/api/replay/start")
+async def replay_start(record: str, speed: float = 1.0,
+                       x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
+    """Replay one public recording through the live pipeline, once, at 1-4x speed."""
+    _enforce_api_key(x_api_key)
+    if not 1.0 <= speed <= replay.MAX_SPEED:
+        raise HTTPException(status_code=400, detail=f"'speed' must be between 1 and {replay.MAX_SPEED:g}.")
+    found = replay.strip(record)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown recording. GET /api/replay lists them.")
+    rec, samples = found
+    _stop_replay()
+    ingestor.set_source("REPLAY")  # every device loop goes idle while a recording plays
+    on_status_change(True)         # a recording has its leads on; clears any leads-off state
+    state.ecg_buffer.clear()
+    state._eval_counter = 0
+    state.transition_until = 0.0
+    state.latest_prediction = None
+    state.latest_diagnostic = None
+    state.replay = {
+        "record": rec["name"], "label": rec["label"], "label_text": rec["label_text"],
+        "seconds": rec["seconds"], "speed": speed, "status": "playing", "result": None,
+        "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    state.audit_logger.append("replay_started", {"record": rec["name"], "speed": speed})
+    await manager.broadcast(json.dumps({"type": "replay", **state.replay}))
+    state.replay_task = asyncio.create_task(_play_strip(samples, speed))
+    return {"status": "playing", **state.replay}
 
 
 @app.post("/api/firebase/publish-benchmark")
