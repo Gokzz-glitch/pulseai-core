@@ -13,6 +13,7 @@ import rhythm  # type: ignore
 import input_guard  # type: ignore  # A07: never-raise entry point to the frozen screen
 import replay  # type: ignore
 import eligibility  # type: ignore  # --- A09 ---
+import frames  # type: ignore  # --- A02 --- frame-v2 timing (GAP-04)
 from fhir_generator import generate_fhir_diagnostic_report  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
 from fastapi.responses import JSONResponse  # type: ignore  # --- A09 ---
@@ -179,7 +180,22 @@ def on_discontinuity(reason: str):
     state._eval_counter = 0
     logger.debug("Sample stream discontinuity (%s): strip restarted.", reason)  # the ingestor logs it, rate-limited
 
-ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_status_change)
+
+
+# --- A02 --- frame-v2 strips arrive here already timing-checked (frames.py), on the event loop.
+def on_timed_strip(timed) -> None:
+    try:
+        task = asyncio.get_running_loop().create_task(run_inference_cycle(timed))
+    except RuntimeError:
+        logger.error("timed strip dropped: no running event loop")
+        return
+    _inference_tasks.add(task)  # strong reference (A20); the done-callback releases it
+    task.add_done_callback(_inference_tasks.discard)
+
+
+ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_status_change,
+                        on_strip_callback=on_timed_strip, strip_seconds=STRIP_SECONDS,
+                        analyse_every_seconds=ANALYSE_EVERY_SECONDS)
 ingestor.on_discontinuity = on_discontinuity
 
 # --- A20: analysis runs off the event loop, bounded; live cycles never pile up ---
@@ -362,6 +378,7 @@ def _finalise(result: dict) -> dict:
                        "or emergencies; it does not detect heart attack, VT or VF. A clinician "
                        "must confirm any result on a 12-lead ECG.")
     out.pop("r_peaks", None)  # internal detail, not sent to clients
+    out.setdefault("timing_verified", False)  # --- A02 --- only device frames v2 set this True (frames.apply_timing)
     return out
 
 
@@ -425,9 +442,14 @@ def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> 
     return res
 
 
-async def run_inference_cycle():
-    """Analyse the latest full strip and broadcast the result."""
-    if len(state.ecg_buffer) < BUFFER_SIZE:
+async def run_inference_cycle(timed=None):
+    """Analyse the latest full strip and broadcast the result.
+
+    `timed` (--- A02 ---): a frames.TimedStrip from device frames v2. It carries its own sample rate
+    and timing verdict; a strip that broke the timing rule has no samples and comes out as
+    POOR_RECORDING with the timing reason. Every gate added to this function covers both paths.
+    """
+    if timed is None and len(state.ecg_buffer) < BUFFER_SIZE:
         return
     patient = state.active_patient
     pid = patient.patient_id if patient else "pulseai-global"
@@ -443,17 +465,21 @@ async def run_inference_cycle():
     try:
         # A20: CPU-bound analysis runs in a bounded worker thread, not on the event loop. The live
         # stream may use the slot that REST calls cannot (reserved=True).
-        res = await analysis_gate.run(_analyse, list(state.ecg_buffer), pid, leads_off=state.leads_off,
-                                      reserved=True)
+        if timed is None:
+            res = await analysis_gate.run(_analyse, list(state.ecg_buffer), pid, leads_off=state.leads_off,
+                                          reserved=True)
+        else:  # --- A02 --- device frames v2: the strip and its sample rate come from the frames
+            res = await analysis_gate.run(_analyse, timed.samples, pid, fs=timed.fs, reserved=True)
     except (AnalysisBusy, AnalysisTimeout) as exc:
         live_counters["live_skipped_busy"] += 1
         logger.warning("Live analysis cycle skipped (%s); the next cycle uses a newer strip.", exc)
         return
-    if state.ecg_buffer.epoch != epoch:
+    if timed is None and state.ecg_buffer.epoch != epoch:
         # the strip was cleared (leads off, mode switch, replay start, link loss) while analysing:
         # this result describes ECG that is no longer the current strip, so it is not published
         live_counters["stale_discarded"] += 1
         return
+    frames.apply_timing(res, timed)  # --- A02 ---
     eligibility.annotate_result(res, elig)  # A09 (after A20's gated analysis)
     state.latest_prediction = res
     if res.get("fhir_report"):
@@ -481,7 +507,8 @@ async def run_inference_cycle():
         "type": "prediction",
         "patient_id": pid,
         **res,
-        "ecg_snapshot": [*state.ecg_buffer][-int(FS * 5):],
+        "ecg_snapshot": ([*state.ecg_buffer][-int(FS * 5):] if timed is None
+                         else timed.samples[-int(timed.fs * 5):]),
     }))
     state.audit_logger.append("prediction_emitted", {
         "patient_ref": pseudonymous_id(pid),
@@ -522,6 +549,8 @@ async def health():
         "active_source": ingestor.active_source,
         "leads_off": state.leads_off,
         "buffer_samples": len(state.ecg_buffer),
+        "timing_verified": (state.latest_prediction or {}).get("timing_verified"),  # --- A02 --- None until a result exists
+        "frames": ingestor.frame_health(),                                          # --- A02 ---
         "active_patient": patient.patient_id if patient else None,
         "filter_config": state.filter_config,
         "realtime_only": REALTIME_ONLY,

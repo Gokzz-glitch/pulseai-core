@@ -16,6 +16,7 @@ from paho.mqtt import client as mqtt # pyre-ignore[21]
 import numpy as np  # type: ignore
 from scipy.signal import resample  # type: ignore
 from resilience import LinkState, LogEvery, RateLimiter, backoff_delay, env_float  # type: ignore
+import frames  # type: ignore  # --- A02 --- frame v2 parser / stream tracker
 try:
     import bleak # pyre-ignore[21]
 except ImportError:
@@ -82,10 +83,15 @@ class DataIngestor:
     Unified ingestion engine for PulseAI.
     Subscribes to multiple sources and emits a unified stream of ECG samples.
     """
-    def __init__(self, on_data_callback: Callable[[float], None], on_status_callback: Optional[Callable[[bool], None]] = None):
+    def __init__(self, on_data_callback: Callable[[float], None], on_status_callback: Optional[Callable[[bool], None]] = None,
+                 on_strip_callback: Optional[Callable[[Any], None]] = None,
+                 strip_seconds: float = 30.0, analyse_every_seconds: float = 5.0):
         self._raw_on_data = on_data_callback
         self.on_data = self._stamped_on_data  # A20: remembers when a sample last arrived (stall watchdog)
         self.on_status = on_status_callback # True = leads on, False = leads off
+        # --- A02 --- v2 frames: validated, timing-checked strips are handed to on_strip (a frames.TimedStrip).
+        self.on_strip = on_strip_callback
+        self.frames = frames.FrameReceiver(frames.TimingConfig.from_env(strip_seconds, analyse_every_seconds))
         self.realtime_only = os.getenv("PULSEAI_REALTIME_ONLY", "1").strip().lower() not in ("0", "false", "no")
         default_source = os.getenv("PULSEAI_DEFAULT_SOURCE", "SERIAL").strip().upper() or "SERIAL"
         if self.realtime_only and default_source == "SIMULATION":
@@ -142,6 +148,58 @@ class DataIngestor:
         self.on_discontinuity: Optional[Callable[[str], None]] = None
         self._links = {"mqtt": LinkState("mqtt"), "serial": LinkState("serial"), "socket": LinkState("socket")}
         self._discontinuity_log = LogEvery(30.0)
+
+    # --- A02 --- frame v2 + legacy single-sample policy -------------------------------------------
+    def _legacy_allowed(self, source: str) -> bool:
+        """Legacy single-sample input carries no timing evidence. Refused in production unless
+        PULSEAI_ALLOW_LEGACY_SAMPLES=1 (contract C2); always counted when refused."""
+        if frames.legacy_samples_allowed():
+            return True
+        self.frames.legacy_refused += 1
+        n = self.frames.legacy_refused
+        if n == 1 or n % 1000 == 0:
+            logger.warning("legacy single-sample input refused in production (source %s, count %d)", source, n)
+        return False
+
+    def frame_health(self) -> dict:
+        return self.frames.health()
+
+    def handle_mqtt_message(self, topic: str, payload: bytes) -> None:
+        """One MQTT message. Runs on the event loop (see _run_mqtt), never on paho's network thread,
+        so the stream trackers and the analysis callbacks are single-threaded."""
+        if self.active_source != "MQTT":
+            return
+        if payload[:1] == b"{":
+            # A payload that starts like a v2 frame is never read as a legacy sample, valid or not.
+            try:
+                frame = frames.parse_frame(payload, topic_dev=frames.topic_device(topic))
+            except frames.FrameError as exc:
+                self.frames.reject(exc.code)
+                return
+            ok, why = device_auth_hook(frame, topic=topic)   # A14: per-device MAC, topic binding, rate cap
+            if not ok:
+                self.frames.reject(f"auth:{why}")
+                return
+            out = self.frames.receive(frame)
+            if out.status != "accepted":
+                return
+            if out.lo is not None:
+                self._update_status(not out.lo)
+            if out.strip is not None and self.on_strip is not None:
+                self.on_strip(out.strip)
+            return
+        if not self._legacy_allowed("MQTT"):
+            return
+        try:
+            text = payload.decode().strip()
+            if text == "LEADS_OFF":
+                self._update_status(False)
+            else:
+                value = float(text)
+                self._update_status(True)
+                self.on_data(value)
+        except (ValueError, UnicodeDecodeError):
+            pass
 
     def _stamped_on_data(self, value: float) -> None:
         self._last_sample_mono = time.monotonic()
@@ -288,6 +346,8 @@ class DataIngestor:
     async def ingest_http(self, value: float):
         """Manual ingestion via HTTP POST."""
         if self.active_source == "HTTP" or self.active_source == "REMOTE":
+            if not self._legacy_allowed("HTTP"):   # --- A02 ---
+                return
             self.on_data(value)
 
     def _ensure_recorded_real_loaded(self) -> bool:
@@ -419,6 +479,7 @@ class DataIngestor:
     async def _run_mqtt(self):
         """Bridge MQTT data to local stream."""
         link = self._links["mqtt"]
+        loop = asyncio.get_running_loop()  # --- A02 --- v2 frames are handled on the event loop
         # callbacks run on the MQTT pump thread (see _mqtt_supervise), not on the event loop
         flood = RateLimiter(self.mqtt_max_msgs_per_s, burst=self.mqtt_max_msgs_per_s)
 
@@ -438,6 +499,17 @@ class DataIngestor:
                     # a flood: samples are being dropped, so the strip must not continue across the hole
                     link.dropped_flood += 1
                     self._signal_discontinuity("mqtt", "message_flood_dropped_samples")
+                    return
+                raw = bytes(msg.payload)
+                if raw[:1] == b"{":
+                    # --- A02 --- a v2 frame: parsed, authenticated (A14) and timing-checked on the event
+                    # loop so the stream trackers stay single-threaded; never read as a legacy sample.
+                    try:
+                        loop.call_soon_threadsafe(self.handle_mqtt_message, msg.topic, raw)
+                    except RuntimeError:
+                        pass  # loop already closed (shutdown)
+                    return
+                if not self._legacy_allowed("MQTT"):   # --- A02 ---
                     return
                 try:
                     payload = msg.payload.decode().strip()
@@ -545,7 +617,7 @@ class DataIngestor:
             line = bytes(buf[:i]).decode("utf-8", errors="ignore").strip()
             del buf[:i + 1]
             handled += 1
-            if line:
+            if line and self._legacy_allowed("SERIAL"):  # --- A02 ---
                 val = self._handle_serial_line(line)
                 if val is not None:
                     count += 1
@@ -701,7 +773,7 @@ class DataIngestor:
                             if not data:
                                 break
                             line = data.decode().strip()
-                            if line:
+                            if line and self._legacy_allowed("SOCKET"):  # --- A02 ---
                                 if line == "LEADS_OFF":
                                     self._update_status(False)
                                 else:

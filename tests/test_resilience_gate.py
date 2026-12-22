@@ -265,6 +265,7 @@ def test_a_result_for_a_strip_cleared_meanwhile_is_not_published(monkeypatch, cl
 def _comparable(res):
     res = dict(res)
     res.pop("fhir_report", None)           # wall-clock timestamp and random id
+    res.pop("timing_verified", None)       # added by A02 after the golden file was recorded (additive field)
     return rs.normalise(res)
 
 
