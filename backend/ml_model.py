@@ -1,3 +1,10 @@
+"""LEGACY research engine. Not used by the API since ADR-0001 (backend/rhythm.py is).
+
+Kept only so the old research scripts in scripts/ still import. Do not wire it back
+into the analysis path: it judges rhythm on 2-second windows, names VT/VF/flutter/
+heart block from heart rate alone (a regular 165 bpm sinus rhythm came out as
+"Ventricular Tachycardia"), and its CNN scored AUC 0.355 on held-out MIT-BIH records.
+"""
 import logging
 import os
 from pathlib import Path

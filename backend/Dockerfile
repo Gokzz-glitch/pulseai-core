@@ -1,8 +1,11 @@
-FROM python:3.10.11-slim
+# Debian 12 (bookworm): the old 3.10.11 image was bullseye, whose apt repositories
+# moved to the archive, so apt-get failed with 404.
+FROM python:3.10-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PULSEAI_AUDIT_LOG_PATH=/app/audit/pulseai_audit.log
 
 WORKDIR /app
 
@@ -18,6 +21,8 @@ RUN pip install --upgrade pip \
     && pip install -r requirements.txt
 
 COPY --chown=appuser:appgroup . .
+# The audit log must be writable by the unprivileged user (it defaulted to /audit before).
+RUN mkdir -p /app/audit && chown appuser:appgroup /app/audit
 
 USER appuser
 
