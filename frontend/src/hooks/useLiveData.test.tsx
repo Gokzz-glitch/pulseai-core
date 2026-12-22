@@ -30,6 +30,17 @@ describe('useLiveData: stream messages', () => {
     expect(result.current[0].lastUpdatedAt).not.toBeNull();
   });
 
+  it('session_ended clears the previous person\'s prediction, ECG and diagnostic from the screen', async () => {
+    const { result } = mount();
+    act(() => { FakeWebSocket.last.open(); });
+    act(() => { FakeWebSocket.last.receive({ ...PRED, ecg_snapshot: [1, 2, 3] }); });
+    await waitFor(() => expect(result.current[0].prediction).not.toBeNull());
+    act(() => { FakeWebSocket.last.receive({ type: 'session_ended', reason: 'erased' }); });
+    await waitFor(() => expect(result.current[0].prediction).toBeNull());
+    expect(result.current[0].ecg).toEqual([]);
+    expect(result.current[0].diagnostic).toEqual({ status: 'Awaiting ECG stream...' });
+  });
+
   it('a live message with status "not_analysed" and no category becomes a refusal: no category, no earlier result kept', async () => {
     const { result } = mount();
     act(() => { FakeWebSocket.last.open(); });

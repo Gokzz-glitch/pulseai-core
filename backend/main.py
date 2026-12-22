@@ -107,6 +107,7 @@ class State:
         self.latest_prediction: Optional[dict] = None
         self.latest_diagnostic: Optional[dict] = None
         self.leads_off: bool = False
+        self.session_gen = 0  # bumped whenever session data is cleared; in-flight analyses compare it (R1)
         self.active_patient: Optional[privacy.PatientSession] = None  # A04: has age_years / implanted_device
         self.transition_until: float = 0.0  # Timestamp after which inference is re-enabled
         self.filter_config: dict = {
@@ -477,6 +478,7 @@ async def run_inference_cycle(timed=None):
         return
     _refusals.allowed("live")
     epoch = state.ecg_buffer.epoch
+    gen = state.session_gen
     try:
         # A20: CPU-bound analysis runs in a bounded worker thread, not on the event loop. The live
         # stream may use the slot that REST calls cannot (reserved=True).
@@ -492,6 +494,9 @@ async def run_inference_cycle(timed=None):
     if timed is None and state.ecg_buffer.epoch != epoch:
         # the strip was cleared (leads off, mode switch, replay start, link loss) while analysing:
         # this result describes ECG that is no longer the current strip, so it is not published
+        live_counters["stale_discarded"] += 1
+        return
+    if state.session_gen != gen:  # R1: session ended / was erased / replaced while a timed strip was analysing
         live_counters["stale_discarded"] += 1
         return
     frames.apply_timing(res, timed)  # --- A02 ---
@@ -585,7 +590,15 @@ async def set_source(source: str, x_api_key: Optional[str] = Header(default=None
     _stop_replay()
     if REALTIME_ONLY and source.upper() == "SIMULATION":
         raise HTTPException(status_code=403, detail="Realtime-only policy is enabled. SIMULATION source is blocked.")
+    was_replay = ingestor.active_source == "REPLAY"
     ingestor.set_source(source)
+    # R1: samples (and a replay's result) from the previous source must not join the next source's strip
+    state.ecg_buffer.clear()
+    state._eval_counter = 0
+    ingestor.frames.restart_strip()
+    if was_replay:
+        state.latest_prediction = None
+        state.latest_diagnostic = None
     return {"status": "success", "new_source": ingestor.active_source}
 
 @app.post("/api/config/wireless")
@@ -653,6 +666,8 @@ def _clear_session_data() -> None:
     state._eval_counter = 0
     state.latest_prediction = None
     state.latest_diagnostic = None
+    state.session_gen += 1
+    ingestor.frames.restart_strip()  # frame-v2 samples of the previous person (R1: were never dropped)
 
 
 def _on_session_start(session: "privacy.PatientSession") -> None:

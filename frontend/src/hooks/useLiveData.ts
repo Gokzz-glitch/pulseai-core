@@ -75,6 +75,11 @@ export function useLiveData(client: ApiClient, session: AuthSession | null, enab
         case 'leads_off': patch({ leadsOff: true, lastUpdatedAt: at }); return;
         case 'leads_on': patch({ leadsOff: false, lastUpdatedAt: at }); return;
         case 'replay': patch({ replay: m as unknown as ReplayState, lastUpdatedAt: at }); return;
+        case 'session_ended':
+          // The server dropped the person's session (withdrawal, erasure, expiry): nothing derived from their ECG may stay on screen.
+          predSigRef.current = ''; sigRef.current = '';
+          patch({ ecg: [], prediction: null, predictionAt: null, refusal: null, diagnostic: { status: 'Awaiting ECG stream...' }, lastUpdatedAt: at });
+          return;
         case 'snapshot':
           patch((d) => ({
             ecg: Array.isArray(m.ecg_snapshot) && m.ecg_snapshot.length ? m.ecg_snapshot : d.ecg,

@@ -323,6 +323,12 @@ class StreamTracker:
         self._prev_t0 = 0
         self._prev_n = 0
 
+    def restart(self) -> None:
+        """Drop buffered samples (a session ended or was erased). boot/seq state is kept, so frames already
+        seen stay refused as replays; the next accepted frame starts a fresh strip."""
+        self._reset_epoch()
+        self._since_emit = 0
+
     def _window_n(self) -> int:
         return int(math.ceil(self.cfg.strip_seconds * (self.fs or 0)))
 
@@ -533,6 +539,11 @@ class FrameReceiver:
             self.active_dev = frame.dev
         self._last_seen = now
         return self.tracker.accept(frame)
+
+    def restart_strip(self) -> None:
+        """Session boundary: samples held for the previous person must never join the next strip."""
+        if self.tracker is not None:
+            self.tracker.restart()
 
     def health(self) -> Dict[str, Any]:
         t = self.tracker
