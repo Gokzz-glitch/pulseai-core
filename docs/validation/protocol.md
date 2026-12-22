@@ -19,7 +19,7 @@ annotators (CinC 2017) and on MIT-BIH beat annotations ([intended-use.md](../reg
 (GAP-02), on an Indian population (GAP-02), or against a cardiologist-read 12-lead ECG (GAP-03). **Those retrospective figures are
 not used as expected performance here, in the sample size or anywhere else**; every planning input is a stated assumption
 (see [sample-size.md](sample-size.md)). Known weaknesses the study must be able to expose: other rhythms flagged as possible AF
-(HAZ-020; 7.3% of other-rhythm strips in the retrospective data), a large unclassified fraction, paced rhythms (HAZ-031, GAP-14),
+(HAZ-020; the GAP-03 text in `docs/regulatory/traceability.json` gives 7.3% of other-rhythm strips in the retrospective CinC data, a figure I did not re-derive), a large unclassified fraction, paced rhythms (HAZ-031, GAP-14),
 sample-timing faults (GAP-04, HAZ-006, HAZ-049) and chest-lead signal quality (HAZ-018).
 
 ## 2. Question, index test, target condition, reference standard
