@@ -192,8 +192,9 @@ def test_live_refusal_is_audited_once_not_every_cycle(live, audit):
     assert len([m for m in live.sent if m.get("status") == "not_analysed"]) == 4  # viewers still told
 
 
-def test_live_legacy_patient_session_age_is_enforced(live):
-    main.state.active_patient = main.PatientSession(patient_id="p1", name="n", age=12)
+def test_live_active_session_age_is_enforced(live):
+    # A04 replaced the old PatientSession(age=...) with a consent-backed session (age_years); A09 reads it
+    main.state.active_patient = SimpleNamespace(patient_id="p1", age_years=12, implanted_device="none")
     cycle()
     assert main.state.latest_prediction["status"] == "not_analysed"
 
