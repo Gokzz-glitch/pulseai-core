@@ -19,7 +19,7 @@ scipy==1.13.1
 
 # --- Transport / device I/O ---
 # paho-mqtt 2.x changed the callback API; the 1.6.1 code path is what the tests exercise.
-paho-mqtt==1.6.1
+paho-mqtt==2.2.0
 pyserial==3.5
 python-dotenv==1.2.4
 

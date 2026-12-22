@@ -7,7 +7,7 @@ pydantic==2.14.4
 websockets==16.1.1
 numpy==1.26.4
 scipy==1.13.1
-paho-mqtt==1.6.1
+paho-mqtt==2.2.0
 pyserial==3.5
 python-dotenv==1.2.4
 # Test tooling (httpx is the starlette TestClient transport).
