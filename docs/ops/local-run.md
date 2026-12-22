@@ -62,4 +62,4 @@ needs `PULSEAI_FIDUCIARY_NAME` and `PULSEAI_GRIEVANCE_CONTACT` or every consent 
   secret and audit/consent files in plain files; protect or delete it.
 - The throwaway user has no password policy beyond the users tool; sessions are 15 minutes and kept in memory by the backend, so a
   restart signs everyone out.
-- Not tested: Windows (PowerShell), macOS, Docker. Tested on Linux only: the script ran under Python 3.12 with the backend in a Python 3.10 virtualenv (`PULSEAI_VENV`), Node 22; a fresh `.venv-local` pip install was not exercised.
+- Not tested: Windows (PowerShell), macOS, Docker. Tested on Linux only: the script ran under Python 3.12 with the backend in a Python 3.10 virtualenv (`PULSEAI_VENV`) and Node 22; a fresh `.venv-local` pip install was not exercised.
