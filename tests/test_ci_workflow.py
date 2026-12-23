@@ -1,4 +1,4 @@
-"""Drift tests: .github/workflows/ci.yml vs scripts/ci_local.sh vs docs/regulatory/traceability.json.
+"""Drift tests: .github/workflows/ci.yml and cloudbuild.yaml vs scripts/ci_local.sh vs docs/regulatory/traceability.json.
 
 The structural checks use regexes so they also run in the hash-locked CI venv, which has no PyYAML;
 the real-YAML parse test is skipped there (it runs wherever PyYAML is installed).
@@ -74,6 +74,27 @@ def test_ci_local_list_matches_ci_yml_jobs_and_commands():
         ci_cmds = {c for c in _run_commands(block) if not c.startswith("python -m pip install")}
         local = {tok.strip() for s, j, cmd in rows if j == job for tok in cmd.split(" && ") if not tok.startswith("cd ")}
         assert ci_cmds and ci_cmds == local, f"job {job}: ci.yml runs {sorted(ci_cmds)}, ci_local.sh runs {sorted(local)}"
+
+
+def test_cloud_build_runs_everything_and_can_publish_nothing():
+    yaml = pytest.importorskip("yaml")
+    doc = yaml.safe_load((ROOT / "cloudbuild.yaml").read_text(encoding="utf-8"))
+    assert set(doc) == {"steps", "options", "timeout"}, "no secrets, images, artifacts or service account in the file"
+    steps = {s["id"]: s for s in doc["steps"]}
+    assert steps["checks"]["args"] == ["scripts/cloudbuild_checks.sh"]
+    assert steps["stack"]["args"] == ["scripts/cloudbuild_smoke.sh"]
+    for s in doc["steps"]:
+        assert "secretEnv" not in s and "allowFailure" not in s and "allowExitCodes" not in s
+        assert s["name"].startswith("gcr.io/cloud-builders/") or re.search(r"@sha256:[0-9a-f]{64}$", s["name"])
+    # The tests run on the Python that production runs.
+    base = re.search(r"^FROM (python:\S+) AS runtime", (ROOT / "backend/Dockerfile").read_text(encoding="utf-8"), flags=re.M)[1]
+    assert steps["checks"]["name"].split("@")[0] == base.split("@")[0]
+
+    checks, stack = (re.sub(r"^\s*#.*$", "", (ROOT / f"scripts/cloudbuild_{n}.sh").read_text(encoding="utf-8"), flags=re.M)
+                     for n in ("checks", "smoke"))
+    assert "scripts/ci_local.sh --no-evidence ||" in checks and "--only" not in checks, "all stages, none left out"
+    assert "scripts/compose_smoke.sh </dev/null" in stack
+    assert not re.search(r"docker push|gcloud|--no-build", checks + stack)
 
 
 def test_ci_local_rejects_unknown_option_and_stage():
