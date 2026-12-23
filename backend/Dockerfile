@@ -14,7 +14,7 @@
 # the dependency pins in requirements.txt re-tested first (owner decision, tracked in the docs).
 
 # ---------------------------------------------------------------------------------------
-FROM python:3.10.19-slim-bookworm AS builder
+FROM python:3.10.22-slim-bookworm AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -30,7 +30,7 @@ COPY requirements.txt .
 RUN /opt/venv/bin/pip install --prefer-binary -r requirements.txt
 
 # ---------------------------------------------------------------------------------------
-FROM python:3.10.19-slim-bookworm AS runtime
+FROM python:3.10.22-slim-bookworm AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
