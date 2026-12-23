@@ -11,12 +11,12 @@ GAP-11 and does not close it: every deadline below is a **proposal, the owner de
 | File | What it is | Rule |
 |---|---|---|
 | `backend/requirements.txt`, `requirements-ci.txt` | Direct dependencies, human-edited | Every line is an exact `==` pin; packages in both files carry the same version (tested). |
-| `backend/requirements.lock`, `requirements-ci.lock` | Complete resolved set with `sha256` hashes, generated | Never edited by hand. The first lines of each file hold the exact `uv pip compile ... --generate-hashes` command. Target: Python 3.10, linux x86_64 (`x86_64-manylinux_2_28`). |
+| `backend/requirements.lock`, `requirements-ci.lock` | Complete resolved set with `sha256` hashes, generated | Never edited by hand. The first lines of each file hold the exact `uv pip compile ... --generate-hashes` command. Target: Python 3.12, linux x86_64 (`x86_64-manylinux_2_28`). |
+| `Dockerfile` (three), `cloudbuild.yaml`, `scripts/scan_images.sh` | Container images | Every image is pinned to its `sha256` digest; `scripts/image_pins.py` checks it and `--update` moves the pins. |
 | `frontend/package-lock.json` | npm resolution with integrity hashes | Install with `npm ci --ignore-scripts`, never `npm install`, in CI and in images. |
 
 Install what ships from the lock: `pip install --require-hashes -r backend/requirements.lock`. The backend
-Dockerfile (owned by the deployment work stream) still runs `pip install -r requirements.txt`; switching it is a
-hand-off item. Not verified: installs on other platforms (arm64, macOS, Windows). Regenerate the lock with that
+Dockerfile does that since 2026-12-23. Not verified: installs on other platforms (arm64, macOS, Windows). Regenerate the lock with that
 platform's `--python-platform` before relying on `--require-hashes` there.
 
 ## 2. Update procedure (Python)
@@ -34,6 +34,7 @@ platform's `--python-platform` before relying on `--require-hashes` there.
 versions. Dependabot is told to skip them, and `tests/test_supply_chain_requirements.py` fails if the pins move. A bump
 needs `tests/test_rhythm_safety.py`, `tests/test_replay.py` and a re-run of the reference reproduction with the
 published numbers compared before and after. If the numbers move, the bump does not ship without an owner decision.
+A new Python line (3.12 to 3.13) needs the same.
 
 ## 3. Handling an advisory
 
@@ -67,7 +68,7 @@ A signed release manifest does not exist yet (GAP-10). Proposed minimum content,
 release and kept for every release still deployed:
 
 * git commit SHA and tag
-* image digests (`sha256:...`) of backend and frontend
+* image digests (`sha256:...`) of backend, frontend and broker
 * `sha256sum` of `backend/requirements.lock`, `requirements-ci.lock` and `frontend/package-lock.json`
 * date and result of the last `audit_all.sh` run and the test-suite result
 
@@ -96,14 +97,19 @@ critical advisory in the update itself.
 
 * npm: `npm ci --ignore-scripts`; `npm audit --omit=dev` must be clean for what is built into an image. The
   legacy `frontend_runtime/`, whose build chain had 22 open advisories, was deleted on 2026-12-22 (register 8.3).
-* Docker base images and Actions: Dependabot proposes updates weekly. Python 3.10 and the Node 20 builder are past end of
-  life (register R-1, R-2): moving them is an owner decision and, for Python, needs the reference reproduction re-run.
+* Container images: `scripts/scan_images.sh` lists what is in each image we ship and fails when a critical or high finding
+  has a fix. Run it weekly and before every release. When it fails: `python scripts/image_pins.py --update` (new base builds
+  and new Alpine packages), rebuild, `scripts/compose_smoke.sh`, scan again, one commit. A finding we decide to live with goes
+  into `ACCEPTED` in `scripts/scan_report.py` with the reason; the list is empty. The scanner's data can lag: on 2026-12-23 it
+  listed nginx fixes only up to 1.30.7 while nginx's own advisories already required 1.30.9, so also read the nginx and
+  Mosquitto security pages before a release.
+* Actions: Dependabot proposes updates weekly.
 * Firmware: no library version is pinned in the repository (register section 6). Record the Arduino IDE, core and library
   versions that produced each shipped binary in the release manifest.
 
 ## 8. What this does not do
 
-No SBOM file is generated yet; the register is the closest thing and is hand-reviewed. No signature or provenance check
-on packages beyond pip's hash check. `.github/dependabot.yml` and the CI behaviour on Dependabot PRs have not been
+`scripts/scan_images.sh` writes a CycloneDX SBOM per image to `out/sbom/`, but nothing archives or publishes it. No signature
+or provenance check on packages beyond pip's hash check, or on images beyond their digest. `.github/dependabot.yml` and the CI behaviour on Dependabot PRs have not been
 exercised (no GitHub access in the environment that wrote them). No clause of IEC 62304 or IEC 81001-5-1 was re-read
 for this draft.

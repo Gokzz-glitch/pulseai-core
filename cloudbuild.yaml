@@ -1,5 +1,5 @@
-# Google Cloud Build: every stage of scripts/ci_local.sh, and scripts/compose_smoke.sh on the
-# production Docker stack. Independent of GitHub Actions, which does not run here (billing).
+# Google Cloud Build: every stage of scripts/ci_local.sh, scripts/compose_smoke.sh on the production
+# Docker stack, and a vulnerability scan of the images it ran. Independent of GitHub Actions, which does not run here (billing).
 # Setup, cost and how to run it on your own machine: docs/ops/ci.md
 #
 # Nothing is pushed or deployed from here, and the build uses no secret.
@@ -24,6 +24,13 @@ steps:
     waitFor: ["-"]
     entrypoint: bash
     args: [scripts/cloudbuild_smoke.sh]
+
+  # The images the stack step built and tested, not a second build of them.
+  - id: scan
+    name: gcr.io/cloud-builders/docker
+    waitFor: [stack]
+    entrypoint: bash
+    args: [scripts/scan_images.sh]
 
 options:
   logging: CLOUD_LOGGING_ONLY

@@ -169,7 +169,9 @@ services:
     <<: *hardening
     profiles:
       - with-broker
-    image: eclipse-mosquitto:2.0.22
+    build:
+      context: ./deploy/mosquitto   # the official image plus Alpine's security updates
+    image: ${PULSEAI_BROKER_IMAGE:-pulseai-broker}:${PULSEAI_IMAGE_TAG:-local}
     # The image starts as root, chowns its files and drops to uid 1883. With every capability dropped
     # it can do neither and restarts forever, so start as that user.
     user: "1883:1883"

@@ -83,12 +83,13 @@ def test_cloud_build_runs_everything_and_can_publish_nothing():
     steps = {s["id"]: s for s in doc["steps"]}
     assert steps["checks"]["args"] == ["scripts/cloudbuild_checks.sh"]
     assert steps["stack"]["args"] == ["scripts/cloudbuild_smoke.sh"]
+    assert steps["scan"]["args"] == ["scripts/scan_images.sh"] and steps["scan"]["waitFor"] == ["stack"]
     for s in doc["steps"]:
         assert "secretEnv" not in s and "allowFailure" not in s and "allowExitCodes" not in s
         assert s["name"].startswith("gcr.io/cloud-builders/") or re.search(r"@sha256:[0-9a-f]{64}$", s["name"])
     # The tests run on the Python that production runs.
     base = re.search(r"^FROM (python:\S+) AS runtime", (ROOT / "backend/Dockerfile").read_text(encoding="utf-8"), flags=re.M)[1]
-    assert steps["checks"]["name"].split("@")[0] == base.split("@")[0]
+    assert steps["checks"]["name"] == base
 
     checks, stack = (re.sub(r"^\s*#.*$", "", (ROOT / f"scripts/cloudbuild_{n}.sh").read_text(encoding="utf-8"), flags=re.M)
                      for n in ("checks", "smoke"))

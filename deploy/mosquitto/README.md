@@ -7,6 +7,7 @@ Operations runbook: `docs/ops/broker.md`. What device identity does and does not
 |---|---|
 | `mosquitto.conf` | The only listener is `8883` (TLS). `allow_anonymous false`, `max_packet_size 2048`, no retained messages, no persistence, bounded connections and queues. |
 | `acl.conf` | `pattern write pulseai/%u/ecg` for every user (a device's username is its device id) and `user pulseai-backend` with `topic read pulseai/+/ecg`. Everything else is denied. |
+| `Dockerfile` | The official Mosquitto image plus Alpine's security updates. Configuration and secrets are mounted, not copied in. |
 | `gen_certs.sh` | openssl-only helper: private CA, server certificate with SAN, optional device certificates. |
 | `verify_broker.py` | Starts a real `mosquitto` with these files in a temp dir and checks what the broker enforces (17 checks). |
 | `.gitignore` | Keeps `certs/`, `passwd`, `*.key` out of git. |
@@ -14,7 +15,7 @@ Operations runbook: `docs/ops/broker.md`. What device identity does and does not
 ## Container layout the config assumes
 `/mosquitto/config/{mosquitto.conf,acl.conf}` and one read-only directory `/mosquitto/secrets/` with `passwd`,
 `ca.crt`, `server.crt` and `server.key`. The CA's private key never goes into the container. Service `broker` in
-`docker-compose.prod.yml` mounts exactly this (run with `eclipse-mosquitto:2.0.22`, see `docs/ops/deployment.md`).
+`docker-compose.prod.yml` mounts exactly this (Mosquitto 2.0.23, see `docs/ops/deployment.md`).
 Three points that stop the container if you write your own:
 
 - With `cap_drop: ALL` start it as `user: "1883:1883"`. The image's root entrypoint cannot change user without
@@ -34,7 +35,7 @@ Move `deploy/secrets/ca/ca.key` offline. `provision_device.py --revoke device-01
 broker user; `--list` never prints keys. Without Docker, `gen_certs.sh -o DIR -n NAME` makes the certificates and
 `python deploy/mosquitto/verify_broker.py` checks the configuration (needs mosquitto, openssl, paho-mqtt).
 
-Expected log lines: Mosquitto 2.0.22 warns that `passwd` and `acl.conf` are not owned by its user and says future versions
+Expected log lines: Mosquitto 2.0.23 warns that `passwd` and `acl.conf` are not owned by its user and says future versions
 will refuse that (it still loads them), and the container's port check causes one TLS "unexpected eof" error every 30 s.
 
 If every device and the backend are refused with "unknown ca" in the broker's log, the certificates may come from a

@@ -26,7 +26,8 @@ def test_dependabot_covers_every_ecosystem_weekly():
     blocks = _blocks()
     have = {(e, d) for e, d, _ in blocks}
     required = {("pip", "/backend"), ("npm", "/frontend"),
-                ("github-actions", "/"), ("docker", "/backend"), ("docker", "/frontend")}
+                ("github-actions", "/"), ("docker", "/backend"), ("docker", "/frontend"),
+                ("docker", "/deploy/mosquitto")}
     assert required <= have, f"missing dependabot entries: {sorted(required - have)}"
     for eco, d, body in blocks:
         assert re.search(r'interval:\s*"?weekly"?', body), f"{eco} {d} is not weekly"
