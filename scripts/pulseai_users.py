@@ -8,8 +8,11 @@
 Run it where the backend dependencies are installed (it imports backend/auth.py for the
 scrypt hash). The password is prompted twice without echo; `--password-stdin` reads one
 line from stdin for scripted set-up and must not be used with a password on a command line.
-The file is written 0600 through a temporary file and an atomic rename, so the running
-server (which reloads the file when it changes) never sees a half-written file. Hashes are
+The file is written through a temporary file and an atomic rename, so the running server
+(which reloads the file when it changes) never sees a half-written file. A new file gets mode
+0600; an existing file keeps its group and its group-read bit (0640), which is how the container
+in docker-compose.prod.yml reads it. Mount its DIRECTORY into a container, not the file: a
+single-file mount keeps showing the old file after the rename. Hashes are
 never printed. Removing a user or lowering a role takes effect on the server's next request.
 
 If --file is omitted the PULSEAI_USERS_FILE environment variable is used.
@@ -21,6 +24,7 @@ import getpass
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -45,11 +49,18 @@ def load(path: Path) -> Dict[str, dict]:
 
 
 def save(path: Path, users: Dict[str, dict]) -> None:
-    """Write 0600 and replace atomically (same directory, so the rename cannot cross devices)."""
+    """Replace atomically (same directory, so the rename cannot cross devices). Mode 0600, or 0640 if
+    the existing file already lets its group read; never more. Group (and owner, as root) are kept."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode, old = 0o600, None
+    if path.exists():
+        old = path.stat()
+        mode |= stat.S_IMODE(old.st_mode) & 0o040
     fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
     try:
-        os.fchmod(fd, 0o600)
+        if old is not None:
+            keep_owner(fd, old, path)
+        os.chmod(tmp, mode)  # by path: os.fchmod does not exist on Windows before Python 3.13
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(users, fh, indent=2, sort_keys=True)
             fh.write("\n")
@@ -62,6 +73,18 @@ def save(path: Path, users: Dict[str, dict]) -> None:
         except OSError:
             pass
         raise
+
+
+def keep_owner(fd: int, old: os.stat_result, path: Path) -> None:
+    """Give the replacement the old file's group (and owner when root), or say why the server may lose access."""
+    new = os.fstat(fd)
+    if (new.st_uid, new.st_gid) == (old.st_uid, old.st_gid):
+        return
+    try:
+        os.fchown(fd, old.st_uid if os.geteuid() == 0 else -1, old.st_gid)
+    except OSError:
+        print(f"WARNING: could not keep group {old.st_gid} on {path}; check that the server can still read it",
+              file=sys.stderr)
 
 
 def check_password(username: str, password: str) -> Optional[str]:

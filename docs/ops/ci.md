@@ -1,7 +1,7 @@
-# CI: local run and GitHub workflow
+# CI: local run, Google Cloud Build and GitHub workflow
 
-GitHub Actions does not run for this repository (billing). Until it does, the only CI evidence is a scripted local
-run: `scripts/ci_local.sh` executes the same commands as `.github/workflows/ci.yml` and writes
+GitHub Actions does not run for this repository (billing). `cloudbuild.yaml` runs the same checks on Google Cloud Build
+(section below; not connected yet). Until one of them runs, the only CI evidence is a scripted local run: `scripts/ci_local.sh` executes the same commands as `.github/workflows/ci.yml` and writes
 `docs/regulatory/evidence/ci-local-<UTC date>.md` (and `.json`). Nothing here was executed on GitHub.
 
 ## Rerun
@@ -39,12 +39,46 @@ cited by the traceability file: do not rename them.
 - `release manifest --check` fails whenever tracked files changed after `release/manifest.json` was written. The
   integrator regenerates it last, so a run taken before that sets `CI_LOCAL_MANIFEST_REGEN_LAST=1` and the stage shows as
   WARN with an explanation. A release run must show PASS.
+- `scripts/compose_smoke.sh` is the Docker half: it builds both images, starts the production stack with the broker and checks
+  it. It needs a Docker daemon and is not a stage of `ci_local.sh`; `docker-ci.yml` runs the same script by hand on GitHub.
 - "What was NOT run" lists Docker builds, GitHub Actions, real browsers and hardware. Read it before citing the file.
+
+## Google Cloud Build
+
+| Step | What it does | Fails when |
+|---|---|---|
+| `checks` | every stage of `ci_local.sh` in a clean Debian container, on the backend's Python image, with nginx, mosquitto, openssl and shellcheck installed | a stage fails or is skipped, or a test is skipped (one exception: it needs Docker Compose, which the next step runs) |
+| `stack` | `compose_smoke.sh`: builds both images, starts the production stack with the broker, checks it, restarts it, then backup, wipe and restore | any check fails |
+
+(`node` only hands Node to `checks`.) The build pushes no image, deploys nothing and reads no secret; the stack uses throwaway
+secrets. `cloudbuild_smoke.sh` explains how the stack runs from inside a build step.
+
+Set it up once (project owner). The GitHub connection is shared with the other repositories: make it once, with the commands
+in edge-sentinel's `docs/ops/CLOUD_BUILD.md`, steps 1 and 2. Then:
+
+```bash
+P=<project-id>; R=asia-south1
+gcloud builds repositories create pulseai-core --project=$P --region=$R --connection=github \
+  --remote-uri=https://github.com/Gokzz-glitch/pulseai-core.git
+gcloud builds triggers create github --name=pulseai-checks --project=$P --region=$R \
+  --repository=projects/$P/locations/$R/connections/github/repositories/pulseai-core \
+  --branch-pattern='.*' --build-config=cloudbuild.yaml --include-logs-with-status \
+  --service-account=projects/$P/serviceAccounts/ci-checks@$P.iam.gserviceaccount.com
+```
+
+The code of a pushed branch runs with the `ci-checks` identity, so that account must never get more than the log writer role.
+
+Cost: Google's price page on 22 December 2026 lists 2,500 build minutes a month free per billing account on the default
+machine, then USD 0.006 a minute, and calls the free amount promotional. `timeout: 1800s` caps one build at 30 minutes.
+
+Status on 23 December 2026: all steps passed on a local Docker daemon with the step images, mounts and order of Google's
+`cloud-build-local`, in about two and a half minutes on 4 CPUs. It has not run on Google Cloud, and the time on Google's 2-CPU machine is not
+measured.
 
 ## Workflow notes
 
 - Actions are pinned to major tags; commit-SHA pinning is still to do (needs GitHub access).
-- Validated by parsing it as YAML, by the drift tests and by `actionlint` 1.7.12 (installed from PyPI as `actionlint-py` into a scratch venv; no findings on `ci.yml` or `docker-ci.yml`). It has never run on GitHub.
+- Validated by parsing it as YAML, by the drift tests and by `actionlint` 1.7.12 (installed from PyPI as `actionlint-py` into a scratch venv; no findings on `ci.yml`; `docker-ci.yml` was rewritten later the same day and only parsed as YAML). It has never run on GitHub.
 - The `audit` job fails when an advisory is reported; it runs on the monthly schedule and by manual dispatch only.
 
 ## Baseline problems found on 2026-12-22, both fixed the same day

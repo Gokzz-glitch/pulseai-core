@@ -79,8 +79,10 @@ volume_dir() {
   if [[ -n "$VOLUME_ROOT" ]]; then
     printf '%s/%s/_data\n' "$VOLUME_ROOT" "$1"
   else
-    docker volume inspect --format '{{ .Mountpoint }}' "$1" 2>/dev/null \
-      || { docker volume create "$1" >/dev/null; docker volume inspect --format '{{ .Mountpoint }}' "$1"; }
+    # `create` leaves an existing volume alone. Do not test for the volume with `inspect` first: on a
+    # missing one it fails but still prints an empty line, which used to end up in the path.
+    docker volume create "$1" >/dev/null
+    docker volume inspect --format '{{ .Mountpoint }}' "$1"
   fi
 }
 
@@ -89,7 +91,12 @@ declare -A TARGET
 for a in "${ARCHIVES[@]}"; do
   vol="${a%.tar.gz}"
   dir="$(volume_dir "$vol")"
-  mkdir -p "$dir"
+  if [[ -n "$VOLUME_ROOT" ]]; then
+    mkdir -p "$dir"
+  elif [[ "$dir" != /* || ! -d "$dir" ]]; then
+    echo "cannot reach the directory of volume ${vol} (${dir}): run this as root on the Docker host" >&2
+    exit 1
+  fi
   TARGET["$vol"]="$dir"
   if [[ "$FORCE" -ne 1 && -n "$(find "$dir" -mindepth 1 -print -quit)" ]]; then
     echo "${vol} is not empty (${dir}); use -f to replace it. Nothing was restored." >&2

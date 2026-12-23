@@ -48,7 +48,7 @@ def _json(req: urllib.request.Request) -> dict:
 
 
 def auth_required(backend: str) -> bool:
-    return bool(_json(urllib.request.Request(backend + "/health")).get("auth_required"))
+    return bool(_json(urllib.request.Request(backend + "/api/health")).get("auth_required"))
 
 
 def login_token(backend: str, username: str, password: str) -> str:

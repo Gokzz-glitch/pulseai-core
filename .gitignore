@@ -68,6 +68,10 @@ test_results/*.png
 out/
 .venv-demo/
 
+# Docker stack: secret files (deploy/scripts/init-secrets.sh) and the staged release manifest
+deploy/secrets/
+backend/release_data/
+
 # Local runs (scripts/run_local.sh, scripts/demo/run_demo.sh)
 .local-run/
 .venv-local/

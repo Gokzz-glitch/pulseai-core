@@ -16,16 +16,16 @@ Needs Docker with compose v2 and python3.
 ```bash
 bash scripts/demo/run_demo.sh            # build, start, one recorded replay run, stop
 KEEP=1 bash scripts/demo/run_demo.sh     # same, then leave the dashboard up
-# dashboard: http://localhost:8080   backend: http://localhost:8000/health
+# dashboard: http://localhost:8080   health: http://localhost:8080/api/health
 ```
 
-The script creates `.env` with fresh local keys if there is none, builds both
+The script creates throwaway secrets and one user under `.demo/`, builds both
 images, starts them bound to localhost only, and drives the dashboard in
 headless Chromium with every non-local request blocked. Recordings and
 screenshots go to `out/demo` and `out/shots`, the run log to
 `out/demo/run.json`. With no internet after the first build: `BUILD=0`.
-Ports in use: `PULSEAI_UI_PORT=18080 PULSEAI_API_PORT=18000` (set
-`VITE_BACKEND_URL` and `CORS_ALLOW_ORIGINS` in `.env` to match).
+Port 8080 in use: `PULSEAI_UI_PORT=18080` (the images must be built with it, so
+not together with `BUILD=0` the first time).
 
 ## What to look at (2 minutes)
 

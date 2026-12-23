@@ -14,7 +14,6 @@
 # PULSEAI_UI_PORT, PULSEAI_NAME, COMPOSE_EXTRA="-f other.yml", PYTHON (interpreter that has Playwright),
 # PULSEAI_CHROMIUM (path to Chrome/Chromium; otherwise Playwright's own browser is installed once),
 # PULSEAI_VENV (NO_DOCKER: reuse a virtualenv that already has backend/requirements.txt), VIDEO_DIR= (empty: no screen recording).
-# The Docker path was updated for the sign-in flow but has not been run (no Docker where it was written).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 RUNS="${RUNS:-1}"
@@ -42,14 +41,8 @@ if [ "${NO_DOCKER:-0}" = 1 ]; then
   DASH="$UI_URL"; BACK="$API_URL"; CRED="$CREDENTIALS"
 else
   D=".demo"; mkdir -p "$D"; chmod 700 "$D"
-  PYU="${PYTHON:-python3}"
-  secret() { [ -s "$D/$1" ] || (umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > "$D/$1"); cat "$D/$1"; }
-  if [ ! -s "$D/users.json" ]; then
-    pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')"
-    printf '%s\n' "$pw" | "$PYU" scripts/pulseai_users.py --file "$D/users.json" add demo --role operator --password-stdin >/dev/null \
-      || { echo "scripts/pulseai_users.py needs the backend dependencies (pip install -r backend/requirements.txt), or use NO_DOCKER=1" >&2; exit 1; }
-    (umask 077; printf 'username=demo\npassword=%s\n' "$pw" > "$D/credentials.txt")
-  fi
+  export PULSEAI_SECRETS_DIR="$PWD/$D/secrets" PULSEAI_ENV_FILE="$PWD/$D/.env" COMPOSE_ENV_FILES="$PWD/$D/.env"
+  deploy/scripts/init-secrets.sh -d "$PULSEAI_SECRETS_DIR" -e "$PULSEAI_ENV_FILE" >/dev/null
   cat > "$D/compose.demo.yml" <<'YML'
 # Demo only: the privacy notice needs a named responsible party and grievance contact or production
 # mode refuses consent (HTTP 503). These placeholders are NOT a real deployer.
@@ -59,14 +52,18 @@ services:
       PULSEAI_FIDUCIARY_NAME: "Local demo (no real deployer)"
       PULSEAI_GRIEVANCE_CONTACT: "none (local demo)"
 YML
-  PULSEAI_TOKEN_SECRET="$(secret token_secret)"; PULSEAI_ID_KEY="$(secret id_key)"; PULSEAI_AUDIT_RECEIPT_KEY="$(secret receipt_key)"
-  export PULSEAI_TOKEN_SECRET PULSEAI_ID_KEY PULSEAI_AUDIT_RECEIPT_KEY
-  export PULSEAI_USERS_FILE_HOST="$PWD/$D/users.json" CORS_ALLOW_ORIGINS="http://localhost:$UI" VITE_BACKEND_URL="http://localhost:$UI"
+  export CORS_ALLOW_ORIGINS="http://localhost:$UI" VITE_BACKEND_URL="http://localhost:$UI"
   read -r -a EXTRA <<< "${COMPOSE_EXTRA:-}"
   COMPOSE=(docker compose -f docker-compose.prod.yml -f "$D/compose.demo.yml" ${EXTRA[@]:+"${EXTRA[@]}"})
-  if [ "${BUILD:-1}" = 1 ]; then "${COMPOSE[@]}" up --build -d --wait; else "${COMPOSE[@]}" up --no-build -d --wait; fi
+  if [ "${BUILD:-1}" = 1 ]; then deploy/scripts/stage-release.sh; "${COMPOSE[@]}" build; fi
+  if [ ! -s "$D/credentials.txt" ]; then
+    pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')"
+    printf '%s\n' "$pw" | deploy/scripts/users.sh add demo --role operator --password-stdin
+    (umask 077; printf 'username=demo\npassword=%s\n' "$pw" > "$D/credentials.txt")
+  fi
   cleanup() { if [ "${KEEP:-0}" = 1 ]; then echo "Dashboard: http://localhost:$UI  (credentials: $D/credentials.txt)"; else "${COMPOSE[@]}" down; fi; }
   trap cleanup EXIT
+  "${COMPOSE[@]}" up --no-build -d --wait
   DASH="http://localhost:$UI"; BACK="$DASH"; CRED="$D/credentials.txt"   # nginx proxies /api and /ws on the UI port
 fi
 

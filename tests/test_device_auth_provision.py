@@ -49,6 +49,20 @@ def test_files_are_0600_and_no_temp_files_are_left(paths):
     assert not [p for p in paths["keys"].parent.iterdir() if p.name.startswith(".prov-")]
 
 
+@posix_only
+def test_group_read_survives_an_update(paths):
+    """The containers read both files through a group (0640); provisioning must not lock them out."""
+    provision(paths)
+    gid = 10001 if os.geteuid() == 0 else os.getegid()
+    for name in ("keys", "passwd"):
+        os.chown(paths[name], -1, gid)
+        os.chmod(paths[name], 0o640)
+    provision(paths, "device-02", "--force")
+    for name in ("keys", "passwd"):
+        st = paths[name].stat()
+        assert (st.st_mode & 0o777, st.st_gid) == (0o640, gid), name
+
+
 def test_key_is_random_per_device_and_unique(paths):
     provision(paths, "device-01")
     provision(paths, "device-02", "--force")

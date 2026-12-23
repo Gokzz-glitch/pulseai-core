@@ -408,10 +408,11 @@ whoever adds one must add its row here.
 
 | Item | Where | Current | Status (from the checks in this review) |
 |---|---|---|---|
-| CPython | `backend/Dockerfile` (`python:3.10-slim-bookworm`), `ci.yml` (3.10), `docker-ci.yml` (3.10.11) | 3.10 | **End of life 2026-10-01** (endoflife.date, fetched 2026-12-21). Open risk R-1 below. |
-| Node.js | `frontend/Dockerfile` (`node:20-alpine` build stage) | 20 | **End of life 2026-04-30** (endoflife.date, fetched 2026-12-21). Build stage only; the shipped image is nginx with static files. Node 22 (EOL 2027-04-30) is installed in this review environment and built the dashboard. |
-| nginx | frontend Dockerfiles (`nginx:1.27-alpine`) | 1.27 | Mutable tag, not digest-pinned. Alpine and nginx package advisories were not checked (no registry scan available here): UNVERIFIED. |
-| Debian | `python:3.10-slim-bookworm` | bookworm | Mutable tag, not digest-pinned; `apt-get install curl tini` is unpinned. Image scan not run (no Docker daemon here): UNVERIFIED. |
+| CPython | `backend/Dockerfile` (`python:3.10.19-slim-bookworm`), `ci.yml` (3.10) | 3.10 | **End of life 2026-10-01** (endoflife.date, fetched 2026-12-21). Open risk R-1 below. |
+| Node.js | `frontend/Dockerfile` (`node:22-alpine3.22` build stage) | 22 | End of life 2027-04-30 (endoflife.date, fetched 2026-12-21). Build stage only; the shipped image is nginx with static files. |
+| nginx | `frontend/Dockerfile` (`nginxinc/nginx-unprivileged:1.28-alpine`) | 1.28.2 on Alpine 3.23.3 in the image built 2026-12-22 | Mutable tag, not digest-pinned. Alpine and nginx package advisories were not checked (no registry scan available here): UNVERIFIED. |
+| Debian | `python:3.10.19-slim-bookworm` | 12.13 in the image built 2026-12-22 | Mutable tag, not digest-pinned; `apt-get install tini` is unpinned. Image scan not run: UNVERIFIED. |
+| Eclipse Mosquitto | `docker-compose.prod.yml` (`eclipse-mosquitto:2.0.22`, profile `with-broker`) | 2.0.22 | Mutable tag, not digest-pinned (pulled 2026-12-22 as `sha256:81a6193ae693942a3231cd3ac52875b02b7e3a19da671b2fb4b55cc874c5b279`). Image scan not run: UNVERIFIED. |
 | GitHub Actions | `ci.yml`, `docker-ci.yml` | `actions/checkout@v4`, `actions/setup-python@v5`, `anchore/sbom-action@v0` | Referenced by mutable tag, not commit SHA. A compromised tag would run in CI. Pinning belongs to the CI owner; dependabot.yml now proposes updates for them. |
 | uv (lock generation only) | `scripts/deps/compile_locks.sh` | 0.11.32 used on 2026-12-21 | Developer tool, not shipped. |
 

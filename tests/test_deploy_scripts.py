@@ -2,7 +2,8 @@
 
 PULSEAI_VOLUME_ROOT points the scripts at <root>/<volume>/_data, so no Docker is needed.
 A stub `docker` on PATH stands in for the CLI where the scripts call it (stop/start of the
-backend, `docker ps`, `docker volume inspect`). The real Docker CLI paths were not run.
+backend, `docker ps`, `docker volume create/inspect`). scripts/compose_smoke.sh runs the same
+scripts against real volumes.
 """
 from __future__ import annotations
 
@@ -196,7 +197,10 @@ echo "$@" >> "$STUB_LOG"
 case "$1 $2" in
   "compose -f") exit 0 ;;
   "ps --quiet") [ "${STUB_RUNNING:-0}" = "1" ] && echo abc123; exit 0 ;;
-  "volume inspect") for last; do :; done; echo "$STUB_ROOT/$last/_data"; exit 0 ;;
+  "volume create") mkdir -p "$STUB_ROOT/$3/_data"; echo "$3"; exit 0 ;;
+  # like the real CLI: a missing volume is an error, and an empty line still goes to stdout
+  "volume inspect") for last; do :; done; [ -d "$STUB_ROOT/$last/_data" ] || { echo; echo "no such volume" >&2; exit 1; }
+    echo "$STUB_ROOT/$last/_data"; exit 0 ;;
 esac
 exit 0
 """
@@ -242,3 +246,17 @@ def test_restore_refuses_while_the_backend_container_is_running(vols, tmp_path, 
     r = run(RESTORE, str(backup), env=env)
     assert r.returncode == 0, r.stderr
     assert snapshot(tmp_path / "docker-vols") == snapshot(vols)
+
+
+def test_restore_onto_a_host_without_the_volumes(vols, tmp_path, docker_stub):
+    """Disaster recovery: nothing exists yet. The data must land in the new volumes, not in a stray
+    directory under the current one (`docker volume inspect` prints an empty line for a missing volume)."""
+    backup = make_backup(vols, tmp_path)
+    env, _ = docker_stub
+    env.update({"STUB_ROOT": str(tmp_path / "docker-vols")})
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    r = subprocess.run(["bash", str(RESTORE), str(backup)], capture_output=True, text=True, cwd=cwd, env={**os.environ, **env})
+    assert r.returncode == 0, r.stderr
+    assert snapshot(tmp_path / "docker-vols") == snapshot(vols)
+    assert list(cwd.iterdir()) == []

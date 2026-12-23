@@ -80,7 +80,9 @@ python scripts/pulseai_users.py --file users.json add alice --role operator   # 
 python scripts/pulseai_users.py --file users.json list
 python scripts/pulseai_users.py --file users.json remove alice
 ```
-Passwords need >= 12 characters and must differ from the username. The file is written 0600 via atomic rename.
+Passwords need >= 12 characters and must differ from the username. The file is written 0600 via atomic rename; a file that is already 0640 keeps that mode and its group.
+With the Docker stack use `deploy/scripts/users.sh add|list|remove` instead: it runs the same tool in the backend image on
+`deploy/secrets/api/users.json`, and a removal takes effect on the next request without a restart.
 
 ## What this does NOT do (honest limits)
 

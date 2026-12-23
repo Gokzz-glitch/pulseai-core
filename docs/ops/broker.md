@@ -17,16 +17,24 @@ Config files and a runnable check: `deploy/mosquitto/`.
 | `PULSEAI_MQTT_TLS=1`, `PULSEAI_MQTT_USERNAME`, `PULSEAI_MQTT_PASSWORD`, `PULSEAI_MQTT_CA_FILE` | existing | Backend's own broker login (`pulseai-backend`) and the CA from `gen_certs.sh`. |
 Production with no usable key file: the key store reports `key_store_unavailable` and every frame is refused (fail closed). `DeviceAuthenticator.startup_problems()` lists what is wrong.
 
+## With the Docker stack
+`deploy/scripts/init-secrets.sh -n <broker name>` prepares the CA, the server certificate, the backend's broker user and the `PULSEAI_MQTT_*` lines (`docs/ops/deployment.md`). In the commands below, on the host:
+
+    KEYS=deploy/secrets/api/device_keys.json  PASSWD=deploy/secrets/broker/passwd
+    docker kill --signal=HUP pulseai-broker          # "signal the broker"; needed after every change to PASSWD
+
+The certificate must carry the name `broker` as well as the public name: the backend connects to the service name and checks it. `init-secrets.sh` adds both.
+
 ## Add a device
-    python scripts/provision_device.py --keys-file $PULSEAI_DEVICE_KEYS_FILE --passwd-file <broker passwd> --device-id device-07 --secrets-h hardware/secrets.h --mqtt-host <broker>
-Flash `secrets.h` into that one board only (it is gitignored; never copy it between boards). The script writes the key file atomically with mode 0600, adds the broker password hash, and prints the ACL stanza (already covered by `pattern write pulseai/%u/ecg`). Signal the broker (SIGHUP or restart). The backend picks the key up on its next mtime check.
+    python scripts/provision_device.py --keys-file $KEYS --passwd-file $PASSWD --device-id device-07 --secrets-h hardware/secrets.h --mqtt-host <broker>
+Flash `secrets.h` into that one board only (it is gitignored; never copy it between boards). The script writes the key file atomically with mode 0600 (it keeps 0640 and the group of a file that already has them, so the containers can still read it), adds the broker password hash, and prints the ACL stanza (already covered by `pattern write pulseai/%u/ecg`). Signal the broker (SIGHUP or restart). The backend picks the key up on its next mtime check.
 
 ## Rotate a key
 `--device-id device-07 --rotate` replaces the key and the MQTT password; reflash the board. Frames signed with the old key are refused as `bad_mac` from the moment the backend reloads.
 
 ## Revoke (lost or suspect device)
-    python scripts/provision_device.py --keys-file $PULSEAI_DEVICE_KEYS_FILE --passwd-file <broker passwd> --revoke device-07
-Sets `enabled:false` (rejections become `disabled_device`, even with a valid MAC) and removes the broker user. Signal the broker. Revocation is only as fast as the reload: up to `PULSEAI_DEVICE_KEYS_RELOAD_S` for the backend, plus the broker reload. `--list` shows devices without keys.
+    python scripts/provision_device.py --keys-file $KEYS --passwd-file $PASSWD --revoke device-07
+Sets `enabled:false` (rejections become `disabled_device`, even with a valid MAC) and removes the broker user. Signal the broker. Revocation is only as fast as the reload: up to `PULSEAI_DEVICE_KEYS_RELOAD_S` for the backend, plus the broker reload. In the Docker stack both took effect without a restart, and the broker refused the device's next sign-in (`scripts/compose_smoke.sh`); whether a session that is already open is cut at the reload was not checked, but the backend refuses its frames either way. `--list` shows devices without keys.
 
 ## Watch these
 `backend.device_auth.rejected_counts()` returns a plain dict `{reason: count}`; the per-reason strings are `malformed_frame, mac_missing, mac_malformed, bad_mac, unknown_device, disabled_device, topic_mismatch, topic_missing, rate_limited, replayed_boot, key_store_unavailable`. A burst of `bad_mac` for one device suggests a wrong key after reflashing, or an attacker; `unknown_device` suggests a probe or a forgotten provisioning step; `rate_limited` suggests firmware looping. Rejection logs are throttled and never contain keys or MACs. Wiring the dict to the metrics endpoint is the observability agent's task (UNVERIFIED until integrated).
@@ -35,4 +43,4 @@ Sets `enabled:false` (rejections become `disabled_device`, even with a valid MAC
 The key file and `passwd` are secrets: back them up encrypted, keep `ca.key` offline, never commit them (`deploy/mosquitto/.gitignore` covers the broker side; add `hardware/secrets.h` to the repo `.gitignore`). Losing the key file means every device must be reprovisioned.
 
 ## Not covered
-No hardware was available: firmware HMAC and TLS on the ESP32 are UNVERIFIED. No container image, load or flood test was run. No automated key rotation or expiry.
+No hardware was available: firmware HMAC and TLS on the ESP32 are UNVERIFIED; the Docker run used a simulated device. No load or flood test was run. No automated key rotation or expiry.

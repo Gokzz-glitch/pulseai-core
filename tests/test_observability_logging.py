@@ -2,6 +2,7 @@
 import io
 import json
 import logging
+import re
 import time
 
 import pytest
@@ -58,7 +59,10 @@ def test_secret_never_reaches_the_log_stream(text, secret):
             raise ValueError(text)
         except ValueError:
             log.exception("failed")
-    assert secret not in stream.getvalue()
+    # A clock reading such as 39.717 contains "71". Take out each line's own timestamp, and nothing else.
+    logged, lines = re.subn(r'^\{"ts":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00"', "{", stream.getvalue(), flags=re.M)
+    assert lines == 4
+    assert secret not in logged
 
 
 def test_structured_extras_are_redacted_by_key_and_by_value():

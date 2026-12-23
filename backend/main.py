@@ -9,7 +9,13 @@ import secrets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header, Depends, Request  # type: ignore
 from pydantic import BaseModel  # type: ignore
 from signal_processing import FS  # type: ignore
-import rhythm  # type: ignore
+
+# A blank line in an env file ("PULSEAI_RHYTHM_PARAMS=", as in .env.example) means "not set". rhythm.py and replay.py
+# read these two paths at import and would take "" as the current directory; rhythm.py is frozen, so drop them here.
+for _blank in ("PULSEAI_RHYTHM_PARAMS", "PULSEAI_REPLAY_PACK"):
+    if _blank in os.environ and not os.environ[_blank].strip():
+        del os.environ[_blank]
+import rhythm  # type: ignore  # noqa: E402
 import input_guard  # type: ignore  # A07: never-raise entry point to the frozen screen
 import replay  # type: ignore
 import eligibility  # type: ignore  # --- A09 ---
