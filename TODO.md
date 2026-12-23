@@ -68,7 +68,7 @@
 ## 🟢 SUBMISSION: Packaging & Docs
 - [ ] **GitHub Final Sync**: Perform a clean `git push` of the finalized, error-free code.
 - [ ] **Evidence Pack**: Capture high-res screenshots of all 4 simulation phases for the hackathon report.
-- [ ] **Docker Audit**: Ensure `docker-compose.yml` is synced with the latest Python 3.10.11 requirement.
+- [x] **Docker Audit**: The images, CI and `.python-version` are on Python 3.12 (2026-12-23).
 
 ---
 ## ✅ Recently Completed

@@ -13,7 +13,7 @@ steps:
     volumes: [{name: node, path: /node}]
 
   - id: checks
-    name: python:3.10.19-slim-bookworm@sha256:23f63358922e79a794f71be8f3723c84e5ccca9638af3f74456dc73d6184499e
+    name: python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
     waitFor: [node]
     entrypoint: bash
     args: [scripts/cloudbuild_checks.sh]

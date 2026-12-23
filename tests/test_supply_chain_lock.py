@@ -1,4 +1,4 @@
-"""Supply chain: the hash-pinned lock files are complete, consistent with the requirement files and python 3.10."""
+"""Supply chain: the hash-pinned lock files are complete, consistent with the requirement files and python 3.12."""
 import re
 from pathlib import Path
 
@@ -44,7 +44,7 @@ def test_every_locked_package_has_sha256_hashes():
         pkgs, header = _parse(path)
         assert len(pkgs) >= 20, f"{label}: suspiciously small lock ({len(pkgs)} packages)"
         assert "--generate-hashes" in header, f"{label}: lock was not generated with hashes"
-        assert "--python-version 3.10" in header, f"{label}: lock is not resolved for python 3.10"
+        assert "--python-version 3.12" in header, f"{label}: lock is not resolved for python 3.12"
         missing = [n for n, p in pkgs.items() if not p["hashes"]]
         assert not missing, f"{label}: packages without a sha256 hash: {missing}"
 
