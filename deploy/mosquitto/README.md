@@ -37,6 +37,11 @@ broker user; `--list` never prints keys. Without Docker, `gen_certs.sh -o DIR -n
 Expected log lines: Mosquitto 2.0.22 warns that `passwd` and `acl.conf` are not owned by its user and says future versions
 will refuse that (it still loads them), and the container's port check causes one TLS "unexpected eof" error every 30 s.
 
+If every device and the backend are refused with "unknown ca" in the broker's log, the certificates may come from a
+`gen_certs.sh` older than 23 December 2026 run with OpenSSL 1.1.1 (Ubuntu 20.04, Debian 11): that CA was invalid. Move
+`deploy/secrets/ca` and `deploy/secrets/broker/server.crt` away, run `init-secrets.sh` again, restart the backend and the
+broker, and give the devices the new `ca.crt`.
+
 ## Mutual TLS (optional, NOT exercised here)
 `gen_certs.sh -d device-01` also writes device certificates. The shipped config sets `require_certificate false`:
 devices authenticate by username/password only and the certificates are unused. Turning on `require_certificate true`

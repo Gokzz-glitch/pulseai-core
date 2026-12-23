@@ -33,12 +33,24 @@ command -v openssl >/dev/null || { echo "error: openssl not found" >&2; exit 1; 
 mkdir -p "$OUT"; chmod 700 "$OUT"; cd "$OUT"
 CA_BITS="${CA_KEY_BITS:-3072}"; LEAF_BITS="${LEAF_KEY_BITS:-2048}"
 
+# Our own configuration, never the host's: OpenSSL 1.1.1 adds the CA extensions of /etc/ssl/openssl.cnf
+# to the ones given on the command line, and a CA with basicConstraints twice is refused by every client.
+OPENSSL_CONF="$(mktemp)"; export OPENSSL_CONF
+trap 'rm -f "$OPENSSL_CONF"' EXIT
+cat > "$OPENSSL_CONF" <<'CNF'
+[req]
+distinguished_name = subject
+[subject]
+[ca]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+CNF
+
 if [[ ! -f ca.key || ! -f ca.crt ]]; then
   openssl genrsa -out ca.key "$CA_BITS" 2>/dev/null
   openssl req -x509 -new -key ca.key -sha256 -days 3650 -subj "/O=PULSEAI/CN=PULSEAI MQTT CA" \
-    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
-    -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    -addext "subjectKeyIdentifier=hash" -out ca.crt
+    -extensions ca -out ca.crt
   echo "created CA (ca.key: move it offline once you have issued the certificates you need)"
 else
   echo "reusing existing CA"
@@ -53,6 +65,11 @@ issue() {  # issue <basename> <subject CN> <extfile contents>
   openssl x509 -req -in "$base.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -sha256 -days 397 \
     -extfile "$base.ext" -out "$base.crt" 2>/dev/null
   rm -f "$base.csr" "$base.ext"
+  if ! openssl verify -CAfile ca.crt "$base.crt" >/dev/null; then
+    rm -f "$base.crt" "$base.key"
+    echo "error: clients will refuse $base.crt. If ca.crt in $OUT is from an earlier run, move ca.crt and ca.key away and run again" >&2
+    exit 1
+  fi
   chmod 600 "$base.key"; chmod 644 "$base.crt"
   echo "issued $base.crt (CN=$cn)"
 }

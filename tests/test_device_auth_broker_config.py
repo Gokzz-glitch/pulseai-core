@@ -1,5 +1,6 @@
 """Static checks of deploy/mosquitto (always run) plus a live-broker run when mosquitto/openssl/paho exist."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,42 @@ def test_gen_certs_script_parses_and_secrets_are_gitignored():
     ignored = (MQ / ".gitignore").read_text().split()
     for pattern in ("certs/", "passwd", "*.key"):
         assert pattern in ignored
+
+
+needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl command not available")
+
+
+def _gen_certs(out, **env):
+    return subprocess.run(["bash", str(MQ / "gen_certs.sh"), "-o", str(out), "-n", "broker.test", "-n", "broker"],
+                          env={**os.environ, "CA_KEY_BITS": "2048", **env}, capture_output=True, text=True, timeout=60)
+
+
+@needs_openssl
+def test_certificates_do_not_take_extensions_from_the_hosts_openssl_configuration(tmp_path):
+    """OpenSSL 1.1.1 (Ubuntu 20.04, Debian 11) added the host's CA extensions to ours. The CA then had
+    basicConstraints twice, the script reported success, and every TLS client refused the broker."""
+    conf = tmp_path / "host.cnf"
+    conf.write_text("[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\n[dn]\n"
+                    "[v3_ca]\nbasicConstraints=critical,CA:true\nnsComment=from-the-host\n")
+    r = _gen_certs(tmp_path / "certs", OPENSSL_CONF=str(conf))
+    assert r.returncode == 0, r.stderr
+    text = subprocess.run(["openssl", "x509", "-in", str(tmp_path / "certs/ca.crt"), "-noout", "-text"],
+                          capture_output=True, text=True, check=True).stdout
+    assert "from-the-host" not in text
+    assert text.count("X509v3 Basic Constraints: critical") == 1 and "CA:TRUE, pathlen:0" in text
+    assert "Certificate Sign, CRL Sign" in text and "Subject Key Identifier" in text
+
+
+@needs_openssl
+def test_gen_certs_fails_when_clients_would_refuse_the_result(tmp_path):
+    out = tmp_path / "certs"
+    out.mkdir()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(out / "ca.key"),
+                    "-out", str(out / "ca.crt"), "-subj", "/CN=not a CA", "-addext", "keyUsage=critical,digitalSignature"],
+                   check=True, capture_output=True, timeout=60)
+    r = _gen_certs(out)
+    assert r.returncode != 0
+    assert "clients will refuse server.crt" in r.stderr
 
 
 def _have_live_prereqs():
