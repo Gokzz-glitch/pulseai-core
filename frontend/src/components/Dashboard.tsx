@@ -8,6 +8,7 @@ import type { Subject } from '../lib/subject';
 import ConnectionStatus from './ConnectionStatus';
 import EcgChartBase from './EcgChart';
 import FhirPanel from './FhirPanel';
+import Guard from './Guard';
 import ReplayPanel from './ReplayPanel';
 import ResultPanel from './ResultPanel';
 import SourceControl from './SourceControl';
@@ -79,9 +80,11 @@ export default function Dashboard({ client, session, role, subject, motion, endE
 
             <div className="dt-overlay">
               {motion && (
-                <Suspense fallback={null}>
-                  <HeartPulse bpm={data.prediction?.heart_rate_bpm || 72} review={review} />
-                </Suspense>
+                <Guard fallback={null}>
+                  <Suspense fallback={null}>
+                    <HeartPulse bpm={data.prediction?.heart_rate_bpm || 72} review={review} />
+                  </Suspense>
+                </Guard>
               )}
               <div className="dt-info">
                 <p className="dt-label">Heart rate (latest strip)</p>

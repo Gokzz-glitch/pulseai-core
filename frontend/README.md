@@ -7,7 +7,7 @@ React 19 + TypeScript + Vite. Research prototype for a single-lead AF spot-check
 
 ```
 npm ci
-npm run dev        # needs a backend; VITE_BACKEND_URL (default http://localhost:8000), see .env.example
+npm run dev        # needs a backend; VITE_BACKEND_URL (default http://localhost:8000 here; a build uses the address it is served from)
 npm run lint && npm run build && npm test
 ```
 
@@ -38,7 +38,10 @@ patient/eligibility refusals, `not_analysed` live messages, stale/disconnect/bac
 loss, axe-core rules that need no layout, a static scan of the source for banned claim and clearance wording, and the
 WCAG contrast ratios computed from the CSS tokens (`src/styles/contrast.test.ts`, text 4.5:1, focus ring 3:1).
 
-Not verified (needs a person and a real browser): rendering and layout, keyboard-only walk-through, screen-reader
+Checked in Chromium, Firefox and WebKit by `scripts/compose_smoke.sh`: sign-in, consent, person details, the recorded
+strips with the category expected for each, no script error, and nothing that violates the content policy.
+
+Not verified (needs a person): how it looks and its layout, keyboard-only walk-through, screen-reader
 output (NVDA, VoiceOver), contrast over the decorative 3D background, 200 % zoom and reflow, touch target size, and
 that the backend answers exactly as CONTRACTS C1/C3 describe. The accessibility work is aimed at WCAG 2.2 AA; no
 audit has been done and no conformance is claimed.

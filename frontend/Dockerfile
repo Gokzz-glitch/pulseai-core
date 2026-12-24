@@ -17,10 +17,9 @@ RUN npm ci --no-audit --no-fund --ignore-scripts
 COPY . .
 
 # Vite bakes VITE_* into the bundle: every browser that loads the dashboard can read it, so
-# NOTHING secret may ever be passed here. Only the API origin is a build argument. With the
-# bundled nginx proxy the API is on the dashboard's own origin, so this is the public URL of
-# the dashboard (e.g. https://pulseai.example.org), not a separate API port.
-ARG VITE_BACKEND_URL=http://localhost:8080
+# NOTHING secret may ever be passed here. Leave the API address empty: the nginx below serves the
+# API on the dashboard's own address, and the page then works under any name, http or https.
+ARG VITE_BACKEND_URL=
 ENV VITE_BACKEND_URL=$VITE_BACKEND_URL
 RUN npm run build
 
