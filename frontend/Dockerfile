@@ -26,7 +26,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------------------
 # The official image, not nginxinc/nginx-unprivileged: on 2026-12-23 that one still shipped nginx 1.30.6 of
 # October, three security releases behind. The official image had 1.30.9 on the day it came out.
-FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime
+FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
