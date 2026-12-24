@@ -10,7 +10,7 @@ uvicorn==0.54.0
 pydantic==2.14.4
 # uvicorn serves the /ws WebSocket through the `websockets` package. fastapi no longer pulls
 # uvicorn[standard], so it is pinned explicitly (without it WebSocket upgrades are refused).
-websockets==16.1.1
+websockets==17.4
 
 # --- Signal path. FROZEN: do not change without re-running the rhythm and replay tests AND the
 # reference reproduction (the published AF and QRS numbers belong to these exact versions). ---
