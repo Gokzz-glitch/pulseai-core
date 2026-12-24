@@ -199,8 +199,8 @@ class Stack:
     def device(self, dev="smoke-01", topic=None, fault="", batches=0) -> dict:
         # key and broker password come from the firmware header, like on a real board
         header = (self.work / f"{dev}.h").read_text()
-        password = re.search(r'PULSEAI_MQTT_PASS "([^"]+)"', header).group(1)
-        key = "".join(re.findall(r"0x([0-9a-fA-F]{2})", header.split("PULSEAI_DEVICE_KEY", 1)[1].split("};", 1)[0]))
+        password = re.search(r'PULSEAI_MQTT_PASSWORD "([^"]+)"', header).group(1)
+        key = re.search(r'PULSEAI_DEVICE_KEY_HEX "([0-9a-f]{64})"', header).group(1)
         r = sh("docker", "run", "--rm", "-i", "--network", f"{self.name}_devices", "--cap-drop", "ALL", "--read-only",
                "--tmpfs", "/tmp", "-v", f"{self.work}/secrets/ca/ca.crt:/ca.crt:ro",
                "-e", "MQTT_PASS", "-e", "KEY", "-e", "PYTHONPATH=/app", "pulseai-backend:local",

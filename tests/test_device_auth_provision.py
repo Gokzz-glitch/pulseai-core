@@ -74,17 +74,15 @@ def test_firmware_header_carries_the_same_key_and_the_mqtt_identity(paths):
     provision(paths)
     key = da.parse_key_file_text(paths["keys"].read_text())["device-01"].key
     h = paths["h"].read_text()
-    body = re.search(r"PULSEAI_DEVICE_KEY\[32\] = \{(.*?)\};", h, re.S).group(1)
-    assert bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", body)) == key
+    assert bytes.fromhex(re.search(r'#define PULSEAI_DEVICE_KEY_HEX "([0-9a-f]{64})"', h).group(1)) == key
     assert '#define PULSEAI_DEVICE_ID "device-01"' in h
     assert '#define PULSEAI_MQTT_USER "device-01"' in h
-    assert '#define PULSEAI_MQTT_TOPIC "pulseai/device-01/ecg"' in h
     assert "Never commit" in h
 
 
 def test_mqtt_password_matches_the_passwd_line_and_is_not_stored_in_clear(paths):
     provision(paths)
-    pw = re.search(r'PULSEAI_MQTT_PASS "([^"]+)"', paths["h"].read_text()).group(1)
+    pw = re.search(r'PULSEAI_MQTT_PASSWORD "([^"]+)"', paths["h"].read_text()).group(1)
     assert len(pw) >= 24
     line = paths["passwd"].read_text().strip()
     user, hashed = line.split(":", 1)

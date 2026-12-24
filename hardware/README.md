@@ -1,7 +1,15 @@
 # Firmware: AD8232 + ESP32 -> MQTT (frame v2)
 
-**Status: the sketch has NOT been compiled and NOT been run on hardware.** It was written without an
-Arduino toolchain or a board. Everything below that says "expect" is an expectation to check, not a result.
+**Status on 24 December 2026: compiled, not run on hardware.** No board was available.
+
+| Checked | How |
+|---|---|
+| It compiles without a warning, with the versions in [`toolchain.json`](toolchain.json) | `python scripts/firmware_build.py` |
+| The MAC code gives the documented result on the ESP32's own processor type | the same script, in Espressif's emulator |
+| Numbering, time stamps, ring buffer, outages, restarts, leads-off, refusing to run without a key; the backend accepts what is sent | `tests/test_firmware_sketch.py`: the unchanged sketch on a PC with a simulated clock, Wi-Fi and broker, into the real backend code |
+
+**Not checked:** Wi-Fi, TLS to a real broker, the ADC, real timer accuracy, two processor cores, memory over time, power.
+Everything below that says "expect" is an expectation to check, not a result.
 
 Protocol: [`docs/protocol/frame-v2.md`](../docs/protocol/frame-v2.md). Gap: GAP-04 (sample timing).
 
@@ -20,44 +28,44 @@ USB charger or bench supply (GAP-01). This is a spot-check research screen, not 
 - If publishing falls behind (WiFi down, TLS slow), batches are dropped, **not** queued forever and **not**
   renumbered. The gap in `seq` is how the backend learns about the loss. The sketch never reports its own
   drops. There is a 64-batch (6.4 s) ring buffer between sampling and publishing.
+- After an outage it sends the stored batches at 16 a second (live data is 10). The backend refuses a device above 20 a
+  second after a burst of 40. Batches that were already handed to a dead Wi-Fi link are lost and show as a gap.
+- Gives up on a connection after 5 s and on a TLS handshake after 10 s (library defaults: 30 s and 120 s).
 - Sampling starts only after the first MQTT connection, so the first batch is `seq` 0.
 - Fails closed: with no valid key, an invalid device id, or the `YOUR_` broker placeholder it neither
   samples nor publishes.
 - Legacy unsequenced outputs (USB serial lines, Bluetooth serial) are **off**. Bench debugging only:
-  compile with `-DPULSEAI_LEGACY_OUTPUTS=1`. Data from them has no timing evidence.
+  compile with `-DPULSEAI_LEGACY_OUTPUTS=1` and `--fqbn esp32:esp32:esp32:PartitionScheme=huge_app` (with Bluetooth it
+  does not fit the default layout). Data from them has no timing evidence, and Bluetooth sends the ECG without a login.
 
 ## Configure
 ```bash
-cd hardware
-cp secrets.h.example secrets.h          # secrets.h is gitignored (hardware/.gitignore)
-python -c "import secrets; print(secrets.token_hex(32))"   # paste into PULSEAI_DEVICE_KEY_HEX
+python scripts/provision_device.py --keys-file <backend key file> --passwd-file <broker passwd> --device-id device-01 \
+    --secrets-h hardware/secrets.h --mqtt-host broker.example.org --ca-file deploy/secrets/ca/ca.crt
 ```
-Edit `secrets.h`: WiFi, your own TLS broker (port 8883) with username/password, `PULSEAI_DEVICE_ID`
-(`[A-Za-z0-9_-]{1,32}`, must equal the topic segment), the broker's CA certificate and the key.
-Register the same key for the same device id in the backend's device key store (`backend/device_auth.py`;
-follow that module's own documentation for the provisioning step, it is owned by a different work item
-and is not described here). Never commit `secrets.h`. Treat a key that has been pasted into chat, a ticket
-or a screenshot as compromised and generate a new one.
+This makes the device key and the broker login, registers both, and writes `hardware/secrets.h` (gitignored). Only the Wi-Fi
+name and password are left to fill in. With the Docker stack, use the paths in `docs/ops/broker.md`.
 
-## Compile (exact steps; UNVERIFIED)
+By hand: copy `secrets.h.example` to `secrets.h`. The broker login name must be the device id (the broker only lets a
+device write to its own topic), and the same key must be in the backend's key file. Never commit `secrets.h`. Treat a key
+that has been pasted into chat, a ticket or a screenshot as compromised and make a new one.
+
+## Compile and flash
 arduino-cli needs the sketch folder name to equal the `.ino` name, so compile from a staging folder:
 ```bash
-arduino-cli core update-index
 arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
 arduino-cli core update-index
-arduino-cli core install esp32:esp32
-arduino-cli lib install "PubSubClient"
+arduino-cli core install esp32:esp32@3.3.13        # without the version you get 4.x, which does not build this sketch
+arduino-cli lib install PubSubClient@2.8.0
 
 rm -rf /tmp/AD8232_ESP32_MQTT && mkdir -p /tmp/AD8232_ESP32_MQTT
 cp hardware/AD8232_ESP32_MQTT.ino hardware/secrets.h /tmp/AD8232_ESP32_MQTT/
-arduino-cli compile --fqbn esp32:esp32:esp32 --warnings more /tmp/AD8232_ESP32_MQTT
+arduino-cli compile --fqbn esp32:esp32:esp32 --warnings all /tmp/AD8232_ESP32_MQTT
 arduino-cli upload  --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 /tmp/AD8232_ESP32_MQTT   # port is an example
 arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 ```
-Versions are not pinned because none has been tested: record the `esp32:esp32` core and PubSubClient
-versions that actually compile, and put them here. Known things to check first if it fails to compile:
-`esp_random.h` vs `esp_system.h` (the sketch tries both), `analogSetPinAttenuation` on your core version,
-and `setCACert` taking a `const char*` (the macro in `secrets.h` is a plain string literal).
+Uploading was never tried. It fills 77 % of the default program space. To move to other versions, change `toolchain.json`
+and run `scripts/firmware_build.py`. Core 4 needs the sketch's HMAC calls rewritten: it removed `mbedtls_md_hmac_*`.
 Do not flash this to a board that is connected to a person until the bench checklist below is done.
 
 ## Bench checklist (do all of it with NO electrodes on a person, battery power)
@@ -73,8 +81,9 @@ Do not flash this to a board that is connected to a person until the bench check
    the intended behaviour, but find out why.
 4. **Backend accepts it.** With `PULSEAI_MQTT_*` set for your broker, confirm in the backend health output
    that frames are counted, `seq` is contiguous and the strip is marked `timing_verified: true`.
-5. **Loss is detected.** Disconnect WiFi for 2 s, reconnect. The backend must report missing batches and
-   the affected strip must be `POOR_RECORDING` with a timing reason, never an analysed result.
+5. **Loss is detected.** Switch the Wi-Fi access point off for 20 s and on again. The backend must report missing
+   batches and the affected strip must be `POOR_RECORDING` with a timing reason, never an analysed result. The backend's
+   `rate_limited` count must stay 0 while the board catches up.
 6. **Reboot.** Press reset mid-stream. The backend must log a new `boot` and restart its strip.
 7. **Leads off.** Unplug an electrode lead from the module. `lo` must become 1 and the strip must be refused.
 8. **Replay.** Re-publish a captured message with `mosquitto_pub`. The backend must drop it as a replay.
@@ -85,7 +94,11 @@ Do not flash this to a board that is connected to a person until the bench check
     while electrodes are on a person.
 
 ## Not done / not claimed
-- No compile, no flash, no run, no measured jitter, no measured loss rate. All UNVERIFIED.
+- No flash, no run on a board, no measured jitter, no measured loss rate. All UNVERIFIED.
+- The board does not check the dates in the broker's certificate: the core is built without them, and the board has no
+  wall clock. An expired certificate, or an old one whose key leaked, is still accepted if our CA signed it. The name and the
+  CA are checked (library behaviour, not tried on a board).
+- TLS 1.2 only: the core is built without 1.3. Our broker allows both.
 - ADC non-linearity and ESP32 ADC noise are not characterised; the ADC value is sent raw.
 - Secure boot, flash encryption and key storage in eFuse/NVS are not implemented: the HMAC key sits in
   flash in plain form. Anyone with physical access to the board can read it.

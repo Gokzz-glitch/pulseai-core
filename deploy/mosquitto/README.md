@@ -27,7 +27,8 @@ Three points that stop the container if you write your own:
 ## Set up
     deploy/scripts/init-secrets.sh -n broker.example.org     # CA, server certificate, backend user, .env lines
     python scripts/provision_device.py --keys-file deploy/secrets/api/device_keys.json --passwd-file deploy/secrets/broker/passwd \
-        --device-id device-01 --secrets-h hardware/secrets.h --mqtt-host broker.example.org
+        --device-id device-01 --secrets-h hardware/secrets.h --mqtt-host broker.example.org \
+        --ca-file deploy/secrets/ca/ca.crt
     docker compose -f docker-compose.prod.yml --profile with-broker up -d
     docker kill --signal=HUP pulseai-broker                  # after every later change to passwd or acl.conf
 

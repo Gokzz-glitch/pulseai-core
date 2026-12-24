@@ -106,7 +106,7 @@ def main():
         dev_pw = {}
         for dev in ("device-01", "device-02"):
             provision(tmp, "--device-id", dev, "--secrets-h", str(tmp / f"{dev}.h"), "--mqtt-host", "localhost")
-            dev_pw[dev] = re.search(r'PULSEAI_MQTT_PASS "([^"]+)"', (tmp / f"{dev}.h").read_text()).group(1)
+            dev_pw[dev] = re.search(r'PULSEAI_MQTT_PASSWORD "([^"]+)"', (tmp / f"{dev}.h").read_text()).group(1)
         shutil.copy(HERE / "acl.conf", tmp / "config/acl.conf")
         port = free_port()
         conf = (HERE / "mosquitto.conf").read_text()

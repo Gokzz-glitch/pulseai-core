@@ -84,6 +84,8 @@ def test_cloud_build_runs_everything_and_can_publish_nothing():
     assert steps["checks"]["args"] == ["scripts/cloudbuild_checks.sh"]
     assert steps["stack"]["args"] == ["scripts/cloudbuild_smoke.sh"]
     assert steps["scan"]["args"] == ["scripts/scan_images.sh"] and steps["scan"]["waitFor"] == ["stack"]
+    firmware = " ".join(steps["firmware"]["args"])
+    assert "python scripts/firmware_build.py" in firmware and "||" not in firmware, "a failed compile fails the build"
     for s in doc["steps"]:
         assert "secretEnv" not in s and "allowFailure" not in s and "allowExitCodes" not in s
         assert s["name"].startswith("gcr.io/cloud-builders/") or re.search(r"@sha256:[0-9a-f]{64}$", s["name"])
