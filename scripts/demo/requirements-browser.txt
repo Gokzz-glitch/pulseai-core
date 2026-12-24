@@ -1,0 +1,1 @@
+playwright==1.65.3   # the version of the browsers in the image that scripts/compose_smoke.sh uses

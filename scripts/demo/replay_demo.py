@@ -10,8 +10,9 @@ recordings only" button instead), then replays four public PhysioNet/CinC 2017 s
 of answer: possible AF, no sign of AF, not classified because the rate is over 120, poor recording)
 at 4x speed. For each strip it waits until the live pipeline has analysed it and checks that the
 dashboard shows the result recorded in the replay pack, plus a preliminary FHIR report for possible
-AF. Every request that is not to the dashboard or the backend on this machine is blocked and counted.
-Exit code 0 only when every run passes. The password is read from --credentials (a file with
+AF. Every request that is not to the dashboard or the backend is blocked and counted, and a run fails when
+the page breaks its own Content-Security-Policy or a script on it stops with an error. scripts/compose_smoke.sh runs this against the Docker stack,
+also over HTTPS and with --browser firefox and webkit. Exit code 0 only when every run passes. The password is read from --credentials (a file with
 username= and password= lines, as scripts/run_local.sh writes) or PULSEAI_DEMO_USER/PULSEAI_DEMO_PASSWORD;
 it is never printed and never put on a command line.
 """
@@ -62,17 +63,36 @@ def catalogue(backend: str, token: str = "") -> dict:
     return {rec["name"]: rec for rec in _json(req)["records"]}
 
 
+def allowed_urls(*bases: str) -> "re.Pattern[str]":
+    """What the browser may load: the dashboard and the backend, over HTTP(S) and WebSocket, and nothing else."""
+    hosts = set()
+    for base in bases:
+        u = urllib.parse.urlsplit(base)
+        names = {u.hostname or ""} | ({"localhost", "127.0.0.1"} if u.hostname in ("localhost", "127.0.0.1") else set())
+        default = 443 if u.scheme == "https" else 80
+        secure = "s" if u.scheme == "https" else ""
+        port = f":{u.port}" if u.port and u.port != default else f"(:{default})?"
+        hosts |= {rf"(http|ws){secure}://{re.escape(n)}{port}/" for n in names}
+    return re.compile("^(" + "|".join(sorted(hosts)) + ")")
+
+
 def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: bool) -> dict:
     from playwright.sync_api import expect
 
-    ports = "|".join(sorted({str(urllib.parse.urlsplit(u).port or 80) for u in (a.dashboard, a.backend)}))
-    allowed = re.compile(rf"^(https?|wss?)://(localhost|127\.0\.0\.1)(:({ports}))?/")
+    allowed = allowed_urls(a.dashboard, a.backend)
     blocked: list = []
-    launch = {"args": ["--no-sandbox"] if a.no_sandbox else []}
-    if a.chromium:
+    policy: list = []
+    crashes: list = []
+    launch: dict = {}
+    if a.browser == "chromium":
+        launch["args"] = ["--no-sandbox"] * a.no_sandbox + ["--disable-3d-apis"] * a.no_webgl
+    elif a.browser == "firefox":
+        launch["firefox_user_prefs"] = {"webgl.disabled": a.no_webgl}
+    if a.chromium and a.browser == "chromium":
         launch["executable_path"] = a.chromium
-    browser = pw.chromium.launch(**launch)
-    ctx_args = {"viewport": {"width": 1440, "height": 900}, "device_scale_factor": 1}
+    browser = getattr(pw, a.browser).launch(**launch)
+    ctx_args = {"viewport": {"width": 1440, "height": 900}, "device_scale_factor": 1,
+                "ignore_https_errors": a.ignore_tls_errors}
     if a.video:
         ctx_args["record_video_dir"] = a.video
         ctx_args["record_video_size"] = {"width": 1440, "height": 900}
@@ -86,6 +106,8 @@ def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: 
 
     ctx.route("**/*", gate)
     page = ctx.new_page()
+    page.on("console", lambda m: policy.append(m.text[:300]) if "Content Security Policy" in m.text or "Content-Security-Policy" in m.text else None)
+    page.on("pageerror", lambda e: crashes.append(str(e)[:300]))
     t0 = time.time()
     steps: list = []
     try:
@@ -127,8 +149,13 @@ def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: 
     finally:
         ctx.close()
         browser.close()
-    return {"run": run, "ok": ok and not blocked, "error": err, "seconds": round(time.time() - t0, 1),
-            "blocked_requests": blocked, "steps": steps}
+    faults = [f"Content-Security-Policy: {p}" for p in policy] + [f"script error: {c}" for c in crashes]
+    if faults:   # they usually explain why a step was not reached
+        err = "; ".join([faults[0], *([err] if err else [])])
+    if err and creds.get("password"):   # Playwright's messages quote what it was typing
+        err = err.replace(creds["password"], "***")
+    return {"run": run, "ok": ok and not blocked and not faults, "error": err, "seconds": round(time.time() - t0, 1),
+            "blocked_requests": blocked, "page_faults": faults, "steps": steps}
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -140,6 +167,11 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--public-only", action="store_true", help='use "public recordings only" instead of entering person details')
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--cases", nargs="+", default=CASES)
+    ap.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
+    ap.add_argument("--no-webgl", action="store_true", help="chromium, firefox: like a computer without working graphics drivers")
+    ap.add_argument("--ignore-tls-errors", action="store_true",
+                    help="the browser accepts any certificate. This script's own requests do not: it stops before the browser "
+                         "starts unless the certificate is good (SSL_CERT_FILE names a private authority)")
     ap.add_argument("--chromium", default=os.environ.get("PULSEAI_CHROMIUM", ""), help="path to chrome/chromium (default: Playwright's own)")
     ap.add_argument("--no-sandbox", action="store_true", default=os.geteuid() == 0 if hasattr(os, "geteuid") else False,
                     help="pass --no-sandbox to Chromium (default when running as root)")

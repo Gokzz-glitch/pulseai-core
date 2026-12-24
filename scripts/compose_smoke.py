@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks for a running throwaway stack; started by scripts/compose_smoke.sh (standard library only).
 
-Everything goes through the published port of the frontend, the way a browser does. The device
+Everything goes through the published ports of the frontend and of the HTTPS entrance. The device
 part runs `docker run` with the backend image on the broker's network and publishes signed frame-v2
 batches over MQTT TLS, the way the firmware does. No secret is printed.
 """
@@ -15,6 +15,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -191,6 +192,7 @@ def record(name: str) -> list:
 class Stack:
     def __init__(self, args):
         self.api, self.name, self.work = Api(args.url), args.name, Path(args.work)
+        self.secure_url = args.secure_url
         self.pw = dict(line.split("=", 1) for line in (self.work / "passwords").read_text().split())
         self.state_file = self.work / "state.json"
         self.env = dict(line.split("=", 1) for line in (self.work / ".env").read_text().splitlines()
@@ -346,6 +348,66 @@ def phase_main(s: Stack) -> None:
     s.state_file.write_text(json.dumps({"consent_id": cid}))
 
 
+class Pinned(http.client.HTTPSConnection):
+    """HTTPS to this machine under the domain's name: checks the certificate for that name against one authority."""
+
+    def __init__(self, url: str, ca: Path):
+        u = urllib.parse.urlsplit(url)
+        super().__init__(u.hostname, u.port, timeout=30, context=ssl.create_default_context(cafile=str(ca)))
+
+    def connect(self) -> None:
+        self.sock = self._context.wrap_socket(socket.create_connection(("127.0.0.1", self.port), 30), server_hostname=self.host)
+
+
+def https(s: Stack, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+    conn = Pinned(s.secure_url, s.work / "root.crt")
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        r = conn.getresponse()
+        r.read()
+        return r.status, {k.lower(): v for k, v in r.getheaders()}
+    finally:
+        conn.close()
+
+
+def phase_tls(s: Stack) -> None:
+    domain = urllib.parse.urlsplit(s.secure_url).hostname
+    conn = http.client.HTTPConnection("127.0.0.1", int(os.environ["PULSEAI_HTTP_PUBLISHED_PORT"]), timeout=30)
+    conn.request("GET", "/x?y=1", headers={"Host": domain})
+    r = conn.getresponse()
+    check("plain HTTP is sent to HTTPS", r.status == 308 and r.getheader("location") == f"https://{domain}/x?y=1", (r.status, r.getheader("location")))
+    st, h = https(s, "GET", "/")
+    check("the dashboard over HTTPS, certificate checked", st == 200, st)
+    check("browsers are told to stay on HTTPS", "max-age=31536000" in h.get("strict-transport-security", ""), h.get("strict-transport-security"))
+    check("not over plain HTTP", "strict-transport-security" not in s.api.call("GET", "/")[2])
+    check("policy headers arrive", "frame-ancestors 'none'" in h.get("content-security-policy", ""), h.get("content-security-policy"))
+    check("no server name is shown", "server" not in h, h.get("server"))
+    st, _ = https(s, "GET", "/api/health")
+    check("the API over HTTPS", st == 200, st)
+    st, _ = https(s, "POST", "/api/auth/login", b"x" * 1_200_000, {"Content-Type": "application/json"})
+    check("more than 1 MB is refused: 413", st == 413, st)
+
+    # The sign-in limit counts by address: it must be the client's own, not the entrance's and not one the client made up.
+    https(s, "GET", "/api/health?smoke-secret", headers={"X-Forwarded-For": "203.0.113.9", "User-Agent": "smoke-address"})
+    log = sh("docker", "logs", "--tail", "50", f"{s.name}-frontend").stdout
+    seen = [line.split(" ", 1)[0] for line in log.splitlines() if "smoke-address" in line]
+    own = sh("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", f"{s.name}-tls").stdout.strip()
+    check("the client's address reaches nginx, a made-up one does not", len(seen) == 1 and seen[0] not in ("203.0.113.9", own), (seen, own))
+    r = sh("docker", "exec", f"{s.name}-tls", "nc", "-z", "-w", "3", "backend", "8000")
+    check("the entrance cannot reach the API past nginx", r.returncode != 0, r.returncode)
+
+    sh("docker", "stop", f"{s.name}-frontend")
+    st, _ = https(s, "GET", "/api/health?smoke-secret=1")
+    r = sh("docker", "start", f"{s.name}-frontend")
+    log = sh("docker", "logs", f"{s.name}-tls")
+    log = log.stdout + log.stderr
+    check("dashboard down: 502, logged without the query", st == 502 and "/api/health" in log and "smoke-secret" not in log, st)
+    end = time.time() + 60
+    while r.returncode == 0 and (st := https(s, "GET", "/api/health")[0]) != 200 and time.time() < end:
+        time.sleep(0.5)
+    check("dashboard back: 200", st == 200, st)
+
+
 def phase_after(s: Stack) -> None:
     api = s.api
     cid = json.loads(s.state_file.read_text())["consent_id"]
@@ -363,12 +425,13 @@ def phase_after(s: Stack) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--url", required=True)
+    ap.add_argument("--secure-url", required=True, help="the HTTPS entrance, under the name in its certificate")
     ap.add_argument("--name", required=True, help="compose project and PULSEAI_NAME")
     ap.add_argument("--work", required=True, help="directory made by compose_smoke.sh")
-    ap.add_argument("phase", choices=("main", "after-restart", "after-restore"))
+    ap.add_argument("phase", choices=("main", "tls", "after-restart", "after-restore"))
     args = ap.parse_args()
     s = Stack(args)
-    phase_main(s) if args.phase == "main" else phase_after(s)
+    {"main": phase_main, "tls": phase_tls}.get(args.phase, phase_after)(s)
     print(f"  {len(failures)} failed" if failures else "  all passed")
     return 1 if failures else 0
 

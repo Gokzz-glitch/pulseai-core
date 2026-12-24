@@ -73,7 +73,7 @@ at TB3 and need role `operator`), a local serial source (physical USB, no networ
 | F1 | ESP32 -> broker | MQTT 3.1.1 over TLS on 8883, JSON frame v2 batch (up to 200 samples, 2048 byte cap), topic `pulseai/<dev>/ecg` | MQTT username/password per device; HMAC-SHA256 tag (16 bytes) in the payload | TLS (server CA pinned in firmware, source level only); MAC over every measured field | `docs/protocol/frame-v2.md`, `hardware/AD8232_ESP32_MQTT.ino`, `deploy/mosquitto/mosquitto.conf` |
 | F2 | broker -> backend | MQTT subscribe `pulseai/+/ecg` as user `pulseai-backend` | broker ACL (backend read-only) | MAC re-verified in the backend, topic must equal `dev`, per-device rate cap, boot-replay check | `backend/ingestion.py`, `backend/device_auth.py`, `backend/frames.py` |
 | F3 | local serial / `POST /api/ingest` / `POST /api/predict` -> backend | samples as JSON or serial lines | role `operator` (HTTP); physical access (serial) | body cap, sample and rate bounds; legacy path refused in production unless opted in | `backend/auth.py`, `backend/http_limits.py`, `backend/input_guard.py` |
-| F4 | browser -> Caddy -> nginx -> backend | HTTPS REST, JSON | bearer token (scrypt login), roles viewer < operator < admin; machine `X-API-Key` is capped at operator | TLS at Caddy; security headers at nginx and at the API | `docs/security/authn-authz.md`, `deploy/caddy/Caddyfile`, `frontend/nginx.conf` |
+| F4 | browser -> Caddy -> nginx -> backend | HTTPS REST, JSON | bearer token (scrypt login), roles viewer < operator < admin; machine `X-API-Key` is capped at operator | TLS at Caddy; security headers at nginx and at the API | `docs/security/authn-authz.md`, `deploy/caddy/README.md`, `frontend/nginx.conf` |
 | F5 | backend -> browser | WebSocket `/ws`, results and snapshots | first message `{"type":"auth","token":...}` within 5 s, else close 4401 | same TLS as F4; session closed at token expiry or revocation | `backend/auth.py` |
 | F6 | backend -> disk | append-only hash-chained audit log, HMAC receipts, consent ledger | local process | chain + receipts; ledger holds opaque fields only | `docs/ops/audit-log.md`, `backend/audit_log.py`, `backend/privacy.py` |
 | F7 | backend -> Firebase (optional) | prediction summary events and a benchmark report via `firebase-admin` | service-account key | TLS by the SDK; no raw ECG, gated by consent and acknowledgement | `backend/firebase_service.py` |
@@ -94,8 +94,8 @@ at TB3 and need role `operator`), a local serial source (physical USB, no networ
 
 ## 5. Assumptions (each one is a risk if wrong)
 
-1. TLS termination for browser traffic and certificate management are the operator's job (Caddy config is
-   provided, tested statically only).
+1. The operator starts the HTTPS entrance (profile `with-tls`, off by default) and does not publish the plain HTTP
+   port instead. With its own certificate authority, the operator installs the root certificate on every client.
 2. The host OS, Docker Engine and the owner's workstation are not compromised. Nothing here detects that.
 3. Exactly one backend worker runs. Revocation, throttles, rate buckets and boot history are per-process.
 4. The owner generates and keeps the keys listed in [04-residual-risk.md](04-residual-risk.md) (OG-05).

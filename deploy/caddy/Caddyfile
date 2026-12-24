@@ -1,39 +1,42 @@
-# PULSEAI TLS front door, internet-facing host with a real DNS name (Caddy 2).
+# PULSEAI HTTPS entrance (Caddy 2), service `tls` of docker-compose.prod.yml. Set in .env:
 #
-# NOT validated with `caddy validate` (no Caddy binary was available when this was written).
-# Run `caddy validate --config deploy/caddy/Caddyfile --adapter caddyfile` before use.
+#   PULSEAI_DOMAIN  the name people type, for example pulseai.example.org or pulseai.lan
+#   PULSEAI_TLS     internal            Caddy's own certificate authority, for a network without a public
+#                                       name. Each client has to install its root certificate once.
+#                   you@example.org     a public certificate (Let's Encrypt), renewed by itself. The name
+#                                       must lead here and ports 80 and 443 must be open to the internet.
 #
-# Caddy gets and renews the certificate automatically (ACME) and redirects HTTP to HTTPS.
-# It needs: PULSEAI_DOMAIN pointing at this host in DNS, ports 80 and 443 reachable from the
-# internet, and the dashboard published on loopback (docker-compose.prod.yml default).
-#
-#   PULSEAI_DOMAIN=pulseai.example.org caddy run --config deploy/caddy/Caddyfile --adapter caddyfile
-#
-# For a LAN without a public name use Caddyfile.lan instead.
-
+# scripts/compose_smoke.sh starts it with `internal` and uses the dashboard through it in a browser.
 {
-	# Uncomment to receive certificate-expiry notices from the CA:
-	# email admin@example.org
+	# No remote control: a change here takes effect with a restart.
+	admin off
+	http_port {$PULSEAI_HTTP_PORT:80}
+	https_port {$PULSEAI_HTTPS_PORT:443}
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+	# Query strings can carry identifiers and are logged nowhere in this stack (frontend/nginx.conf). There
+	# is no access log here, but an error entry repeats the address of the request.
+	log default {
+		format filter {
+			wrap json
+			request>uri regexp \?.*$ ""
+		}
+	}
 }
 
 {$PULSEAI_DOMAIN} {
-	# The dashboard container serves static files and proxies /api and /ws on the same origin,
-	# so ONE upstream is enough. WebSocket upgrades pass through reverse_proxy unchanged.
-	# Caddy sets X-Forwarded-For and X-Forwarded-Proto itself, and replaces any value a
-	# client sent, which is what the container's nginx relies on for HSTS and real client IPs.
-	reverse_proxy {$PULSEAI_UPSTREAM:127.0.0.1:8080}
+	tls {$PULSEAI_TLS}
 
 	request_body {
 		max_size 1MB
 	}
 
-	header {
-		-Server
-		# Security headers (CSP, nosniff, framing, HSTS) are set by the dashboard's nginx.
-	}
+	# The dashboard's nginx serves the files, the API and the WebSocket, so one upstream is enough. Caddy
+	# puts the client's address into X-Forwarded-For and throws away what the client wrote there. nginx
+	# relies on that for the sign-in limit, and on X-Forwarded-Proto for HSTS. It sets all other headers.
+	reverse_proxy {$PULSEAI_UPSTREAM:127.0.0.1:8080}
 
-	log {
-		output stdout
-		format json
-	}
+	header -Server
 }

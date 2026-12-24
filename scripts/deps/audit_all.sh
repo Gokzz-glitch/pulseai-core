@@ -34,7 +34,7 @@ python_audit() {
   uv pip install -q --python "$TMP/venv/bin/python" pip-audit || { status=1; return; }
   echo "== pip-audit $("$TMP/venv/bin/pip-audit" --version 2>&1 | tail -1)"
   local lock
-  for lock in backend/requirements.lock requirements-ci.lock; do
+  for lock in backend/requirements.lock requirements-ci.lock scripts/demo/requirements-browser.lock; do
     echo "-- $lock (PyPI advisory data)"
     "$TMP/venv/bin/pip-audit" -r "$ROOT/$lock" --no-deps --disable-pip || status=1
     echo "-- $lock (OSV)"

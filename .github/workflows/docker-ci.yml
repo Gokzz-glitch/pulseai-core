@@ -1,6 +1,6 @@
 name: Docker CI
 
-# Manual only: builds the three images, starts the production stack with throwaway secrets, checks it, and
+# Manual only: builds the four images, starts the production stack with throwaway secrets, checks it, and
 # scans the images. The automatic checks live in ci.yml. The same commands work on any machine with Docker.
 on:
   workflow_dispatch:

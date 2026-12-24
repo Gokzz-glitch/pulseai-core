@@ -48,8 +48,9 @@ Three bugs in the container setup also stopped a clean local demo:
    each strip still gives its recorded result, that the selection rule holds and
    that the pack keeps its disagreements (REQ-017, HAZ-022).
 5. **Container fixes.** One uvicorn worker (state is in memory); the dashboard
-   image takes `VITE_BACKEND_URL` and `VITE_PULSEAI_API_KEY` as build arguments
-   from compose; fonts are bundled with `@fontsource` (OFL-1.1). Host ports and
+   image took `VITE_BACKEND_URL` and `VITE_PULSEAI_API_KEY` as build arguments
+   from compose (superseded: the key is gone since sign-in exists, and since
+   2026-12-24 the page uses the address it was loaded from); fonts are bundled with `@fontsource` (OFL-1.1). Host ports and
    container names can be moved with `PULSEAI_UI_PORT`, `PULSEAI_API_PORT` and
    `PULSEAI_NAME` when another stack already uses them.
 6. **Dashboard clarity.** The ECG chart shows the last 4 s, auto-scaled; the

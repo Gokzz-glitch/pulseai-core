@@ -41,8 +41,8 @@ slow (12-36), stale (> 36). It says nothing about code quality.
   test environment. numpy 1.26.4 and scipy 1.13.1 did not move, and every published number came out the same: see
   [evidence/reproduction-python312-2026-12-23.md](evidence/reproduction-python312-2026-12-23.md). Two backport packages that only
   Python 3.10 needs left the locks (exceptiongroup, tomli).
-* **The three container images are scanned since 2026-12-23** (section 8.5). Before the fixes they held 409 critical or high
-  findings that an update removes; now none.
+* **The container images are scanned since 2026-12-23** (section 8.5). Before the fixes the first three held 409 critical or
+  high findings that an update removes; now none. The fourth, the HTTPS entrance, was added on 2026-12-24.
 * Frontend: `frontend/` (the image built by `docker-compose.prod.yml`) has **0 npm advisories**, including dev tools.
   The legacy viewer `frontend_runtime/`, whose dev tool chain carried 22 advisories (2 critical, 9 high), was deleted
   from the repository on 2026-12-22 together with `start_demo.bat`, which ran it.
@@ -370,8 +370,9 @@ Notes:
   is shipped), CC-BY-4.0 (caniuse-lite data), Python-2.0 (argparse). No GPL, LGPL or AGPL package in the lock.
 * `@react-three/fiber`, `@react-three/drei` and `three` are 3-D visuals only; they do not touch ECG data or results.
 * Safety class: chart.js / react-chartjs-2 and react / react-dom render the strip and the category, so a rendering
-  fault could show a wrong number or hide the "screening only" wording (class B for display). No test renders them
-  (there is no frontend test suite): UNVERIFIED in a real browser.
+  fault could show a wrong number or hide the "screening only" wording (class B for display). Component
+  tests render them without a layout engine, and `scripts/demo/replay_demo.py` checks in Chromium, Firefox and WebKit that
+  the page shows the expected category for the recorded strips. Rate, wording and the drawn strip are not checked there.
 
 ## 5. Imported but not declared (optional, unpinned, not installed by any lock)
 
@@ -411,6 +412,7 @@ whoever adds one must add its row here.
 | nginx | `frontend/Dockerfile` (official `nginx:1.30-alpine`, pinned by digest, plus Alpine's updates) | 1.30.9 | Runs as UID 101 from the start. The four modules and curl that the dashboard does not use are removed. Scan: no known vulnerabilities (2026-12-23). |
 | Debian | `python:3.12-slim-trixie` | 13 | apt, pip, perl and the login tools are removed from the runtime stage (`backend/slim_runtime.sh`). Scan 2026-12-23: 27 high findings, none with a fix from Debian yet (section 8.5). |
 | Eclipse Mosquitto | `deploy/mosquitto/Dockerfile` (`eclipse-mosquitto:2.0.23`, pinned by digest, plus Alpine's updates; profile `with-broker`) | 2.0.23 | The project does not rebuild a release after publishing it, so its OpenSSL ages; our image applies Alpine's updates. Scan 2026-12-23: 3 high findings in cjson, no fix yet. |
+| Caddy | `deploy/caddy/program/` (`go.mod` names every library, `go.sum` holds the checksums), compiled in `deploy/caddy/Dockerfile` on `golang:1.27-alpine`, shipped on `alpine:3.24` (both pinned by digest; profile `with-tls`) | 2.11.9 with Go 1.27.5 | Apache-2.0. Carries sign-in and ECG traffic between browser and dashboard, so a hole here can expose both; it changes no result. Built here because the official image is not rebuilt between releases. Library versions are newer than the ones Caddy tested; `scripts/compose_smoke.sh` tests the result. Scan 2026-12-24: 1 high finding without a fix (go-jose v3). |
 | GitHub Actions | `ci.yml`, `docker-ci.yml` | `actions/checkout@v4`, `actions/setup-python@v5`, `anchore/sbom-action@v0` | Referenced by mutable tag, not commit SHA. A compromised tag would run in CI. Pinning belongs to the CI owner; dependabot.yml now proposes updates for them. |
 | uv (lock generation only) | `scripts/deps/compile_locks.sh` | 0.11.32 used on 2026-12-21 | Developer tool, not shipped. |
 
@@ -478,7 +480,7 @@ table is in the git history of this file (before 2026-12-22).
 | R-4 | numpy 1.26.4 / scipy 1.13.1 / paho-mqtt 1.6.1 / pyserial 3.5 are behind or unmaintained | Frozen on purpose (numeric results) or breaking change (paho 2.x) | Re-evaluate at the next algorithm revision, with a full reproduction |
 | R-5 | Closed 2026-12-22: `frontend_runtime/` dev-tool advisories (8.3) | - | Directory deleted |
 | R-6 | GitHub Actions are mutable tags. (Base images: closed 2026-12-23, digest-pinned and scanned) | Needs GitHub access to look up the commits; Actions does not run here (billing) | CI owner: pin to commit SHAs before relying on that workflow |
-| R-9 | 30 high findings in the images have no fix from Debian or Alpine (section 8.5) | Nothing to install yet | Rescan weekly; `scripts/scan_images.sh` fails on the day a fix is out |
+| R-9 | 31 high findings in the images have no fix yet (section 8.5) | Nothing to install yet | Rescan weekly; `scripts/scan_images.sh` fails on the day a fix is out |
 | R-7 | `python-dotenv` is declared but never imported | Another work stream may import it | Remove after integration if still unused |
 | R-8 | The optional firebase-admin brings 30 of 51 locked packages to every image | Splitting changes the Dockerfile install step (not owned here) | Proposal in dependency-management.md |
 
@@ -492,9 +494,10 @@ fails when a critical or high finding has a fix. "Before" is main at 14bc534.
 | backend | 20 / 194 (121) | 0 / 27 (0) | Python 3.12 on Debian 13; pip, apt, perl and other tools the API never runs removed |
 | dashboard | 53 / 210 (254) | 0 / 0 (0) | nginx 1.28.2 to 1.30.9, Alpine updates, unused modules removed |
 | broker | 1 / 36 (34) | 0 / 3 (0) | Alpine updates, mostly OpenSSL |
+| HTTPS entrance (data of 2026-12-24; "before" is the official Caddy 2.11.9 image plus Alpine's updates, never shipped) | 0 / 9 (8) | 0 / 1 (0) | compiled here with Go 1.27.5, golang.org/x/net 0.65.0 and klauspost/compress 1.21.0, only the modules in use |
 
-The 30 that remain are in Debian's C library, OpenSSL, SQLite, GCC runtime, ncurses, util-linux and acl packages (backend)
-and in cjson (broker). Whether PULSEAI reaches the affected code was **not** analysed per finding. A count says how old an image
+The 31 that remain are in Debian's C library, OpenSSL, SQLite, GCC runtime, ncurses, util-linux and acl packages (backend),
+in cjson (broker) and in go-jose v3 (HTTPS entrance, GHSA-mgcc-cww5-fp2q). Whether PULSEAI reaches the affected code was **not** analysed per finding. A count says how old an image
 is, not how exposed it is: none of the 409 was shown to be reachable here.
 
 nginx: the scanner's data stopped at the fixes of 1.30.7. nginx's own advisories list six more that 1.30.9 fixes

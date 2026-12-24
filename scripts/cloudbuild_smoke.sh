@@ -7,7 +7,8 @@
 # folder under the machine's own path, with a copy of the repository in a volume there: every path
 # then means the same file on both sides.
 #
-# SMOKE_DOCKER_ARGS: extra `docker run` options, e.g. proxy settings on a developer machine.
+# SMOKE_DOCKER_ARGS: extra `docker run` options, e.g. proxy settings on a developer machine. BROWSER_DOCKER_ARGS
+# (the same for the browser container that compose_smoke.sh starts) is passed on.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 vol="pulseai-smoke-build-$$"
@@ -19,7 +20,7 @@ read -r -a extra <<< "${SMOKE_DOCKER_ARGS:-}"
 # shellcheck disable=SC2016  # expanded in the container
 tar -C "$repo" --exclude=./.git -cf - . | docker run --rm -i --network host \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$volumes:$volumes" \
-  -e BASE="$base" -e TMPDIR="$base/tmp" ${extra[@]:+"${extra[@]}"} \
+  -e BASE="$base" -e TMPDIR="$base/tmp" -e BROWSER_DOCKER_ARGS ${extra[@]:+"${extra[@]}"} \
   --entrypoint bash gcr.io/cloud-builders/docker -euc '
     mkdir "$BASE/src" "$TMPDIR"
     tar -C "$BASE/src" -xf -

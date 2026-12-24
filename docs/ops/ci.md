@@ -39,8 +39,8 @@ cited by the traceability file: do not rename them.
 - `release manifest --check` fails whenever tracked files changed after `release/manifest.json` was written. The
   integrator regenerates it last, so a run taken before that sets `CI_LOCAL_MANIFEST_REGEN_LAST=1` and the stage shows as
   WARN with an explanation. A release run must show PASS.
-- `scripts/compose_smoke.sh` is the Docker half: it builds the three images, starts the production stack with the broker and
-  checks it. `scripts/scan_images.sh` then checks those images for known vulnerabilities. Both need a Docker daemon and are not
+- `scripts/compose_smoke.sh` is the Docker half: it builds the four images, starts the production stack with the broker and the
+  HTTPS entrance, checks it, and uses the dashboard in Chromium, Firefox and WebKit. `scripts/scan_images.sh` then checks those images for known vulnerabilities. Both need a Docker daemon and are not
   stages of `ci_local.sh`; `docker-ci.yml` runs the same scripts by hand on GitHub.
 - "What was NOT run" lists Docker builds, GitHub Actions, real browsers and hardware. Read it before citing the file.
 
@@ -50,7 +50,7 @@ cited by the traceability file: do not rename them.
 |---|---|---|
 | `checks` | every stage of `ci_local.sh` in a clean Debian container, on the backend's Python image, with g++, nginx, mosquitto, openssl and shellcheck installed | a stage fails or is skipped, or a test is skipped (one exception: it needs Docker Compose, which the next step runs) |
 | `firmware` | `firmware_build.py`: compiles the ESP32 sketch with the tools pinned in `hardware/toolchain.json` and runs its MAC self-test in Espressif's emulator; downloads about 330 MB | a variant does not compile, the compiler warns about the sketch, or the self-test does not pass |
-| `stack` | `compose_smoke.sh`: builds the three images, starts the production stack with the broker, checks it, restarts it, then backup, wipe and restore | any check fails |
+| `stack` | `compose_smoke.sh`: builds the four images, starts the production stack with the broker and the HTTPS entrance, checks it, uses the dashboard in three browsers, restarts it, then backup, wipe and restore | any check fails |
 | `scan` | `scan_images.sh` on the images `stack` just tested: contents (SBOM) and known vulnerabilities | a critical or high finding has a fix |
 
 (`node` only hands Node to `checks`.) The build pushes no image, deploys nothing and reads no secret; the stack uses throwaway
