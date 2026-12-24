@@ -7,11 +7,11 @@ GitHub Actions does not run for this repository (billing). `cloudbuild.yaml` run
 ## Rerun
 
 ```bash
-uv venv --python 3.10 /tmp/ci-venv && /tmp/ci-venv/bin/python -m pip install --require-hashes -r requirements-ci.lock
+uv venv --python 3.12 /tmp/ci-venv && /tmp/ci-venv/bin/python -m pip install --require-hashes -r requirements-ci.lock
 PYTHON=/tmp/ci-venv/bin/python CI_LOCAL_NOTE="venv from requirements-ci.lock, --require-hashes" scripts/ci_local.sh
 ```
 
-- Needs bash 4+, Python 3.10, and for the frontend and audit stages node/npm, `uv` and network. No sudo, no Docker.
+- Needs bash 4+, Python 3.12, and for the frontend and audit stages node/npm, `uv` and network. No sudo, no Docker.
   Written for Linux and WSL2; it has not been run on WSL2 (unverified).
 - `CONTINUE=1` keeps going after a FAIL (default: stop at the first one). `--only compile,claims` runs some stages.
   `--list` prints stage, ci.yml job and command. `--no-evidence` skips the file.
@@ -26,7 +26,7 @@ PYTHON=/tmp/ci-venv/bin/python CI_LOCAL_NOTE="venv from requirements-ci.lock, --
 | pytest | `tests` | `python -m pytest -q tests` (CI installs `requirements-ci.lock` with `--require-hashes`) |
 | frontend | `frontend` | `npm ci`, `npm run lint`, `npm run build`, `npm test` in `frontend/` |
 | audit | `audit` | `scripts/deps/audit_all.sh` (monthly schedule in CI; needs network) |
-| none | `sbom` | `anchore/sbom-action`; GitHub only, never run locally |
+| none | `sbom` | `anchore/sbom-action`; GitHub only, never run locally. `scripts/scan_images.sh` writes an SBOM of each built image |
 
 `tests/test_ci_workflow.py` fails when `ci.yml` and `ci_local.sh --list` disagree, when a job lacks `timeout-minutes` or
 `permissions`, or when `traceability.json` cites a `ci:<job>` that does not exist. The ids `checks`, `tests`, `sbom` are
@@ -39,8 +39,9 @@ cited by the traceability file: do not rename them.
 - `release manifest --check` fails whenever tracked files changed after `release/manifest.json` was written. The
   integrator regenerates it last, so a run taken before that sets `CI_LOCAL_MANIFEST_REGEN_LAST=1` and the stage shows as
   WARN with an explanation. A release run must show PASS.
-- `scripts/compose_smoke.sh` is the Docker half: it builds both images, starts the production stack with the broker and checks
-  it. It needs a Docker daemon and is not a stage of `ci_local.sh`; `docker-ci.yml` runs the same script by hand on GitHub.
+- `scripts/compose_smoke.sh` is the Docker half: it builds the three images, starts the production stack with the broker and
+  checks it. `scripts/scan_images.sh` then checks those images for known vulnerabilities. Both need a Docker daemon and are not
+  stages of `ci_local.sh`; `docker-ci.yml` runs the same scripts by hand on GitHub.
 - "What was NOT run" lists Docker builds, GitHub Actions, real browsers and hardware. Read it before citing the file.
 
 ## Google Cloud Build
@@ -48,7 +49,8 @@ cited by the traceability file: do not rename them.
 | Step | What it does | Fails when |
 |---|---|---|
 | `checks` | every stage of `ci_local.sh` in a clean Debian container, on the backend's Python image, with nginx, mosquitto, openssl and shellcheck installed | a stage fails or is skipped, or a test is skipped (one exception: it needs Docker Compose, which the next step runs) |
-| `stack` | `compose_smoke.sh`: builds both images, starts the production stack with the broker, checks it, restarts it, then backup, wipe and restore | any check fails |
+| `stack` | `compose_smoke.sh`: builds the three images, starts the production stack with the broker, checks it, restarts it, then backup, wipe and restore | any check fails |
+| `scan` | `scan_images.sh` on the images `stack` just tested: contents (SBOM) and known vulnerabilities | a critical or high finding has a fix |
 
 (`node` only hands Node to `checks`.) The build pushes no image, deploys nothing and reads no secret; the stack uses throwaway
 secrets. `cloudbuild_smoke.sh` explains how the stack runs from inside a build step.

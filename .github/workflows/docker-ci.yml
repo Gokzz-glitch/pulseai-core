@@ -1,7 +1,7 @@
 name: Docker CI
 
-# Manual only: builds both images, starts the production stack with throwaway secrets and checks it.
-# The automatic checks live in ci.yml. The same command works on any machine with Docker.
+# Manual only: builds the three images, starts the production stack with throwaway secrets, checks it, and
+# scans the images. The automatic checks live in ci.yml. The same commands work on any machine with Docker.
 on:
   workflow_dispatch:
 
@@ -19,3 +19,5 @@ jobs:
       # As root, because the backup check reads the Docker volumes.
       - name: Build, start and check the stack
         run: sudo scripts/compose_smoke.sh
+      - name: List the contents of the images and check them for known vulnerabilities
+        run: sudo scripts/scan_images.sh

@@ -24,7 +24,7 @@
       "purpose": "REST and WebSocket API framework; request routing and response validation.",
       "used_in": "backend/main.py",
       "safety": "Carries strips in and categories out. Cannot change a category, but a routing or validation fault could reject a valid strip, accept an invalid one, or serve a stale result.",
-      "anomalies": "Bumped from 0.111.0 to 0.162.5 on 2026-12-21: 0.111.0 pinned starlette 0.37.x (7 open advisories, fixed only in starlette >= 1.3.1) and installed orjson (4 advisories, no upstream fix) and dnspython (2) by default. 0.162.5 is the newest release that supports Python 3.10 (0.168.4 needs 3.11). Deprecation: backend/main.py still uses @app.on_event, which warns and still works (follow-up for the owner of main.py: move to lifespan).",
+      "anomalies": "Bumped from 0.111.0 to 0.162.5 on 2026-12-21: 0.111.0 pinned starlette 0.37.x (7 open advisories, fixed only in starlette >= 1.3.1) and installed orjson (4 advisories, no upstream fix) and dnspython (2) by default. 0.162.5 was the newest release for Python 3.10; since the move to 3.12 on 2026-12-23 newer ones are possible, as a separate change. Deprecation: backend/main.py still uses @app.on_event, which warns and still works (follow-up for the owner of main.py: move to lifespan).",
       "verification": "tests/test_api_and_transport.py (REST via TestClient), tests/test_replay.py (REST and /ws via TestClient), tests/test_supply_chain_runtime.py (real uvicorn on loopback)."
     },
     "starlette": {
@@ -32,7 +32,7 @@
       "purpose": "ASGI toolkit under FastAPI (routing, request/response, WebSocket, TestClient). Not pinned by us: it is chosen by fastapi.",
       "used_in": "via fastapi (backend/main.py)",
       "safety": "As fastapi.",
-      "anomalies": "1.7.0 resolved for fastapi 0.162.5. pip-audit (2026-12-21): none. The 7 advisories of 0.37.2 are listed in the audit log below. The latest 1.11.2 needs Python >= 3.11, so 1.7.0 is the newest on Python 3.10; the lock binds the tested set.",
+      "anomalies": "1.7.0 resolved for fastapi 0.162.5. pip-audit (2026-12-21): none. The 7 advisories of 0.37.2 are listed in the audit log below. 1.7.0 was the newest for Python 3.10; it moves with fastapi, and the lock binds the tested set.",
       "verification": "As fastapi."
     },
     "pydantic": {
@@ -56,7 +56,7 @@
       "purpose": "ASGI server that actually listens on port 8000 in the container (CMD in backend/Dockerfile) and in start scripts.",
       "used_in": "backend/Dockerfile, backend/main.py (__main__), start scripts",
       "safety": "Terminates HTTP and WebSocket connections. pytest's TestClient does NOT go through uvicorn, so only the loopback test below exercises it.",
-      "anomalies": "Bumped from 0.30.1 to 0.54.0 (0.58.0 is latest but needs Python 3.11). pip-audit (2026-12-21): none. Plain uvicorn (no [standard] extra) is used on purpose: the extra would add uvloop, httptools, watchfiles, PyYAML and python-dotenv to the image.",
+      "anomalies": "Bumped from 0.30.1 to 0.54.0 (0.58.0 is latest; it needed a newer Python than the 3.10 of that day). pip-audit (2026-12-21): none. Plain uvicorn (no [standard] extra) is used on purpose: the extra would add uvloop, httptools, watchfiles, PyYAML and python-dotenv to the image.",
       "verification": "tests/test_supply_chain_runtime.py (starts uvicorn on 127.0.0.1, GET /health and a /ws round trip). Manual smoke on 2026-12-21: /health 200, /ws message received."
     },
     "websockets": {
@@ -64,7 +64,7 @@
       "purpose": "WebSocket implementation uvicorn uses for /ws (live strip and result push to the dashboard).",
       "used_in": "via uvicorn (backend/main.py /ws)",
       "safety": "Dashboard push only. Without it uvicorn answers /ws with 404 (verified 2026-12-21), so it is pinned explicitly in backend/requirements.txt.",
-      "anomalies": "pip-audit (2026-12-21): none. 17.4 is latest but needs Python 3.11.",
+      "anomalies": "pip-audit (2026-12-21): none. 17.4 is latest; it needed a newer Python than the 3.10 of that day.",
       "verification": "tests/test_supply_chain_runtime.py"
     },
     "paho-mqtt": {

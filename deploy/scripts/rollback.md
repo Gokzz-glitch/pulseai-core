@@ -13,7 +13,7 @@ images again". Nothing here has been exercised against a real Docker daemon yet.
 
 ## 1. Find the previous good version
 
-The image tag of every deploy is in `.env` as `PULSEAI_IMAGE_TAG` (compose uses it for both
+The image tag of every deploy is in `.env` as `PULSEAI_IMAGE_TAG` (compose uses it for all three
 images). Keep a line per deploy in your change log. The release manifest produced by the
 release tooling lists the artefact hashes of each release (its file name was not fixed when
 this was written; use the one your release step produced). Before rolling back, confirm the
@@ -25,7 +25,7 @@ If they were pruned, rebuild them from the previous git revision:
 
     git checkout <previous-tag-or-commit>
     deploy/scripts/stage-release.sh        # that revision's manifest into backend/release_data/
-    PULSEAI_IMAGE_TAG=<previous-tag> docker compose -f docker-compose.prod.yml build
+    PULSEAI_IMAGE_TAG=<previous-tag> docker compose -f docker-compose.prod.yml --profile with-broker build
 
 ## 2. Roll back
 
@@ -38,7 +38,8 @@ If they were pruned, rebuild them from the previous git revision:
     docker compose -f docker-compose.prod.yml up -d --no-build --force-recreate
 
 `--no-build` guarantees the stack runs the images already tagged, not a fresh build of
-whatever is checked out.
+whatever is checked out. Add `--profile with-broker` if you run the broker. Versions before
+2026-12-23 have no `pulseai-broker` image: their compose file uses `eclipse-mosquitto` directly.
 
 ## 3. Verify
 

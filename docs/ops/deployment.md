@@ -4,22 +4,22 @@ Scope: one Linux host running the dashboard front door, the API and (optionally)
 ESP32 devices. PULSEAI is a research prototype for AF spot-check screening, not a medical device
 (`docs/regulatory/intended-use.md`). Nothing here changes that.
 
-**Verification status.** Both images were built and this stack was run, broker included, on Docker Engine
+**Verification status.** The images were built and this stack was run, broker included, on Docker Engine
 29.10.1 with Compose v5.8.1 on Linux x86_64 (2026-12-22). `scripts/compose_smoke.sh` repeats that run with
 throwaway secrets, its own project name, ports and volumes, and removes everything it made. It checks
 sign-in, roles, consent, analysis of two public strips, the WebSocket through nginx, signed device frames
 over MQTT with TLS (a simulated device, not an ESP32), revoking a device and removing a user while the
 stack runs, a restart, and backup, wipe and restore on real volumes.
 NOT run: Caddy in front of the stack, any other host or CPU architecture, a real ESP32, a load or flood
-test, an image vulnerability scan. Treat the first deploy on your host as a test deploy.
+test. Treat the first deploy on your host as a test deploy.
 
 ## Layout
 
 | Service | Image | Network | Published |
 |---|---|---|---|
-| frontend (nginx-unprivileged, serves the SPA, proxies `/api` and `/ws`) | `pulseai-frontend:${PULSEAI_IMAGE_TAG}` | `front`, `app` | `${PULSEAI_BIND_ADDR:-127.0.0.1}:${PULSEAI_UI_PORT:-8080}` -> container 8080 |
+| frontend (nginx as UID 101, serves the SPA, proxies `/api` and `/ws`) | `pulseai-frontend:${PULSEAI_IMAGE_TAG}` | `front`, `app` | `${PULSEAI_BIND_ADDR:-127.0.0.1}:${PULSEAI_UI_PORT:-8080}` -> container 8080 |
 | backend (uvicorn, **one worker**, UID 10001) | `pulseai-backend:${PULSEAI_IMAGE_TAG}` | `app`, `mq` (both internal) | nothing (8000 stays inside) |
-| broker (mosquitto 2, profile `with-broker`) | `eclipse-mosquitto:2.0.22` | `mq`, `devices` | `${PULSEAI_MQTT_BIND_ADDR:-127.0.0.1}:${PULSEAI_MQTT_PUBLISHED_PORT:-8883}` -> 8883 (TLS only) |
+| broker (mosquitto 2 with Alpine's security updates, profile `with-broker`) | `pulseai-broker:${PULSEAI_IMAGE_TAG}` | `mq`, `devices` | `${PULSEAI_MQTT_BIND_ADDR:-127.0.0.1}:${PULSEAI_MQTT_PUBLISHED_PORT:-8883}` -> 8883 (TLS only) |
 
 All containers: read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, memory/CPU/PID
 limits, rotated JSON logs. `app` and `mq` are Docker `internal` networks: the backend has no route to
@@ -75,7 +75,7 @@ State lives on named volumes, one per kind of record (retention and restore rule
 
        export PULSEAI_VERSION=<version> PULSEAI_REVISION=$(git rev-parse HEAD) PULSEAI_BUILD_DATE=$(date -u +%FT%TZ)
        export PULSEAI_IMAGE_TAG=$PULSEAI_VERSION
-       docker compose -f docker-compose.prod.yml build
+       docker compose -f docker-compose.prod.yml --profile with-broker build
        deploy/scripts/users.sh add <name> --role admin          # asks for the password; needs the image
        docker compose -f docker-compose.prod.yml up -d
        docker compose -f docker-compose.prod.yml --profile with-broker up -d            # with the broker
@@ -88,7 +88,8 @@ State lives on named volumes, one per kind of record (retention and restore rule
    the dashboard page and status 200, also when the API is down.
 6. Optional, before real use on this host: `scripts/compose_smoke.sh` (about two minutes after the images
    are built). It does not touch the `pulseai` stack or its volumes.
-7. Pin base images by digest once you have pulled them (instructions are in the Dockerfile comments).
+7. `scripts/scan_images.sh pulseai-{backend,frontend,broker}:$PULSEAI_IMAGE_TAG` lists what is in the images and checks it for
+   known vulnerabilities. Repeat it weekly on the running tag: new holes are found in images that do not change.
 
 ## TLS
 
@@ -102,7 +103,8 @@ WebSocket, `PULSEAI_CSP_CONNECT_EXTRA`. HSTS is only sent when the request arriv
 
 1. `deploy/scripts/backup-volumes.sh -q -o /var/backups/pulseai` (see Backups).
 2. `git fetch && git checkout <new-tag>`; re-run the release checks and `stage-release.sh`.
-3. New `PULSEAI_IMAGE_TAG`, then `docker compose -f docker-compose.prod.yml up -d --build`.
+3. New `PULSEAI_IMAGE_TAG`, then `docker compose -f docker-compose.prod.yml up -d --build` (with
+   `--profile with-broker` if you run the broker: since 2026-12-23 it is built here and carries the same tag).
 4. Verify as in step 5 above. If it fails, roll back (below). Record the tag and time in your change log.
 
 ## Rollback
@@ -155,7 +157,8 @@ write-once or off-box location on a schedule (not provided).
 - One worker is deliberate (audit chain, receipt counter, replay source are per-process state; `docs/adr/0002`).
 - No WAF, no IDS/IPS, no intrusion alerting, no host hardening or patching of the OS and Docker Engine.
 - Secrets sit in an env file and mounted files, not a secret manager; no key rotation procedure yet.
-- Images are not scanned, signed or attested here; base tags are pinned, digests are your step.
+- Images are scanned and their base images pinned by digest, but not signed or attested. 27 high findings in the backend image
+  and 3 in the broker had no fix from Debian or Alpine on 2026-12-23 (`docs/regulatory/soup-register.md`, 8.5).
 - The audit anchor is same-host unless you do the extra step above; backups are unencrypted and unscheduled.
 - No rate limiting at the TLS proxy; nginx and the API apply their own limits only.
 - The broker's certificates and ACLs belong to `deploy/mosquitto/`; this stack only mounts them read-only.

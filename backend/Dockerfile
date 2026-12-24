@@ -3,34 +3,29 @@
 # Built and run on Linux x86_64 (Docker Engine 29.10.1, 2026-12-22); scripts/compose_smoke.sh repeats
 # that. Run deploy/scripts/stage-release.sh first: without release_data/ production refuses to start.
 #
-# Base image pin: the tag below is an exact Python patch release on Debian 12 (bookworm).
-# To pin by digest (recommended for releases), resolve the digest and replace the tag with
-# tag@digest in BOTH FROM lines:
-#     docker buildx imagetools inspect python:3.10.19-slim-bookworm   # copy "Digest:"
-#     FROM python:3.10.19-slim-bookworm@sha256:<digest> AS builder
-# Docker Hub's API reported sha256:23f63358922e79a794f71be8f3723c84e5ccca9638af3f74456dc73d6184499e
-# for this tag on 2026-12-21; that value was NOT re-checked against the registry manifest.
-# Python 3.10 reaches upstream end of life in October 2026: moving to a supported Python needs
-# the dependency pins in requirements.txt re-tested first (owner decision, tracked in the docs).
+# Base image: Python 3.12 (security fixes until October 2028) on Debian 13, pinned to one exact build.
+# Until 2026-12-23 this was Python 3.10, which gets no fixes any more. numpy and scipy did not move, and
+# the published QRS and AF numbers came out the same (docs/regulatory/soup-register.md, R-1).
+# Move the pin: python scripts/image_pins.py --update, then rebuild and scripts/scan_images.sh.
 
 # ---------------------------------------------------------------------------------------
-FROM python:3.10.19-slim-bookworm AS builder
+FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /build
-RUN python -m venv /opt/venv
+RUN python -m venv --without-pip /opt/venv
 
-# Only requirements.txt is copied here, so this layer is rebuilt only when dependencies change.
-# --prefer-binary uses wheels wherever they exist (numpy, scipy, grpcio); paho-mqtt 1.6.1
-# ships only an sdist, and it is pure Python, so no compiler is needed for any pin.
-COPY requirements.txt .
-RUN /opt/venv/bin/pip install --prefer-binary -r requirements.txt
+# Only the lock is copied here, so this layer is rebuilt only when dependencies change. Every file pip
+# downloads must match a sha256 in it; an unlisted package fails the build. paho-mqtt 1.6.1 ships only
+# as source and is pure Python, so no compiler is needed.
+COPY requirements.lock .
+RUN pip --python /opt/venv/bin/python install --require-hashes -r requirements.lock
 
 # ---------------------------------------------------------------------------------------
-FROM python:3.10.19-slim-bookworm AS runtime
+FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
@@ -69,6 +64,10 @@ RUN groupadd --system --gid 10001 pulseai \
     && mkdir -p /app/audit /app/consent /anchor \
     && chown 10001:10001 /app/audit /app/consent /anchor \
     && chmod 0750 /app/audit /app/consent /anchor
+
+# Last, because it removes apt and useradd: everything in the base image that the API never runs.
+COPY slim_runtime.sh /tmp/slim_runtime.sh
+RUN sh /tmp/slim_runtime.sh && rm /tmp/slim_runtime.sh
 
 COPY --from=builder /opt/venv /opt/venv
 

@@ -70,8 +70,9 @@ updates:
       actions-minor-patch:
         update-types: ["minor", "patch"]
 
-  # Base images. Python 3.10 and the Node 20 builder are past end of life (soup-register.md R-1, R-2): a
-  # base-image move is an owner decision, so major updates are not proposed automatically.
+  # Base images. New builds and patch releases are proposed; a new Python or Node line is not, because the
+  # published numbers have to be reproduced on it first (docs/security/dependency-management.md, section 2).
+  # After any of these: scripts/scan_images.sh.
   - package-ecosystem: "docker"
     directory: "/backend"
     schedule:
@@ -95,3 +96,15 @@ updates:
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "docker"
+    directory: "/deploy/mosquitto"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies", "docker"]
+    commit-message:
+      prefix: "build(docker)"
+    ignore:
+      - dependency-name: "eclipse-mosquitto"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

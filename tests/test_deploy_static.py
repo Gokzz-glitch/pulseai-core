@@ -188,7 +188,10 @@ def test_broker_config_is_mounted_read_only(compose):
         assert m["type"] == "bind" and m["read_only"] is True
         assert m["source"].startswith(("./deploy/mosquitto/", SECRETS + "/broker"))
         assert m["bind"]["create_host_path"] is False, "a missing file must stop the deploy, not become a directory"
-    assert services(compose)["broker"]["image"].startswith("eclipse-mosquitto:2.")
+    assert services(compose)["broker"]["build"]["context"] == "./deploy/mosquitto"
+    dockerfile = "\n".join(logical_lines(ROOT / "deploy" / "mosquitto" / "Dockerfile"))
+    assert re.search(r"^FROM eclipse-mosquitto:2\.", dockerfile, re.M) and "apk upgrade" in dockerfile
+    assert dockerfile.endswith("USER 1883:1883")
     assert services(compose)["broker"]["user"] == "1883:1883", "its root entrypoint cannot work with cap_drop ALL"
     conf = (ROOT / "deploy" / "mosquitto" / "mosquitto.conf").read_text(encoding="utf-8")
     paths = re.findall(r"^(?:password_file|cafile|certfile|keyfile) (\S+)", conf, re.M)
@@ -334,8 +337,13 @@ def test_backend_runtime_has_no_build_tools_and_keeps_tini():
 
 def test_frontend_runtime_is_unprivileged_nginx_without_baked_secrets():
     text = "\n".join(logical_lines(FRONTEND_DOCKERFILE))
-    assert re.search(r"^FROM nginxinc/nginx-unprivileged:\S+ ", text + " ", re.M)
-    assert not re.search(r"^FROM nginx:", text, re.M)
+    runtime = "\n".join(stages(FRONTEND_DOCKERFILE)[-1])
+    # The official image starts as root. Everything that needs it has to go, or a read-only container without
+    # capabilities does not start: the `user` line, and the pid file and buffers outside /tmp.
+    assert re.search(r"^FROM nginx:\S+-alpine@sha256:", runtime, re.M)
+    assert "/^user /d" in runtime and "pid /tmp/nginx.pid" in runtime and "client_body_temp_path /tmp/" in runtime
+    assert re.findall(r"^USER (\S+)", runtime, re.M) == ["101"], "and never back to root"
+    assert runtime.index("USER 101") < runtime.index("nginx -t"), "the test of the configuration runs as that user"
     assert "EXPOSE 8080" in text and "EXPOSE 80 " not in text + " "
     assert "VITE_PULSEAI_API_KEY" not in text
     assert "ARG VITE_BACKEND_URL=" in text

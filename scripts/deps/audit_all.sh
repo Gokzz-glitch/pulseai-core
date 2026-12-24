@@ -30,7 +30,7 @@ status=0
 
 python_audit() {
   command -v uv >/dev/null 2>&1 || { echo "uv not found; cannot build the audit venv" >&2; status=1; return; }
-  uv venv -q --python 3.10 "$TMP/venv" 2>/dev/null || uv venv -q "$TMP/venv" || { status=1; return; }
+  uv venv -q --python 3.12 "$TMP/venv" 2>/dev/null || uv venv -q "$TMP/venv" || { status=1; return; }
   uv pip install -q --python "$TMP/venv/bin/python" pip-audit || { status=1; return; }
   echo "== pip-audit $("$TMP/venv/bin/pip-audit" --version 2>&1 | tail -1)"
   local lock

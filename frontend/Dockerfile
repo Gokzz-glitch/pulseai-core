@@ -1,17 +1,12 @@
-# PULSEAI dashboard image: build stage (Node) + unprivileged nginx runtime.
+# PULSEAI dashboard image: build stage (Node) + nginx runtime that never has root.
 #
 # Built and run on Linux x86_64 (Docker Engine 29.10.1, 2026-12-22); scripts/compose_smoke.sh repeats
 # that (see docs/ops/deployment.md for what it checks).
 #
-# Base image pins (exact tags; pin by digest for releases, see backend/Dockerfile):
-#   docker buildx imagetools inspect node:22-alpine3.22
-#   docker buildx imagetools inspect nginxinc/nginx-unprivileged:1.28-alpine
-# Docker Hub's API reported these digests on 2026-12-21 (NOT re-checked against the registry):
-#   node:22-alpine3.22                        sha256:cd7807368cf24826297cbad5dca1a44972ccfd770647db52a8c7589eb4599ac8
-#   nginxinc/nginx-unprivileged:1.28-alpine   sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
-# Node 22 is used because Vite 8 needs Node >= 20.19 or >= 22.12 and Node 20 is past end of life.
+# Both base images are pinned to one exact build. Move the pins: python scripts/image_pins.py --update,
+# then rebuild and scripts/scan_images.sh. Vite 8 needs Node >= 20.19 or >= 22.12; Node is not shipped.
 
-FROM node:22-alpine3.22 AS build
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /app
 
 # --ignore-scripts: dependency lifecycle scripts do not run during the build (supply-chain
@@ -30,7 +25,9 @@ ENV VITE_BACKEND_URL=$VITE_BACKEND_URL
 RUN npm run build
 
 # ---------------------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.28-alpine AS runtime
+# The official image, not nginxinc/nginx-unprivileged: on 2026-12-23 that one still shipped nginx 1.30.6 of
+# October, three security releases behind. The official image had 1.30.9 on the day it came out.
+FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
@@ -52,11 +49,24 @@ ENV NGINX_ENVSUBST_FILTER=^PULSEAI_ \
     PULSEAI_TRUSTED_PROXY=172.16.0.0/12 \
     PULSEAI_DNS_RESOLVER=127.0.0.11
 
-# The base image's stock server block would otherwise answer if rendering ever failed.
-USER root
-RUN rm -f /etc/nginx/conf.d/default.conf \
+# Alpine's security updates, and out goes what the dashboard never uses: four nginx modules that
+# nginx.conf does not load, with the image and XML libraries behind them, and curl.
+# Docker reuses this layer until the date changes; scan_images.sh fails when newer fixes are out.
+ARG PATCHED_ON=2026-12-23
+RUN echo "Alpine packages as of $PATCHED_ON" \
+    && apk del --no-cache curl nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt \
+    && apk upgrade --no-cache
+
+# nginx as uid 101 from the first instruction on: no `user` line (it needs root), and the pid file and the
+# buffers go to /tmp, the only writable place in a read-only container. nginx.conf listens on 8080.
+# The base image's stock server block goes too: it would answer if rendering the template ever failed.
+RUN sed -i -e '/^user /d' -e 's,^pid .*,pid /tmp/nginx.pid;,' \
+        -e '/^http {/a client_body_temp_path /tmp/client_temp; proxy_temp_path /tmp/proxy_temp; fastcgi_temp_path /tmp/fastcgi_temp; uwsgi_temp_path /tmp/uwsgi_temp; scgi_temp_path /tmp/scgi_temp;' \
+        /etc/nginx/nginx.conf \
+    && rm -f /etc/nginx/conf.d/default.conf \
     && chown 101:0 /etc/nginx/conf.d
 USER 101
+RUN nginx -t && rm -rf /tmp/*
 
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
