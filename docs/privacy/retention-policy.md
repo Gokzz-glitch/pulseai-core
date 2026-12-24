@@ -39,7 +39,8 @@ configurable. The code enforces what the "Enforced by" column says and nothing m
 
 1. Decide and document log rotation for the audit chain and the container logs (GAP-09).
 2. Add a Firebase expiry or delete job, or leave Firebase off.
-3. Put the ledger on its own volume and define backup retention that matches this table. The
-   deployment files do not yet mount `PULSEAI_CONSENT_LEDGER_PATH` anywhere writable for the
-   non-root container user (integration note in the A04 report).
+3. Define backup retention that matches this table. The compose file keeps the ledger on its own
+   volume (`pulseai-consent`, mounted at `/app/consent`). On any other platform, mount lasting
+   storage there: the image writes to that folder by default, and without a volume the ledger is
+   lost with the container.
 4. Have a lawyer confirm or replace the numbers above.
