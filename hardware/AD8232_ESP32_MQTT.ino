@@ -1,7 +1,8 @@
 // PULSEAI ECG front end: AD8232 -> ESP32 -> MQTT, frame v2 (docs/protocol/frame-v2.md).
 //
-// STATUS: NOT COMPILED AND NOT RUN ON HARDWARE (GAP-04 / GAP-05). Written conservatively against the
-// arduino-esp32 core; see hardware/README.md for the exact compile steps and the bench checklist.
+// STATUS: NOT RUN ON HARDWARE (GAP-04 / GAP-05). It compiles with the pinned tools, its MAC self-test passes
+// in an ESP32 emulator, and its frames are checked against the backend on a PC (scripts/firmware_build.py,
+// tests/test_firmware_sketch.py). Wi-Fi, TLS, ADC and timing on a real board are untested: hardware/README.md.
 //
 // ELECTRICAL SAFETY: the AD8232 module and ESP32 board are not medical-grade and have
 // not been tested to IEC 60601-1. When electrodes are on a person, run the board from
@@ -21,6 +22,11 @@
 // Secrets (WiFi, broker, CA certificate, per-device HMAC key) live in secrets.h, which is gitignored.
 // Copy secrets.h.example to secrets.h and fill it in. The HMAC key is NEVER printed.
 
+#include <Arduino.h>
+// Pinned: core 3.3.13 (hardware/toolchain.json). Core 4 removed the mbedtls_md_hmac_* calls and does not build this.
+#if !defined(ESP_ARDUINO_VERSION_MAJOR) || ESP_ARDUINO_VERSION_MAJOR != 3
+#error "This sketch is built with the esp32 board package 3.3.13: arduino-cli core install esp32:esp32@3.3.13"
+#endif
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
@@ -42,13 +48,17 @@
 #endif
 
 // Legacy unsequenced outputs (USB serial lines, Bluetooth serial) carry no timing evidence. They are
-// OFF by default and exist only for bench debugging. Enable with -DPULSEAI_LEGACY_OUTPUTS=1.
+// OFF by default and exist only for bench debugging. Enable with -DPULSEAI_LEGACY_OUTPUTS=1 and the board
+// option PartitionScheme=huge_app: with Bluetooth the program does not fit the default partition (135 %).
 #ifndef PULSEAI_LEGACY_OUTPUTS
 #define PULSEAI_LEGACY_OUTPUTS 0
 #endif
 #if PULSEAI_LEGACY_OUTPUTS
 #include <BluetoothSerial.h>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"   // Espressif drops it in core 4; so will this option
 BluetoothSerial SerialBT;
+#pragma GCC diagnostic pop
 #endif
 
 // ---------------------------------------------------------------------------------------------
@@ -58,8 +68,12 @@ static const int FS_HZ = 250;
 static const int BATCH_N = 25;                        // 100 ms of signal per MQTT message
 static const int64_t SAMPLE_PERIOD_US = 1000000LL / FS_HZ;   // 4000 us
 static const int RING_SLOTS = 64;                     // 6.4 s of backlog (TLS handshake, brief outages)
-static const int MAX_PUBLISH_PER_LOOP = 4;
-static const int MQTT_BUFFER_BYTES = 512;             // a 25-sample frame is about 300 bytes
+// At most 16 batches a second while catching up (live data is 10). The backend refuses a device above 20 a second after
+// a burst of 40 (PULSEAI_DEVICE_MAX_BATCHES_PER_S), so sending the whole ring at once would lose part of it.
+static const unsigned long PUBLISH_SPACING_MS = 60;
+static const int MQTT_BUFFER_BYTES = 512;             // a 25-sample frame is at most 308 bytes, plus topic and header
+static const uint32_t CONNECT_TIMEOUT_MS = 5000;      // TCP connect and socket writes (library default: 30 s)
+static const unsigned long HANDSHAKE_TIMEOUT_S = 10;  // TLS handshake (library default: 120 s)
 
 // AD8232 pins
 static const int pinLOPlus = 34;    // LO+
@@ -80,7 +94,7 @@ static std::atomic<uint32_t> droppedBatches(0);   // diagnostic only; never put 
 static Batch cur;
 static int curN = 0;
 static uint32_t nextSeq = 0;
-static uint32_t bootId = 0;
+static uint32_t bootId = 0;          // 0 = not drawn yet, see ensureBootId()
 static uint8_t deviceKey[32];
 static bool keyOk = false;
 static esp_timer_handle_t sampleTimer = NULL;
@@ -90,7 +104,15 @@ static char mqttTopic[64];
 WiFiClientSecure espClient;
 PubSubClient client(espClient);
 
-static bool mqttConfigured() { return strncmp(PULSEAI_MQTT_HOST, "YOUR_", 5) != 0; }
+static bool isPlaceholder(const char* value) { return strncmp(value, "YOUR_", 5) == 0; }
+static bool mqttConfigured() { return !isPlaceholder(PULSEAI_MQTT_HOST) && !isPlaceholder(PULSEAI_WIFI_SSID); }
+
+// Random per boot. The backend keeps the sequence numbers of a boot id and refuses an old one, so a repeated
+// value would lock the device out. esp_random() is a true random source only while the radio is on (Espressif's
+// esp_random.h), so it is drawn once Wi-Fi is connected, before the first frame is numbered.
+static void ensureBootId() {
+  while (bootId == 0) bootId = esp_random();
+}
 
 // ---------------------------------------------------------------------------------------------
 // Sampling: runs in the esp_timer task every 4000 us. No WiFi, no printing, no heap, no blocking.
@@ -243,10 +265,11 @@ static bool publishBatch(const Batch& b) {
   return client.publish(mqttTopic, (const uint8_t*)buf, (unsigned int)len, false);
 }
 
-// Never blocks for more than one short attempt, and never while sampling is at risk: sampling does not
-// depend on this loop at all.
+// A connection attempt can block this loop for up to CONNECT_TIMEOUT_MS + HANDSHAKE_TIMEOUT_S (plus the name
+// lookup). Sampling does not depend on this loop: it goes on, and what the ring cannot hold becomes a visible gap.
 static unsigned long lastWifiAttempt = 0;
 static unsigned long lastMqttAttempt = 0;
+static unsigned long lastPublish = 0;
 
 static void maintainConnections() {
   if (WiFi.status() != WL_CONNECTED) {
@@ -260,7 +283,8 @@ static void maintainConnections() {
   if (!mqttConfigured() || client.connected()) return;
   if (millis() - lastMqttAttempt < 5000UL) return;
   lastMqttAttempt = millis();
-  char clientId[40];
+  ensureBootId();
+  char clientId[52];   // "PulseAI-" + up to 32 + "-" + 8 hex digits
   snprintf(clientId, sizeof(clientId), "PulseAI-%s-%08lx", PULSEAI_DEVICE_ID, (unsigned long)bootId);
   if (client.connect(clientId, PULSEAI_MQTT_USER, PULSEAI_MQTT_PASSWORD)) {
     Serial.println("MQTT connected (TLS)");
@@ -269,30 +293,34 @@ static void maintainConnections() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.println("PulseAI ECG front end, frame v2 (NOT compiled/run on hardware by the author)");
+  Serial.println("PulseAI ECG front end, frame v2 (not tested on hardware: hardware/README.md)");
 #if PULSEAI_LEGACY_OUTPUTS
   SerialBT.begin("PulseAI_Device");
 #endif
 
-  pinMode(pinLOPlus, INPUT);
-  pinMode(pinLOMinus, INPUT);
-  pinMode(pinOutput, INPUT);
-  analogReadResolution(12);
-  analogSetPinAttenuation(pinOutput, ADC_11db);
-
-  bootId = (uint32_t)esp_random();   // random per boot; a new boot id makes the backend reset its sequence
   keyOk = loadDeviceKey();
   if (!keyOk) Serial.println("ERROR: PULSEAI_DEVICE_KEY_HEX is not a valid 64-hex-char key; not publishing.");
   if (!deviceIdValid()) { keyOk = false; Serial.println("ERROR: PULSEAI_DEVICE_ID must match [A-Za-z0-9_-]{1,32}."); }
+  if (!mqttConfigured()) Serial.println("ERROR: Wi-Fi or broker host is still a YOUR_ placeholder in secrets.h; not publishing.");
   snprintf(mqttTopic, sizeof(mqttTopic), "pulseai/%s/ecg", PULSEAI_DEVICE_ID);
 #ifdef PULSEAI_SELFTEST
-  selfTest();
+  selfTest();   // before the ADC is touched: Espressif's emulator has none and stops there
 #endif
+
+  pinMode(pinLOPlus, INPUT);
+  pinMode(pinLOMinus, INPUT);
+  // For all channels: the per-pin call is refused until the pin has been read once. The first read also sets up
+  // the ADC driver (memory allocation), which must not happen inside the sampling timer.
+  analogReadResolution(12);
+  analogSetAttenuation(ADC_11db);
+  (void)analogRead(pinOutput);
 
   WiFi.mode(WIFI_STA);
   WiFi.begin(PULSEAI_WIFI_SSID, PULSEAI_WIFI_PASSWORD);
   lastWifiAttempt = millis();
   espClient.setCACert(PULSEAI_MQTT_CA_CERT);   // verify the broker; never setInsecure()
+  espClient.setConnectionTimeout(CONNECT_TIMEOUT_MS);
+  espClient.setHandshakeTimeout(HANDSHAKE_TIMEOUT_S);
   client.setServer(PULSEAI_MQTT_HOST, PULSEAI_MQTT_PORT);
   client.setBufferSize(MQTT_BUFFER_BYTES);
   client.setSocketTimeout(2);                  // seconds; keep a dead socket from stalling loop() for long
@@ -307,15 +335,12 @@ void loop() {
     // backend does not see a start-up gap.
     startSampling();
     client.loop();
-    int sent = 0;
-    uint32_t tail = ringTail.load(std::memory_order_relaxed);
-    while (sent < MAX_PUBLISH_PER_LOOP && tail != ringHead.load(std::memory_order_acquire)) {
-      const Batch& b = ring[tail % RING_SLOTS];
-      if (!client.connected()) break;                 // keep the batch for after the reconnect
-      publishBatch(b);                                // a failed publish drops this batch; seq gap tells the backend
-      tail++;
-      ringTail.store(tail, std::memory_order_release);
-      sent++;
+    const uint32_t tail = ringTail.load(std::memory_order_relaxed);
+    if (client.connected() && tail != ringHead.load(std::memory_order_acquire) &&
+        millis() - lastPublish >= PUBLISH_SPACING_MS) {
+      lastPublish = millis();
+      publishBatch(ring[tail % RING_SLOTS]);          // a failed publish drops this batch; seq gap tells the backend
+      ringTail.store(tail + 1, std::memory_order_release);
     }
   }
   delay(1);   // yield; the sampling timer runs in its own task and is not affected

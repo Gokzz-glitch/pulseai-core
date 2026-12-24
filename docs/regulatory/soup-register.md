@@ -46,7 +46,7 @@ slow (12-36), stale (> 36). It says nothing about code quality.
 * Frontend: `frontend/` (the image built by `docker-compose.prod.yml`) has **0 npm advisories**, including dev tools.
   The legacy viewer `frontend_runtime/`, whose dev tool chain carried 22 advisories (2 critical, 9 high), was deleted
   from the repository on 2026-12-22 together with `start_demo.bat`, which ran it.
-* Firmware libraries are not pinned anywhere in the repository: versions are UNVERIFIED.
+* The two libraries of the current ESP32 sketch are pinned since 2026-12-24 (section 6). The legacy `Arduino/` files are not.
 
 ## 1. Python runtime: components that matter for safety or are chosen directly
 
@@ -387,14 +387,14 @@ become unreviewed SOUP at whatever version pip picks.
 
 ## 6. Firmware and device (ESP32)
 
-No library or board-package version is recorded in the repository (no `platformio.ini`, `sketch.yaml`,
-`library.properties` or lock). Every version below is **UNVERIFIED** and must be read from the Arduino IDE or
-the build that produced the binary on the device.
+The current sketch is compiled with the versions in `hardware/toolchain.json`, checked by SHA-256
+(`scripts/firmware_build.py`). That says what we build with, not what is on a device: no board has been flashed from it, so for
+a device that already exists the version is **UNVERIFIED**, and so is everything in the rows of the legacy `Arduino/` files.
 
 | Component | Used in | Purpose | Version | Licence (upstream, not checked here) | Notes |
 |---|---|---|---|---|---|
-| arduino-esp32 core (WiFi, WiFiClientSecure, BluetoothSerial, bundled mbedTLS) | `hardware/AD8232_ESP32_MQTT.ino` | Wi-Fi, TLS to the broker, Bluetooth serial | UNVERIFIED (not pinned) | LGPL-2.1 for the core is what I remember; UNVERIFIED | TLS is only as good as the bundled mbedTLS in that core version. Frame v2 work (HMAC) will depend on it. |
-| PubSubClient | `hardware/AD8232_ESP32_MQTT.ino` | MQTT client on the device | UNVERIFIED (not pinned) | MIT is what I remember; UNVERIFIED | Maintenance state and the default 256-byte packet buffer limit were not checked. Batches larger than the buffer are dropped silently unless `setBufferSize` is used (not verified in this review). |
+| arduino-esp32 core (WiFi, WiFiClientSecure, BluetoothSerial, bundled mbedTLS) | `hardware/AD8232_ESP32_MQTT.ino` | Wi-Fi, TLS to the broker, HMAC of every batch; Bluetooth serial only in a bench build | 3.3.13 with mbedTLS 3.6.7 (on a device: UNVERIFIED) | LGPL-2.1-or-later (its `package.json`); parts have their own licences, not reviewed | Known vulnerabilities of this version were not looked up. Built without certificate dates and TLS 1.3. Core 4 removes the HMAC calls the sketch uses. |
+| PubSubClient | `hardware/AD8232_ESP32_MQTT.ino` | MQTT client on the device | 2.8.0 (on a device: UNVERIFIED) | MIT (licence file in the package) | Released 2020. A message above the packet buffer is refused; the sketch sets 512 bytes and a full frame fits (tested on a PC). |
 | Firebase_ESP_Client (with `addons/TokenHelper.h`, `addons/RTDBHelper.h`) | `Arduino/ECG_Test.ino.cpp` (legacy sketch) | Direct device-to-Firebase upload, legacy | UNVERIFIED (not pinned) | UNVERIFIED | Legacy path; the product path is MQTT. Credentials were redacted (see PROVENANCE.md). |
 | Prebuilt bootloader images `Arduino/ECG_Test.ino.bootloader*.bin` | `Arduino/` | Opaque binaries committed to the repository | UNVERIFIED | UNVERIFIED | Origin and the toolchain version that produced them are not documented. Do not flash them to a device that is used on people. |
 | ESP32 module and AD8232 front end | hardware | Hardware, not software | n/a | n/a | Listed because firmware behaviour depends on them. See GAP-01. |
@@ -474,7 +474,7 @@ table is in the git history of this file (before 2026-12-22).
 |---|---|---|---|
 | R-1 | Closed 2026-12-23: Python 3.10 was past end of life | - | Image, CI and locks on 3.12; reproduction identical before and after (evidence file above) |
 | R-2 | Closed 2026-12-23: Node 20 build image was past end of life | - | Node 22, pinned by digest. Next move before April 2027 |
-| R-3 | Firmware library versions unknown (section 6) | Cannot be read from the repository | Owner records versions from the Arduino IDE, then pin them |
+| R-3 | Firmware libraries pinned 2026-12-24, but not checked for known vulnerabilities; the version on any existing board is unknown (section 6) | No scanner here covers Arduino packages | Read the Espressif and Mbed TLS advisories at each firmware release; flash boards only from the pinned build |
 | R-4 | numpy 1.26.4 / scipy 1.13.1 / paho-mqtt 1.6.1 / pyserial 3.5 are behind or unmaintained | Frozen on purpose (numeric results) or breaking change (paho 2.x) | Re-evaluate at the next algorithm revision, with a full reproduction |
 | R-5 | Closed 2026-12-22: `frontend_runtime/` dev-tool advisories (8.3) | - | Directory deleted |
 | R-6 | GitHub Actions are mutable tags. (Base images: closed 2026-12-23, digest-pinned and scanned) | Needs GitHub access to look up the commits; Actions does not run here (billing) | CI owner: pin to commit SHAs before relying on that workflow |

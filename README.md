@@ -105,8 +105,8 @@ In production mode (the Docker stack always runs in it) the call also needs `"co
 
 MQTT: run your own broker. Public test brokers are refused; any broker that is not
 on the same machine needs `PULSEAI_MQTT_TLS=1` and a username (see `.env.example`).
-The firmware (`hardware/AD8232_ESP32_MQTT.ino`) has TLS and credential placeholders;
-those changes are not yet compiled or tested on hardware. With
+The firmware (`hardware/AD8232_ESP32_MQTT.ino`) compiles with pinned tools and its frames pass the
+backend on a PC; it has not run on a board (`hardware/README.md`). With
 `PULSEAI_DEPLOYMENT_ENV=production` the backend refuses to start without an API key,
 with a CORS wildcard, or with unsafe MQTT settings.
 

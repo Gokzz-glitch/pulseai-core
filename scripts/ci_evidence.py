@@ -35,7 +35,7 @@ NOT_RUN = (
     "job (anchore/sbom-action) has no local equivalent and was not run.",
     "Real browsers: the frontend stage runs the repository's vitest suite in Node only. No Chromium, Firefox or "
     "Safari session, no screenshot, no accessibility tool, no visual check of the dashboard.",
-    "Hardware: no ESP32 or AD8232 device, no firmware build (no Arduino toolchain here), no real ECG acquisition.",
+    "Hardware: no ESP32 or AD8232 device, no real ECG acquisition. scripts/firmware_build.py compiles the sketch; it is not a stage here.",
     "Also not run: this script under Windows or WSL2, release manifest signature verification (`--verify`), "
     "SHA-pinned workflow actions, any clinician, regulator or notified-body review.",
 )

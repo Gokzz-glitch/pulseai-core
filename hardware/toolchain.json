@@ -1,0 +1,50 @@
+{
+  "about": "What scripts/firmware_build.py compiles the sketch with. Versions, sizes and SHA-256 are Espressif's and Arduino's own; the addresses are their own download servers. Linux x86_64.",
+  "checked": "2026-12-24",
+  "board": "esp32:esp32:esp32",
+  "arduino_cli": {
+    "version": "1.6.1",
+    "url": "https://downloads.arduino.cc/arduino-cli/arduino-cli_1.6.1_Linux_64bit.tar.gz",
+    "sha256": "dfc19ec8da960ac5ab8b527a8964ce1ba9252b29bf025971c496efc3294f24c4"
+  },
+  "core": {
+    "version": "3.3.13",
+    "url": "https://dl.espressif.com/github_assets/espressif/arduino-esp32/releases/download/3.3.13/esp32-core-3.3.13.zip",
+    "sha256": "291aad293e0b3e94a02de0df17f0fbd8c37e79d6c1312c8b33873155f279ba5c",
+    "size": 51727306
+  },
+  "tools": [
+    {
+      "name": "esp-x32",
+      "version": "2610",
+      "url": "https://dl.espressif.com/github_assets/espressif/crosstool-NG/releases/download/esp-14.4.0_20261030/xtensa-esp-elf-14.4.0_20261030-x86_64-linux-gnu.tar.gz",
+      "sha256": "d7b9ee77762856423645c17a72d83d6cb143ae3c33ccc921138e9cd4cb69dd8c",
+      "size": 143652414
+    },
+    {
+      "name": "esptool_py",
+      "version": "5.3.1",
+      "url": "https://dl.espressif.com/github_assets/espressif/esptool/releases/download/v5.3.1/esptool-v5.3.1-linux-amd64.tar.gz",
+      "sha256": "e9cc641f8e4a0b644b52836d7a6b59f3c6d3261213c5ccc41f8f3c3035d06aa4",
+      "size": 83577947
+    },
+    {
+      "name": "esp32-libs",
+      "version": "3.3.13",
+      "url": "https://dl.espressif.com/github_assets/espressif/arduino-esp32/releases/download/3.3.13/esp32-libs-3.3.13.zip",
+      "sha256": "5c560afdcd770345b4714f087d4ec3a3e4a1e7ab0dc078bdab469456974a230e",
+      "size": 48507718
+    }
+  ],
+  "library": {
+    "name": "PubSubClient",
+    "version": "2.8.0",
+    "url": "https://downloads.arduino.cc/libraries/github.com/knolleary/PubSubClient-2.8.0.zip",
+    "sha256": "f0849b93a2b02e263a6c157c374d6103caefba753a47dcbef64bbec620b079fe"
+  },
+  "emulator": {
+    "version": "9.2.2-20260417",
+    "url": "https://dl.espressif.com/github_assets/espressif/qemu/releases/download/esp-develop-9.2.2-20260417/qemu-xtensa-softmmu-esp_develop_9.2.2_20260417-x86_64-linux-gnu.tar.xz",
+    "sha256": "0eecb2a34a5586c0e59110f77b9343b7b336e82fdb0e1a30e1dc1bab8a547e35"
+  }
+}

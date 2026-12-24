@@ -104,8 +104,9 @@ critical advisory in the update itself.
   listed nginx fixes only up to 1.30.7 while nginx's own advisories already required 1.30.9, so also read the nginx and
   Mosquitto security pages before a release.
 * Actions: Dependabot proposes updates weekly.
-* Firmware: no library version is pinned in the repository (register section 6). Record the Arduino IDE, core and library
-  versions that produced each shipped binary in the release manifest.
+* Firmware: compiler, board package and library are pinned by checksum in `hardware/toolchain.json` (register section 6). To
+  move them: change that file, run `scripts/firmware_build.py`, and read Espressif's and Mbed TLS's advisories, which no
+  scanner here covers. Record the versions of each shipped binary in the release manifest.
 
 ## 8. What this does not do
 

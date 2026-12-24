@@ -8,9 +8,10 @@
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# mosquitto, nginx, openssl and shellcheck: without them pytest skips the tests that use them.
+# g++ (runs the ESP32 sketch on this machine), mosquitto, nginx, openssl and shellcheck: without them pytest skips the
+# tests that use them.
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends git mosquitto nginx-light openssl shellcheck >/dev/null
+apt-get install -y -qq --no-install-recommends g++ git mosquitto nginx-light openssl shellcheck >/dev/null
 
 cp -a "$repo" /src && cd /src     # the source folder itself stays clean for the other steps
 git config --global --add safe.directory /src

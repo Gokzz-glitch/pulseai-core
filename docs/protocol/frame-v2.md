@@ -1,8 +1,8 @@
 # PulseAI frame v2: sequence-numbered ECG batches
 
 Status: backend parser, stream tracker and strip builder are implemented and unit-tested
-(`backend/frames.py`, `tests/test_frames_*.py`). The firmware that emits v2 frames has **not** been
-compiled or run on hardware (see `hardware/README.md`). Closes GAP-04 **in software only**.
+(`backend/frames.py`, `tests/test_frames_*.py`). The firmware that emits v2 frames compiles, and on a PC its frames pass
+this parser (`tests/test_firmware_sketch.py`); it has **not** run on hardware (`hardware/README.md`). Closes GAP-04 **in software only**.
 
 ## Why
 Every rhythm feature PulseAI computes is an RR interval. The v1 firmware published one unsequenced
@@ -115,4 +115,4 @@ Counted per code and never analysed, never reinterpreted as legacy samples: `pay
 ## Not covered
 Message authentication (device-auth module), confidentiality (broker TLS), time synchronisation to wall
 clock, firmware correctness on real hardware, and any clinical performance claim. The only tests are
-software simulations (`tests/frame_sim.py`); no real device stream has been measured.
+software simulations (`tests/frame_sim.py`, and the sketch itself on a PC); no real device stream has been measured.

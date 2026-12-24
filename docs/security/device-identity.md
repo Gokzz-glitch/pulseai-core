@@ -1,6 +1,6 @@
 # Device identity for ECG frames (GAP-06)
 
-Status: key-per-device MAC + broker ACL implemented and unit-tested; firmware signing unverified on hardware.
+Status: key-per-device MAC + broker ACL implemented and unit-tested; firmware signing checked in an emulator and on a PC, not on a board.
 Code: `backend/device_auth.py`, `scripts/provision_device.py`, `deploy/mosquitto/`. Runbook: `docs/ops/broker.md`.
 
 ## What a successful check proves
@@ -15,7 +15,7 @@ So: the batch was produced by a holder of that device's 32-byte key and was not 
 - `lo` (leads-off) is not in the MAC by design (C2): an attacker can set it, which can only make a strip worse, never better.
 - Confidentiality of ECG on the broker/backend side beyond TLS in transit; a compromised backend or broker host sees everything.
 - That the signal is a real heart: an attacker holding a key can sign a synthetic ECG.
-- Firmware correctness. The device-side HMAC and TLS code is A02's and has not run on hardware (UNVERIFIED).
+- Firmware correctness on a board. The device-side HMAC passes the known-answer vector in Espressif's emulator; TLS on the device has never run (UNVERIFIED).
 
 ## Threats considered
 | Threat | Control | Residual |

@@ -1362,6 +1362,11 @@
           "area": "A20",
           "status": "unchanged",
           "note": "A20 restarts the strip after a link drop, flood or silent device so samples are not joined across a hole. Per-sample sequence numbers and timing integrity (frame v2) remain A02's work; nothing here proves timing accuracy."
+        },
+        {
+          "area": "firmware build 2026-12-24",
+          "status": "partly closed",
+          "note": "The unchanged sketch runs on a PC against the real parser, device check and stream tracker (tests/test_firmware_sketch.py): a clean stream arrives sample for sample, an outage longer than the ring is a visible gap that is never analysed. Fixed on the way: a repeated boot number after a restart, and a backlog sent faster than the backend accepts. Not run on a board: real jitter and loss are unmeasured."
         }
       ]
     },
@@ -1378,6 +1383,11 @@
           "area": "A23",
           "status": "unchanged",
           "note": "Firmware HMAC and TLS still unverified on hardware (OG-04); no secure boot or flash encryption."
+        },
+        {
+          "area": "firmware build 2026-12-24",
+          "status": "partly closed",
+          "note": "Compiles without a warning with tools pinned by checksum (hardware/toolchain.json, scripts/firmware_build.py); the MAC passes the known-answer vector in the Espressif emulator. TLS and Wi-Fi were never tried on a board. The board does not check certificate dates."
         }
       ]
     },
@@ -1950,7 +1960,7 @@
       ],
       "gaps": [],
       "residual": [
-        "Firmware emitting frame v2 has not been compiled or run on hardware; real sample-clock jitter and real loss rate are unmeasured.",
+        "Firmware emitting frame v2 compiles and its frames pass the backend on a PC, but it has not run on hardware; real sample-clock jitter and real loss rate are unmeasured.",
         "MAC verification and key storage belong to the device-auth module."
       ]
     },

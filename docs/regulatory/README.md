@@ -59,7 +59,7 @@ tests and a CycloneDX SBOM on every push.
 4. For a clinical study (GAP-02/03): ethics committee approval, CTRI
    registration, cardiologist adjudication of 12-lead references.
 5. Ask CDSCO for its view on the class before a test-licence application.
-6. Compile and test the firmware's TLS changes on a real ESP32 (GAP-05).
+6. Flash the firmware and run the bench checklist in `hardware/README.md` on a real ESP32 (GAP-05). It compiles.
 
 ## Provenance
 

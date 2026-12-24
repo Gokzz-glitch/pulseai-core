@@ -40,9 +40,9 @@ Rates from `test_results/rhythm_eval_cinc2017.json` (CinC 2017 held-out half,
 | ID | Hazardous situation → harm | S | Controls (tested) | Residual, open gap |
 |---|---|---|---|---|
 | HAZ-001 | Fast sinus or SVT reported as VT → wrong emergency action | 4 | REQ-001 no VT output exists; REQ-004 over 120 bpm is inconclusive (test: fast regular rhythm is never VT) | Low |
-| HAZ-006 | Dropped or late samples distort RR intervals | 4 | none in code | **Open (GAP-04).** Firmware sends one unsequenced sample per MQTT message on a `millis()` loop; needs batched, sequenced, timestamped frames and a gap detector |
+| HAZ-006 | Dropped or late samples distort RR intervals | 4 | REQ-026 to REQ-030: numbered, time-stamped batches from a hardware timer; the backend refuses to analyse across a gap (tests, also with the sketch itself on a PC) | Medium: the sketch compiles but has not run on a board, so real jitter and loss are unmeasured (GAP-04) |
 | HAZ-007 | ECG before and after a leads-off gap joined into one strip | 3 | REQ-009 leads-off clears the buffer (test) | Low |
-| HAZ-008 | ECG read or injected through a public or unauthenticated broker | 4 | REQ-010 public brokers refused, TLS + username required off-host (tests) | Medium: firmware TLS not compiled or hardware-tested (GAP-05); no per-device identity (GAP-06) |
+| HAZ-008 | ECG read or injected through a public or unauthenticated broker | 4 | REQ-010 public brokers refused, TLS + username required off-host (tests) | Medium: firmware TLS compiles but was never tried on a board (GAP-05); per-device key and broker access rule in place, key readable from the board's flash (GAP-06) |
 | HAZ-009 | Unauthorised API access | 3 | REQ-010, REQ-011 constant-time key check, input limits (tests) | Medium: one shared key, visible in the dashboard bundle (GAP-07) |
 | HAZ-010 | Patient identifiers leak into logs or cloud | 3 | REQ-012 keyed pseudonymous IDs in audit and Firebase events; REQ-016 cloud gets no raw ECG (tests) | Medium: no DPDP notice/consent/erasure flow (GAP-08) |
 | HAZ-011 | Audit trail edited or forked | 2 | REQ-012 hash chain with `verify()` (test) | Low-medium: chain not anchored off-host, no retention policy (GAP-09) |
@@ -63,9 +63,9 @@ Rates from `test_results/rhythm_eval_cinc2017.json` (CinC 2017 held-out half,
    a cardiologist-read 12-lead reference (GAP-02, GAP-03).
 2. **HAZ-012: electrical safety.** Battery-only is a rule for people to follow,
    not a control.
-3. **HAZ-006: sample timing.** RR features assume an even sample grid at the
-   configured rate (backend `FS`); the firmware paces samples with `millis()`
-   and sends each one in its own message, so jitter and drops go unseen.
+3. **HAZ-006: sample timing.** RR features assume an even sample grid. Losses
+   are now visible to the backend, but the timer's real accuracy on a board has
+   not been measured.
 4. **HAZ-019: use beyond the intended use.** Labelling exists; usability
    evidence does not.
 

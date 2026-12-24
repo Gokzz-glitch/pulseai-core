@@ -48,7 +48,8 @@ cited by the traceability file: do not rename them.
 
 | Step | What it does | Fails when |
 |---|---|---|
-| `checks` | every stage of `ci_local.sh` in a clean Debian container, on the backend's Python image, with nginx, mosquitto, openssl and shellcheck installed | a stage fails or is skipped, or a test is skipped (one exception: it needs Docker Compose, which the next step runs) |
+| `checks` | every stage of `ci_local.sh` in a clean Debian container, on the backend's Python image, with g++, nginx, mosquitto, openssl and shellcheck installed | a stage fails or is skipped, or a test is skipped (one exception: it needs Docker Compose, which the next step runs) |
+| `firmware` | `firmware_build.py`: compiles the ESP32 sketch with the tools pinned in `hardware/toolchain.json` and runs its MAC self-test in Espressif's emulator; downloads about 330 MB | a variant does not compile, the compiler warns about the sketch, or the self-test does not pass |
 | `stack` | `compose_smoke.sh`: builds the three images, starts the production stack with the broker, checks it, restarts it, then backup, wipe and restore | any check fails |
 | `scan` | `scan_images.sh` on the images `stack` just tested: contents (SBOM) and known vulnerabilities | a critical or high finding has a fix |
 
