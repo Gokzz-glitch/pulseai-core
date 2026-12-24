@@ -131,6 +131,9 @@ def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: 
         for name in a.cases:
             want = expected[name]["expected"]["category"]
             panel.locator(f"button[data-record='{name}']").click()
+            # Until the server has answered, the page still shows the recording before this one, or the one that an
+            # earlier browser played. "Replaying <name>" appears only once this recording has started.
+            expect(page.get_by_test_id("replay-status")).to_contain_text(f"Replaying {name} ", timeout=15000)
             expect(page.get_by_test_id("replay-verdict")).to_be_visible(timeout=40000)
             expect(page.get_by_test_id("replay-status")).to_contain_text("Dataset label", timeout=5000)
             chip = page.get_by_test_id("result-chip").inner_text().strip()
