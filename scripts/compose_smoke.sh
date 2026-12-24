@@ -41,7 +41,8 @@ step() { printf '\n== %s\n' "$*"; }
 # By name: "down -v" leaves the volumes that the restore step made, and old audit data stops a new stack.
 VOLUMES=("$NAME-audit" "$NAME-consent" "$NAME-anchor" "$NAME-mqtt-data" "$NAME-tls")
 REMOVE="docker compose -p $NAME down -v --remove-orphans; docker volume rm -f ${VOLUMES[*]}"
-if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$NAME")$(docker volume ls -q --filter "name=^$NAME-")" ]; then
+# Exact names: cloudbuild_smoke.sh keeps its copy of the repository in a volume called $NAME-build-<number>.
+if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$NAME")$(docker volume inspect -f '{{.Name}}' "${VOLUMES[@]}" 2>/dev/null)" ]; then
   echo "compose_smoke: containers or volumes of an earlier run exist; remove them: $REMOVE" >&2
   rm -rf "$WORK"; exit 1
 fi
