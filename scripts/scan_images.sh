@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # List what is inside each image we ship (SBOM) and check it for known vulnerabilities.
 #
-#   bash scripts/scan_images.sh                    the three images of docker-compose.prod.yml, already built
+#   bash scripts/scan_images.sh                    the four images of docker-compose.prod.yml, already built
 #   bash scripts/scan_images.sh <image> [...]      other images
 #
 # Writes out/sbom/<image>.cdx.json (CycloneDX) and out/sbom/<image>.grype.json. Fails when a critical
@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SYFT=anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
 GRYPE=anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
-[ $# -gt 0 ] || set -- pulseai-backend:local pulseai-frontend:local pulseai-broker:local
+[ $# -gt 0 ] || set -- pulseai-backend:local pulseai-frontend:local pulseai-tls:local pulseai-broker:local
 out=out/sbom; mkdir -p "$out"
 work="$(mktemp -d)"; cid=""
 finish() { [ -z "$cid" ] || docker rm -f "$cid" >/dev/null 2>&1 || true; rm -rf "$work"; }

@@ -12,7 +12,9 @@ GAP-11 and does not close it: every deadline below is a **proposal, the owner de
 |---|---|---|
 | `backend/requirements.txt`, `requirements-ci.txt` | Direct dependencies, human-edited | Every line is an exact `==` pin; packages in both files carry the same version (tested). |
 | `backend/requirements.lock`, `requirements-ci.lock` | Complete resolved set with `sha256` hashes, generated | Never edited by hand. The first lines of each file hold the exact `uv pip compile ... --generate-hashes` command. Target: Python 3.12, linux x86_64 (`x86_64-manylinux_2_28`). |
-| `Dockerfile` (three), `cloudbuild.yaml`, `scripts/scan_images.sh` | Container images | Every image is pinned to its `sha256` digest; `scripts/image_pins.py` checks it and `--update` moves the pins. |
+| `scripts/demo/requirements-browser.lock` | Playwright for the browser check, with hashes | The version has to be the one in the image named in `scripts/compose_smoke.sh` (tested). |
+| `deploy/caddy/program/go.mod`, `go.sum` | Caddy and its libraries in the HTTPS entrance, with checksums | `scripts/deps/update_caddy.sh` moves them; then `scripts/compose_smoke.sh` and `scripts/scan_images.sh`. |
+| `Dockerfile` (four), `cloudbuild.yaml`, `scripts/scan_images.sh`, `scripts/compose_smoke.sh` | Container images | Every image is pinned to its `sha256` digest; `scripts/image_pins.py` checks it and `--update` moves the pins. |
 | `frontend/package-lock.json` | npm resolution with integrity hashes | Install with `npm ci --ignore-scripts`, never `npm install`, in CI and in images. |
 
 Install what ships from the lock: `pip install --require-hashes -r backend/requirements.lock`. The backend

@@ -23,7 +23,8 @@ def _tree(root, **files):
 def test_the_repository_pins_every_image():
     assert image_pins.problems(ROOT) == []
     named = {ref.partition("@")[0].partition(":")[0] for _, _, ref in image_pins.references(ROOT)}
-    assert named == {"python", "node", "nginx", "eclipse-mosquitto", "anchore/syft", "anchore/grype"}
+    assert named == {"python", "node", "nginx", "golang", "alpine", "eclipse-mosquitto", "anchore/syft", "anchore/grype",
+                     "mcr.microsoft.com/playwright/python"}
 
 
 def test_unpinned_images_are_found_wherever_they_are_named(tmp_path):

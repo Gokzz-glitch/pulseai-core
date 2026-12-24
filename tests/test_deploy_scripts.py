@@ -122,13 +122,15 @@ def test_restore_rejects_a_tampered_archive_before_writing(vols, tmp_path):
     assert not target.exists() or not any(target.rglob("*.txt"))
 
 
-def _evil_backup(tmp_path, member: tarfile.TarInfo, data: bytes | None = None) -> Path:
+def _evil_backup(tmp_path, member: tarfile.TarInfo, data: bytes | None = None, files_after: int = 0) -> Path:
     backup = tmp_path / "evil"
     backup.mkdir()
     for n in NAMES:
         with tarfile.open(backup / f"{n}.tar.gz", "w:gz") as tf:
             if n == "pulseai-audit":
                 tf.addfile(member, io.BytesIO(data) if data is not None else None)
+                for i in range(files_after):
+                    tf.addfile(tarfile.TarInfo(f"rotated/{i:06d}-{'x' * 80}.log"))
             else:
                 ok = tarfile.TarInfo("ok.txt")
                 ok.size = 2
@@ -160,6 +162,16 @@ def test_restore_rejects_symlinks_and_special_members(tmp_path):
     backup = _evil_backup(tmp_path, link)
     r = run(RESTORE, str(backup), env={"PULSEAI_VOLUME_ROOT": str(tmp_path / "t")})
     assert r.returncode != 0 and "links or special files" in r.stderr
+
+
+@pytest.mark.parametrize("name,kind,says", [("../escape.txt", tarfile.REGTYPE, "unsafe path"), ("link", tarfile.SYMTYPE, "links or special files")])
+def test_restore_finds_an_unsafe_member_ahead_of_a_long_listing(tmp_path, name, kind, says):
+    """The listing used to go through a pipe that broke at the first hit, and that counted as "no hit"."""
+    member = tarfile.TarInfo(name)
+    member.type, member.linkname = kind, "/etc/passwd" if kind == tarfile.SYMTYPE else ""
+    backup = _evil_backup(tmp_path, member, files_after=20000)
+    r = run(RESTORE, str(backup), env={"PULSEAI_VOLUME_ROOT": str(tmp_path / "t")})
+    assert r.returncode != 0 and says in r.stderr and not (tmp_path / "t").exists()
 
 
 def test_restore_refuses_archives_for_unknown_volumes(vols, tmp_path):

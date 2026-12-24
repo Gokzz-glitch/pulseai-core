@@ -5,13 +5,14 @@ ESP32 devices. PULSEAI is a research prototype for AF spot-check screening, not 
 (`docs/regulatory/intended-use.md`). Nothing here changes that.
 
 **Verification status.** The images were built and this stack was run, broker included, on Docker Engine
-29.10.1 with Compose v5.8.1 on Linux x86_64 (2026-12-22). `scripts/compose_smoke.sh` repeats that run with
+29.10.1 with Compose v5.8.1 on Linux x86_64 (2026-12-24). `scripts/compose_smoke.sh` repeats that run with
 throwaway secrets, its own project name, ports and volumes, and removes everything it made. It checks
 sign-in, roles, consent, analysis of two public strips, the WebSocket through nginx, signed device frames
 over MQTT with TLS (a simulated device, not an ESP32), revoking a device and removing a user while the
-stack runs, a restart, and backup, wipe and restore on real volumes.
-NOT run: Caddy in front of the stack, any other host or CPU architecture, a real ESP32, a load or flood
-test. Treat the first deploy on your host as a test deploy.
+stack runs, the HTTPS entrance with its own certificate authority, the dashboard in Chromium, Firefox and
+WebKit, a restart, and backup, wipe and restore on real volumes.
+NOT run: a certificate from Let's Encrypt, any other host or CPU architecture, a real ESP32, a phone, a load
+or flood test. Treat the first deploy on your host as a test deploy.
 
 ## Layout
 
@@ -19,6 +20,7 @@ test. Treat the first deploy on your host as a test deploy.
 |---|---|---|---|
 | frontend (nginx as UID 101, serves the SPA, proxies `/api` and `/ws`) | `pulseai-frontend:${PULSEAI_IMAGE_TAG}` | `front`, `app` | `${PULSEAI_BIND_ADDR:-127.0.0.1}:${PULSEAI_UI_PORT:-8080}` -> container 8080 |
 | backend (uvicorn, **one worker**, UID 10001) | `pulseai-backend:${PULSEAI_IMAGE_TAG}` | `app`, `mq` (both internal) | nothing (8000 stays inside) |
+| tls (Caddy as UID 10002, profile `with-tls`) | `pulseai-tls:${PULSEAI_IMAGE_TAG}` | `front` | `${PULSEAI_TLS_BIND_ADDR:-0.0.0.0}`, ports 80 and 443 -> 8080 and 8443. The only one open to other machines by default |
 | broker (mosquitto 2 with Alpine's security updates, profile `with-broker`) | `pulseai-broker:${PULSEAI_IMAGE_TAG}` | `mq`, `devices` | `${PULSEAI_MQTT_BIND_ADDR:-127.0.0.1}:${PULSEAI_MQTT_PUBLISHED_PORT:-8883}` -> 8883 (TLS only) |
 
 All containers: read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, memory/CPU/PID
@@ -35,6 +37,7 @@ State lives on named volumes, one per kind of record (retention and restore rule
 | `consent` | `/app/consent` | consent ledger (`PULSEAI_CONSENT_LEDGER_PATH`) |
 | `anchor` | `/anchor` | audit receipts (`PULSEAI_AUDIT_RECEIPT_PATH=/anchor/receipts.jsonl`) |
 | `mqtt-data` | broker `/mosquitto/data` | broker persistence (not backed up by default) |
+| `tls` | tls `/data` | certificates and the key of the own certificate authority (not backed up by default) |
 
 ## First deploy
 
@@ -75,10 +78,13 @@ State lives on named volumes, one per kind of record (retention and restore rule
 
        export PULSEAI_VERSION=<version> PULSEAI_REVISION=$(git rev-parse HEAD) PULSEAI_BUILD_DATE=$(date -u +%FT%TZ)
        export PULSEAI_IMAGE_TAG=$PULSEAI_VERSION
-       docker compose -f docker-compose.prod.yml --profile with-broker build
+       docker compose -f docker-compose.prod.yml --profile with-broker --profile with-tls build
        deploy/scripts/users.sh add <name> --role admin          # asks for the password; needs the image
        docker compose -f docker-compose.prod.yml up -d
        docker compose -f docker-compose.prod.yml --profile with-broker up -d            # with the broker
+       docker compose -f docker-compose.prod.yml --profile with-tls up -d               # with HTTPS for other machines
+
+   To write no profile again, put `COMPOSE_PROFILES=with-broker,with-tls` (or one of them) into `.env`.
 
    `users.sh add|remove|list` works while the stack runs; a removed user is refused on the next request.
 5. Check: `docker compose -f docker-compose.prod.yml ps` (backend and frontend healthy),
@@ -86,18 +92,20 @@ State lives on named volumes, one per kind of record (retention and restore rule
    audit chain/receipt verification (`docker compose -f docker-compose.prod.yml logs backend | head -50`).
    Point an external monitor at **`/api/health`**, not `/health`: nginx answers any path it does not know with
    the dashboard page and status 200, also when the API is down.
-6. Optional, before real use on this host: `scripts/compose_smoke.sh` (about two minutes after the images
-   are built). It does not touch the `pulseai` stack or its volumes.
-7. `scripts/scan_images.sh pulseai-{backend,frontend,broker}:$PULSEAI_IMAGE_TAG` lists what is in the images and checks it for
+6. Optional, before real use on this host: `scripts/compose_smoke.sh` (about four minutes after the images
+   are built, plus a 1 GB browser image the first time; `BROWSER=0` leaves the browsers out). It does not touch the
+   `pulseai` stack or its volumes.
+7. `scripts/scan_images.sh pulseai-{backend,frontend,broker,tls}:$PULSEAI_IMAGE_TAG` lists what is in the images and checks it for
    known vulnerabilities. Repeat it weekly on the running tag: new holes are found in images that do not change.
 
 ## TLS
 
-The dashboard front door speaks plain HTTP on loopback. Put Caddy in front (`deploy/caddy/README.md`):
-`deploy/caddy/Caddyfile` for a real domain (automatic HTTPS), `deploy/caddy/Caddyfile.lan` for a LAN
-(internal CA; install its root certificate on each client). After moving to HTTPS set
-`CORS_ALLOW_ORIGINS`, `VITE_BACKEND_URL` (rebuild the frontend) and, if the browser blocks the
-WebSocket, `PULSEAI_CSP_CONNECT_EXTRA`. HSTS is only sent when the request arrived over TLS.
+The dashboard front door speaks plain HTTP on loopback. For other machines set `PULSEAI_DOMAIN` and
+`PULSEAI_TLS` in `.env` and start the profile `with-tls` (`deploy/caddy/README.md`): an own certificate
+authority for a network without a public name, or a certificate from Let's Encrypt. Never publish port 8080
+instead: passwords and heart data would cross the network unencrypted. Nothing else changes, because the
+dashboard talks to the address it was opened with. `CORS_ALLOW_ORIGINS` is only for pages served from
+another address. HSTS is only sent when the request arrived over TLS.
 
 ## Upgrade
 
@@ -105,6 +113,8 @@ WebSocket, `PULSEAI_CSP_CONNECT_EXTRA`. HSTS is only sent when the request arriv
 2. `git fetch && git checkout <new-tag>`; re-run the release checks and `stage-release.sh`.
 3. New `PULSEAI_IMAGE_TAG`, then `docker compose -f docker-compose.prod.yml up -d --build` (with
    `--profile with-broker` if you run the broker: since 2026-12-23 it is built here and carries the same tag).
+   From a version before 2026-12-24, `up` without `--build` keeps the old dashboard image, and that one fails on
+   every machine: its page looks for the API at `http://localhost:8000`. A `VITE_BACKEND_URL` line in `.env` does nothing any more.
 4. Verify as in step 5 above. If it fails, roll back (below). Record the tag and time in your change log.
 
 ## Rollback
@@ -122,7 +132,7 @@ restarts it, including when the backup fails. Restore refuses to run while the b
 non-empty volumes without `-f` (which saves the current content first). Restoring discards audit entries
 written after the backup; record that. Run the restore as root on the host: it writes into the volume
 directories, and it creates the volumes first when the host is new. Not covered: `.env` and `deploy/secrets/`
-(keep them in your own secret store), the broker volume, and encryption (archives are not encrypted: encrypt before copying
+(keep them in your own secret store), the volumes of the broker and of the HTTPS entrance (`deploy/caddy/README.md`), and encryption (archives are not encrypted: encrypt before copying
 them off the host). No schedule is installed; use cron or a systemd timer and test a restore on a spare
 host before relying on it.
 
@@ -149,6 +159,8 @@ write-once or off-box location on a schedule (not provided).
 | `PULSEAI_SECRETS_DIR`, `PULSEAI_ENV_FILE` | `./deploy/secrets`, `.env` | where the secret files and the backend's settings are |
 | `PULSEAI_USERS_FILE`, `PULSEAI_DEVICE_KEYS_FILE`, `PULSEAI_MQTT_CA_FILE` | fixed in compose | paths under `/run/pulseai` inside the backend |
 | `PULSEAI_TRUSTED_PROXY_HOPS` | `1` (fixed in compose) | the bundled nginx passes on exactly one client address; with `0` all users share one sign-in throttle |
+| `PULSEAI_DOMAIN`, `PULSEAI_TLS` | empty; the profile `with-tls` needs both | name of the HTTPS entrance; `internal` or an e-mail address |
+| `PULSEAI_TLS_BIND_ADDR`, `PULSEAI_HTTP_PUBLISHED_PORT`, `PULSEAI_HTTPS_PUBLISHED_PORT` | `0.0.0.0`, `80`, `443` | where the HTTPS entrance listens |
 | `PULSEAI_BIND_ADDR`, `PULSEAI_UI_PORT`, `PULSEAI_NAME`, `PULSEAI_IMAGE_TAG` | `127.0.0.1`, `8080`, `pulseai`, `local` | publish address/port, resource prefix, image tag |
 
 ## What is not hardened
@@ -157,10 +169,10 @@ write-once or off-box location on a schedule (not provided).
 - One worker is deliberate (audit chain, receipt counter, replay source are per-process state; `docs/adr/0002`).
 - No WAF, no IDS/IPS, no intrusion alerting, no host hardening or patching of the OS and Docker Engine.
 - Secrets sit in an env file and mounted files, not a secret manager; no key rotation procedure yet.
-- Images are scanned and their base images pinned by digest, but not signed or attested. 27 high findings in the backend image
-  and 3 in the broker had no fix from Debian or Alpine on 2026-12-23 (`docs/regulatory/soup-register.md`, 8.5).
+- Images are scanned and their base images pinned by digest, but not signed or attested. 27 high findings in the backend image,
+  3 in the broker and 1 in the HTTPS entrance had no fix on 2026-12-24 (`docs/regulatory/soup-register.md`, 8.5).
 - The audit anchor is same-host unless you do the extra step above; backups are unencrypted and unscheduled.
-- No rate limiting at the TLS proxy; nginx and the API apply their own limits only.
+- No rate limiting at the HTTPS entrance; nginx and the API apply their own limits only, per client address.
 - The broker's certificates and ACLs belong to `deploy/mosquitto/`; this stack only mounts them read-only.
 - When Firebase is not configured the backend logs one `Firebase key not found` error at each start; it is harmless.
 - Exercised with Docker on one Linux machine only (see Verification status).

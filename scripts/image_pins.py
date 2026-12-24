@@ -30,7 +30,7 @@ FROM = re.compile(rf"^\s*FROM\s+(?:--\S+\s+)*({REF})(?:\s+AS\s+(\S+))?", re.I)
 COPY_FROM = re.compile(rf"^\s*COPY\s+.*--from=({REF})", re.I)
 YAML_IMAGE = re.compile(rf"^\s*-?\s*(?:image|name):\s*[\"']?({REF})[\"']?\s*(?:#.*)?$")
 # In shell lines there is no keyword to go by, so look for the images we use, by name.
-SHELL = re.compile(r"(?<![\w./-])((?:python|node|nginx|eclipse-mosquitto|anchore/\w+):[\w.-]+(?:@sha256:[0-9a-f]{64})?)")
+SHELL = re.compile(r"(?<![\w./-])((?:python|node|nginx|eclipse-mosquitto|anchore/\w+|mcr\.microsoft\.com/[\w./-]+):[\w.-]+(?:@sha256:[0-9a-f]{64})?)")
 
 
 def _files(root: Path):

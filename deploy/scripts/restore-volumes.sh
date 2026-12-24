@@ -56,12 +56,15 @@ for a in "${ARCHIVES[@]}"; do
     "${NAME}-audit"|"${NAME}-consent"|"${NAME}-anchor") ;;
     *) echo "unexpected archive ${a} (expected ${NAME}-audit|consent|anchor)" >&2; exit 1 ;;
   esac
-  # 2. archive member checks
-  if tar -tzf "${BACKUP_DIR}/${a}" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+  # 2. archive member checks. Never "tar | grep -q": grep stops at the first hit, a long listing then
+  # ends in a broken pipe, and with pipefail that reads as "nothing found".
+  names="$(tar -tzf "${BACKUP_DIR}/${a}")"
+  kinds="$(tar -tvzf "${BACKUP_DIR}/${a}" | cut -c1)"
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' <<< "$names"; then
     echo "unsafe path in ${a}; refusing" >&2
     exit 1
   fi
-  if tar -tvzf "${BACKUP_DIR}/${a}" | cut -c1 | grep -Evq '^[-d]$'; then
+  if grep -Evq '^[-d]$' <<< "$kinds"; then
     echo "${a} contains links or special files; refusing" >&2
     exit 1
   fi

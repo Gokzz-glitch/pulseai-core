@@ -3,6 +3,7 @@ import { ApiError, createApi, type Api } from './api';
 import AppHeader from './components/AppHeader';
 import ConsentStep from './components/ConsentStep';
 import Dashboard from './components/Dashboard';
+import Guard from './components/Guard';
 import PatientStep from './components/PatientStep';
 import SafetyBanner from './components/SafetyBanner';
 import SignIn from './components/SignIn';
@@ -111,7 +112,7 @@ export default function App({ api: injected }: AppProps) {
 
   return (
     <div className="app-shell">
-      {motion.allowed && <Suspense fallback={null}><Decor /></Suspense>}
+      {motion.allowed && <Guard fallback={null}><Suspense fallback={null}><Decor /></Suspense></Guard>}
       <a className="skip-link" href="#main">Skip to main content</a>
       <div className="app-wrapper">
         <SafetyBanner />

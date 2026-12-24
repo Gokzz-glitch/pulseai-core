@@ -108,3 +108,25 @@ updates:
     ignore:
       - dependency-name: "eclipse-mosquitto"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: "docker"
+    directory: "/deploy/caddy"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies", "docker"]
+    commit-message:
+      prefix: "build(docker)"
+
+  # The program in the HTTPS entrance: Caddy and its libraries. scripts/deps/update_caddy.sh does the same by hand.
+  - package-ecosystem: "gomod"
+    directory: "/deploy/caddy/program"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      caddy:
+        patterns: ["*"]

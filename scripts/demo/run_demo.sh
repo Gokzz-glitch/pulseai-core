@@ -52,7 +52,7 @@ services:
       PULSEAI_FIDUCIARY_NAME: "Local demo (no real deployer)"
       PULSEAI_GRIEVANCE_CONTACT: "none (local demo)"
 YML
-  export CORS_ALLOW_ORIGINS="http://localhost:$UI" VITE_BACKEND_URL="http://localhost:$UI"
+  export CORS_ALLOW_ORIGINS="http://localhost:$UI"
   read -r -a EXTRA <<< "${COMPOSE_EXTRA:-}"
   COMPOSE=(docker compose -f docker-compose.prod.yml -f "$D/compose.demo.yml" ${EXTRA[@]:+"${EXTRA[@]}"})
   if [ "${BUILD:-1}" = 1 ]; then deploy/scripts/stage-release.sh; "${COMPOSE[@]}" build; fi
@@ -71,7 +71,7 @@ PY="${PYTHON:-python3}"
 if ! "$PY" -c 'import playwright' 2>/dev/null; then
   if [ ! -x .venv-demo/bin/python ]; then
     python3 -m venv .venv-demo
-    .venv-demo/bin/pip install -q playwright
+    .venv-demo/bin/pip install -q --require-hashes -r scripts/demo/requirements-browser.lock
   fi
   PY=.venv-demo/bin/python
 fi

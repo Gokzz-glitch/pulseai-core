@@ -887,14 +887,14 @@
     },
     {
       "id": "REQ-068",
-      "text": "Only the dashboard front door (and the optional device broker, TLS only) is published, on loopback by default; the backend sits on internal networks with no route out unless an egress override is applied explicitly.",
+      "text": "The dashboard front door and the optional device broker (TLS only) are published on loopback by default; only the optional HTTPS entrance is open to other machines; the backend sits on internal networks with no route out unless an egress override is applied explicitly.",
       "standards": [
         "IEC 81001-5-1 (informative alignment)",
         "DPDP Act 2023 (security safeguards)"
       ],
       "tests": [
         "tests/test_deploy_static.py::test_networks_isolate_the_backend_and_broker",
-        "tests/test_deploy_static.py::test_only_frontend_and_broker_publish_ports_and_on_loopback",
+        "tests/test_deploy_static.py::test_only_the_https_entrance_is_open_to_other_machines_by_default",
         "tests/test_deploy_static.py::test_egress_override_only_adds_the_egress_network"
       ]
     },

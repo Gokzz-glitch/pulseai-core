@@ -1,4 +1,4 @@
-"""Static checks for the deployment files: compose, Dockerfiles, .dockerignore, Caddyfiles.
+"""Static checks for the deployment files: compose, Dockerfiles, .dockerignore, Caddy.
 
 No Docker daemon is needed or used. These checks catch regressions in the hardening
 choices (REQ-067..REQ-069); they do not prove an image builds or a container starts.
@@ -52,8 +52,9 @@ def services(compose):
 # ---------------------------------------------------------------- compose ----
 
 def test_compose_parses_with_expected_services(compose):
-    assert set(services(compose)) == {"backend", "frontend", "broker"}
+    assert set(services(compose)) == {"backend", "frontend", "tls", "broker"}
     assert services(compose)["broker"]["profiles"] == ["with-broker"]
+    assert services(compose)["tls"]["profiles"] == ["with-tls"]
     for name in ("backend", "frontend"):
         assert "profiles" not in services(compose)[name]
 
@@ -116,18 +117,21 @@ def test_networks_isolate_the_backend_and_broker(compose):
     backend_nets = set(services(compose)["backend"]["networks"])
     assert backend_nets == {"app", "mq"}, "backend must have no network with a route out by default"
     assert set(services(compose)["frontend"]["networks"]) == {"front", "app"}
+    assert set(services(compose)["tls"]["networks"]) == {"front"}, "the HTTPS entrance reaches the dashboard only"
     assert set(services(compose)["broker"]["networks"]) == {"mq", "devices"}
     for name in backend_nets:
         assert nets[name].get("internal") is True
 
 
-def test_only_frontend_and_broker_publish_ports_and_on_loopback(compose):
+def test_only_the_https_entrance_is_open_to_other_machines_by_default(compose):
     assert "ports" not in services(compose)["backend"], "the API is reachable only through the front door"
     for name in ("frontend", "broker"):
         for mapping in services(compose)[name]["ports"]:
             assert interpolate(mapping).startswith("127.0.0.1:"), f"{name}: {mapping} must default to loopback"
     # The container-side port of the dashboard is unprivileged (8080), not 80.
     assert services(compose)["frontend"]["ports"][0].endswith(":8080")
+    # Turning on the profile with-tls is the decision to let other machines in.
+    assert [interpolate(m) for m in services(compose)["tls"]["ports"]] == ["0.0.0.0:80:8080", "0.0.0.0:443:8443"]
 
 
 def test_state_lives_on_three_separate_named_volumes(compose):
@@ -198,10 +202,12 @@ def test_broker_config_is_mounted_read_only(compose):
     assert len(paths) == 4 and all(p.startswith("/mosquitto/secrets/") for p in paths)
 
 
-def test_frontend_secrets_are_not_baked_into_the_bundle(compose):
+def test_nothing_from_env_is_baked_into_the_dashboard(compose):
+    """No key, and no address: .env.example used to set VITE_BACKEND_URL=http://localhost:8000, and every
+    dashboard built from it said "Backend not reachable" to every user."""
     args = services(compose)["frontend"]["build"]["args"]
-    assert not [a for a in args if a.startswith("VITE_") and "KEY" in a], "no API key may reach the browser bundle"
-    assert "VITE_BACKEND_URL" in args
+    assert not [a for a in args if a.startswith("VITE_")]
+    assert "VITE_" not in (ROOT / ".env.example").read_text(encoding="utf-8")
 
 
 def test_nginx_conf_dir_is_writable_tmpfs_for_the_template_render(compose):
@@ -357,31 +363,54 @@ def test_dockerignore_keeps_env_files_and_git_out(path):
     assert ".env" in lines and ".env.*" in lines and ".git/" in lines
 
 
-# -------------------------------------------------------------- Caddyfiles ----
+# ----------------------------------------------------- HTTPS entrance (Caddy) ----
 
 CADDY = ROOT / "deploy" / "caddy"
 
 
-def _caddy_text(name):
-    return re.sub(r"(?m)^\s*#.*$", "", (CADDY / name).read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("name", ["Caddyfile", "Caddyfile.lan"])
-def test_caddyfile_is_balanced_proxies_one_upstream_and_never_skips_verification(name):
-    text = _caddy_text(name)
-    opens = len(re.findall(r"(?<!\{)\{(?!\$)", text))
-    closes = text.count("}") - len(re.findall(r"\{\$[^}]*\}", text))
-    assert opens == closes, "unbalanced braces"
+def test_caddyfile_proxies_one_upstream_and_never_skips_verification():
+    text = re.sub(r"(?m)^\s*#.*$", "", (CADDY / "Caddyfile").read_text(encoding="utf-8"))
     assert "reverse_proxy {$PULSEAI_UPSTREAM:127.0.0.1:8080}" in text
-    assert "max_size" in text
-    for bad in ("skip_verify", "insecure", "tls_insecure_skip_verify", "http://:80"):
+    assert "tls {$PULSEAI_TLS}" in text and "admin off" in text and "max_size 1MB" in text
+    assert re.search(r"request>uri regexp \\\?\.\*\$", text), "an error entry must not repeat the query string"
+    for bad in ("skip_verify", "insecure", "http://", "trusted_proxies", "on_demand"):
         assert bad not in text
 
 
-def test_caddy_public_uses_automatic_https_and_lan_uses_internal_ca():
-    assert "tls internal" not in _caddy_text("Caddyfile")
-    assert "{$PULSEAI_DOMAIN}" in _caddy_text("Caddyfile")
-    assert "tls internal" in _caddy_text("Caddyfile.lan")
+def test_https_entrance_runs_without_root_or_file_capabilities(compose):
+    dockerfile = "\n".join(logical_lines(CADDY / "Dockerfile"))
+    build, shipped = re.split(r"^FROM (?=alpine:\S+@sha256:\w{64}$)", dockerfile, maxsplit=1, flags=re.M)
+    assert re.match(r"FROM golang:\S+@sha256:\w{64} AS build$", build, re.M) and "-mod=readonly" in build
+    assert "apk upgrade" in shipped
+    assert "setcap" not in dockerfile, "with cap_drop ALL the kernel refuses a file that wants a capability"
+    assert re.findall(r"^USER (\S+)", dockerfile, re.M) == ["10002:10002"]
+    assert services(compose)["tls"]["volumes"] == ["pulseai-tls:/data"]
+    assert compose["volumes"]["pulseai-tls"]["name"], "an update must find the certificate authority again"
+
+
+@pytest.mark.parametrize("domain,tls,says", [
+    ("", "internal", "set PULSEAI_DOMAIN"), ("https://pulseai.example.org", "internal", "a name only"),
+    ("pulseai.example.org", "", "set PULSEAI_TLS"), ("pulseai.example.org", "lan", "set PULSEAI_TLS"),
+    ("pulseai.example.org", "a@b.org c@d.org", "one e-mail address"),
+    ("pulseai.lan", "internal", None), ("pulseai.example.org", "it+pulse@example.org", None)])
+def test_https_entrance_says_which_setting_is_wrong(tmp_path, domain, tls, says):
+    (tmp_path / "caddy").write_text("#!/bin/sh\necho started \"$@\"\n")
+    (tmp_path / "caddy").chmod(0o755)
+    r = subprocess.run(["sh", str(CADDY / "start.sh")], capture_output=True, text=True,
+                       env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "PULSEAI_DOMAIN": domain, "PULSEAI_TLS": tls})
+    if says is None:
+        assert (r.returncode, r.stdout) == (0, "started run --config /etc/caddy/Caddyfile --adapter caddyfile\n")
+    else:
+        assert r.returncode == 1 and says in r.stderr and not r.stdout
+
+
+def test_browser_check_uses_the_playwright_of_its_image():
+    """Another version looks for browsers that the image does not have."""
+    smoke = (ROOT / "scripts" / "compose_smoke.sh").read_text(encoding="utf-8")
+    image = re.search(r"mcr\.microsoft\.com/playwright/python:v([\d.]+)-\w+@sha256:", smoke)[1]
+    for name in ("requirements-browser.txt", "requirements-browser.lock"):
+        text = (ROOT / "scripts" / "demo" / name).read_text(encoding="utf-8")
+        assert re.findall(r"^playwright==([\d.]+)", text, re.M) == [image], name
 
 
 def test_deploy_files_contain_no_secret_material():
