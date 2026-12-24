@@ -95,7 +95,8 @@ step "checks on the running stack"
 smoke main
 
 step "HTTPS entrance"
-root_ca() { docker cp -q "$NAME-tls:/data/caddy/pki/authorities/local/root.crt" "$1"; }
+# Not "cp -q": the docker client in Google's build step (20.10) does not know it.
+root_ca() { docker cp "$NAME-tls:/data/caddy/pki/authorities/local/root.crt" "$1" >/dev/null; }
 root_ca "$WORK/root.crt"
 smoke tls
 dc up -d --no-build --wait --force-recreate tls >/dev/null 2>&1   # what an update does
