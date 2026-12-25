@@ -8,7 +8,8 @@ programs away. Fails if a variant does not compile, the compiler warns about the
 the MAC in docs/protocol/frame-v2.md. Versions and checksums: hardware/toolchain.json. Linux x86_64; downloads about 330 MB the
 first time and needs 2 GB of disk. The emulator needs these Debian packages: libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0
 
-The emulator has no ADC and no Wi-Fi: the program prints the self-test and stops there. Not tested by this: a real board.
+The emulator has no ADC and no Wi-Fi: the program prints the self-test and stops there. Its watchdog timers are switched off.
+Not tested by this: a real board.
 """
 import argparse
 import hashlib
@@ -31,6 +32,12 @@ PINS = ROOT / "hardware" / "toolchain.json"
 KAT_MAC = "7ee913e7cc38bfa9124787d48dfa60ab"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import provision_device  # noqa: E402
+
+# The emulated watchdog counts real time and the emulated chip is slower than a real one, so it fired while Espressif's
+# start-up code read the flash. The crash text said "Cache error": the emulator lacks the register that names the watchdog.
+# https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/esp32/README.md#disabling-the-watchdogs
+WATCHDOG_OFF = ("-global", "driver=timer.esp32.timg,property=wdt_disable,value=true")
+FIRST_LINE = "PulseAI ECG front end"        # what setup() prints first
 
 # name, settings file, compiler flag, board options
 VARIANTS = (
@@ -129,24 +136,37 @@ def build(cli, board, work, name, kind, flag, options):
     return out / f"{SKETCH.name}.merged.bin"
 
 
-def self_test(qemu, image, work):
+def emulate(qemu, image, work):
+    """Start the program once. Returns what it printed, up to the self-test's line or a crash."""
     log = work / "uart.log"
-    log.touch()
+    log.write_text("")
     with open(work / "qemu.log", "w") as err:
         p = subprocess.Popen([str(qemu), "-nographic", "-machine", "esp32", "-drive", f"file={image},if=mtd,format=raw",
-                              "-serial", f"file:{log}", "-monitor", "none"], stdin=subprocess.DEVNULL, stdout=err, stderr=err)
+                              "-serial", f"file:{log}", "-monitor", "none", *WATCHDOG_OFF],
+                             stdin=subprocess.DEVNULL, stdout=err, stderr=err)
         try:
-            line, end = None, time.monotonic() + 90
-            while line is None and time.monotonic() < end and p.poll() is None:
+            end = time.monotonic() + 90
+            while time.monotonic() < end and p.poll() is None:
                 time.sleep(0.5)
-                line = re.search(r"SELFTEST mac=(\S+) (PASS|FAIL).*\n", log.read_text(errors="replace"))
+                if re.search(r"SELFTEST mac=.*\n|Rebooting", log.read_text(errors="replace")):
+                    break
         finally:
             p.kill()
             p.wait()
+    return log.read_text(errors="replace")
+
+
+def self_test(qemu, image, work):
+    text = emulate(qemu, image, work)
+    if "(Cache error)" in text and FIRST_LINE not in text:
+        # Seen in 2 of 118 starts with the watchdog off: the second core crashed in Espressif's start-up code.
+        print("NOTE  the emulator crashed before the sketch started; starting it once more")
+        text = emulate(qemu, image, work)
+    line = re.search(r"SELFTEST mac=(\S+) (PASS|FAIL)", text)
     if line and line.group(1) == KAT_MAC and line.group(2) == "PASS":
         print(f"PASS  self-test in the emulator: MAC {KAT_MAC}")
         return True
-    print("FAIL  self-test in the emulator\n" + log.read_text(errors="replace")[-1500:] + (work / "qemu.log").read_text()[-1500:])
+    print("FAIL  self-test in the emulator\n" + text[:4000] + (work / "qemu.log").read_text()[-1500:])
     return False
 
 
