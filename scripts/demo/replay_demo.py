@@ -96,10 +96,23 @@ def without_typed_text(snapshot: str) -> str:
     return "\n".join(out)
 
 
+def messages_first(snapshot: str) -> str:
+    """The same picture with the page's own messages on top: below the long privacy notice they would be cut off."""
+    messages, rest, block = [], [], None
+    for line in snapshot.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if block is not None and indent <= block:
+            block = None
+        if block is None and re.match(r"\s*- '?(?:alert|status)\b", line):
+            block = indent
+        (rest if block is None else messages).append(line)
+    return "\n".join(messages + rest)
+
+
 def on_screen(page) -> str:
     """What the page showed when a step was not reached: its messages, and which fields are still empty."""
     try:
-        return without_typed_text(page.locator("main").aria_snapshot(timeout=5000))[:1500]
+        return messages_first(without_typed_text(page.locator("main").aria_snapshot(timeout=5000)))[:1500]
     except Exception as exc:  # the page may be gone or stand still, and that says something too
         return f"no answer from the page ({type(exc).__name__})"
 

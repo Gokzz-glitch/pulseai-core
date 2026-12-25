@@ -185,6 +185,17 @@ def test_a_failed_demo_run_says_which_fields_are_empty_but_not_what_was_typed():
     ]
 
 
+def test_a_failed_demo_run_puts_the_messages_of_the_page_first():
+    shown = replay_demo.messages_first("\n".join([
+        '- heading "Privacy notice" [level=2]', '- paragraph: a long notice',
+        '- form:', '  - alert:', '    - paragraph: Please fix the following', '    - list:', '      - listitem: Choose one option.',
+        '  - textbox "Age"', '- alert: Consent was not recorded (HTTP 503).', '- status: Connecting']))
+    assert shown.splitlines() == [
+        '  - alert:', '    - paragraph: Please fix the following', '    - list:', '      - listitem: Choose one option.',
+        '- alert: Consent was not recorded (HTTP 503).', '- status: Connecting',
+        '- heading "Privacy notice" [level=2]', '- paragraph: a long notice', '- form:', '  - textbox "Age"']
+
+
 def test_replay_demo_selectors_exist_in_the_dashboard_source():
     """The demo drives the real dashboard by ids, test ids and button names: fail here when the UI renames one."""
     src = "\n".join(p.read_text() for p in (REPO / "frontend" / "src").rglob("*.tsx") if ".test." not in p.name)
