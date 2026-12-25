@@ -80,6 +80,7 @@ at TB3 and need role `operator`), a local serial source (physical USB, no networ
 | F8 | operator -> CLI | `scripts/pulseai_users.py`, `scripts/provision_device.py`, `scripts/audit_verify.py` | OS account on the host | files written 0600 (0640 with a dedicated group in the Docker stack) by atomic rename | `docs/ops/broker.md` |
 | F9 | git -> CI -> image -> host | lockfiles with hashes, SBOM job, release manifest, optional Ed25519 signature | repository access; owner's signing key (not yet generated) | hash check at install; manifest check at backend start | `docs/security/dependency-management.md`, `scripts/release_manifest.py`, `backend/release.py` |
 | F10 | Prometheus -> backend `/metrics` | text exposition | loopback only, or bearer metrics token | no identifiers in series (tested) | `docs/ops/observability.md` |
+| F10b | Alertmanager -> the receiver the owner names (Telegram, mail, webhook) | HTTPS or SMTP with STARTTLS | the receiver's token or password from a file | alert names and fixed texts only: no person, device or result | `deploy/monitoring/README.md` |
 
 ## 4. Trust boundaries
 

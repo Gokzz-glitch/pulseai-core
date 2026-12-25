@@ -88,6 +88,8 @@ curl http://localhost:8080/api/health    # dashboard: http://localhost:8080
 docker compose -f docker-compose.prod.yml down
 ```
 
+To be told when it stops working, add `-f deploy/compose.monitoring.yml` (`deploy/monitoring/README.md`).
+
 Linux or WSL2. The backend port is not published; everything goes through the dashboard's address.
 Details, the MQTT broker, TLS, backups: `docs/ops/deployment.md`. `scripts/compose_smoke.sh` checks the
 whole setup with throwaway secrets.

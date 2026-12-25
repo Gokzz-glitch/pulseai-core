@@ -36,18 +36,21 @@ def test_first_run_without_a_broker(tmp_path):
     r = run(tmp_path)
     assert r.returncode == 0, r.stderr
     env = read_env(tmp_path)
-    secrets = [env[k] for k in ("PULSEAI_TOKEN_SECRET", "PULSEAI_ID_KEY", "PULSEAI_AUDIT_RECEIPT_KEY")]
-    assert len(set(secrets)) == 3 and min(map(len, secrets)) >= 40
+    secrets = [env[k] for k in ("PULSEAI_TOKEN_SECRET", "PULSEAI_ID_KEY", "PULSEAI_AUDIT_RECEIPT_KEY",
+                                "PULSEAI_METRICS_TOKEN")]
+    assert len(set(secrets)) == 4 and min(map(len, secrets)) >= 40
     assert not any(s in r.stdout + r.stderr for s in secrets), "no secret is printed"
     assert env["PULSEAI_DEPLOYMENT_ENV"] == "production"
     assert env["PULSEAI_API_KEY"] == "", "no shared key"
     assert stat.S_IMODE((tmp_path / ".env").stat().st_mode) == 0o600
     base = tmp_path / "secrets"
-    for d in ("api", "broker"):
+    for d in ("api", "broker", "prometheus", "alertmanager"):
         assert stat.S_IMODE((base / d).stat().st_mode) == 0o750
-    for f in ("api/users.json", "api/device_keys.json", "broker/passwd"):
+    for f in ("api/users.json", "api/device_keys.json", "broker/passwd", "prometheus/metrics_token",
+              "alertmanager/alertmanager.yml"):
         st = (base / f).stat()
         assert stat.S_IMODE(st.st_mode) == 0o640 and str(st.st_gid) == env["PULSEAI_SECRETS_GID"] != "0"
+    assert (base / "prometheus/metrics_token").read_text() == env["PULSEAI_METRICS_TOKEN"]
     # nobody can sign in yet, and production says so instead of starting open
     cfg = auth.AuthConfig.from_env({**env, "PULSEAI_USERS_FILE": str(base / "api" / "users.json")})
     assert any("no valid users" in p for p in
@@ -71,6 +74,33 @@ def test_broker_run_then_again(tmp_path):
     r = run(tmp_path, "-n", "broker.example.org")
     assert r.returncode == 0, r.stderr
     assert read_env(tmp_path) == env and files(tmp_path) == before, "a second run changes nothing"
+
+
+def test_a_stack_from_before_monitoring_gets_its_token_and_loses_nothing(tmp_path):
+    assert run(tmp_path).returncode == 0
+    shutil.rmtree(tmp_path / "secrets/prometheus")
+    shutil.rmtree(tmp_path / "secrets/alertmanager")
+    old = re.sub(r"(?m)^PULSEAI_METRICS_TOKEN=.*$", "PULSEAI_METRICS_TOKEN=", (tmp_path / ".env").read_text())
+    (tmp_path / ".env").write_text(old)
+    r = run(tmp_path)
+    assert r.returncode == 0, r.stderr
+    env = read_env(tmp_path)
+    assert len(env["PULSEAI_METRICS_TOKEN"]) >= 40 and env["PULSEAI_METRICS_TOKEN"] not in r.stdout + r.stderr
+    assert "up -d backend" in r.stdout, "a running backend does not know the token yet"
+    assert {**env, "PULSEAI_METRICS_TOKEN": ""} == dict(
+        ln.split("=", 1) for ln in old.splitlines() if re.match(r"[A-Z_]+=", ln)), "nothing else changed"
+    assert files(tmp_path)["prometheus/metrics_token"].decode() == env["PULSEAI_METRICS_TOKEN"]
+
+
+def test_a_changed_token_reaches_prometheus_and_the_receiver_stays(tmp_path):
+    assert run(tmp_path).returncode == 0
+    (tmp_path / "secrets/alertmanager/alertmanager.yml").write_text("mine\n")
+    text = (tmp_path / ".env").read_text()
+    (tmp_path / ".env").write_text(re.sub(r"(?m)^PULSEAI_METRICS_TOKEN=.*$", "PULSEAI_METRICS_TOKEN=a-new-one", text))
+    assert run(tmp_path).returncode == 0
+    after = files(tmp_path)
+    assert after["prometheus/metrics_token"] == b"a-new-one" and after["alertmanager/alertmanager.yml"] == b"mine\n"
+    assert len([f for f in after if f.startswith("prometheus/")]) == 1, "no temporary file is left behind"
 
 
 def test_ip_without_a_name_is_refused(tmp_path):

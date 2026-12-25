@@ -10,7 +10,7 @@ here="$PWD"
 source_with_page() {   # <name> <directory of the page's parent>
   name="$1"
   cd "$here/$name"
-  cp -r "$(go list -m -f '{{.Dir}}' "github.com/prometheus/$name")" "/$name"
+  cp -R "$(go list -m -f '{{.Dir}}' "github.com/prometheus/$name")" "/$name"
   chmod -R u+w "/$name"
   version="$(cat "/$name/VERSION")"
   page="$name-web-ui-$version.tar.gz"

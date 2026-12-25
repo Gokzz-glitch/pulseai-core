@@ -145,7 +145,7 @@ prove: that the records are true, that nothing happened after the last receipt, 
 * Startup verification is O(retained bytes); there is no incremental check.
 * `/api/audit/recent` is unchanged apart from reading across segments and now also returning the three internal
   event types.
-* No log shipping, no SIEM export and no alert on verification failure (the failure shows as a startup refusal or a
-  log line); that belongs to the observability work.
+* No log shipping and no SIEM export. A broken chain or an entry that could not be written raises `PulseaiAuditChainBroken`
+  or `PulseaiAuditAppendFailing`, but only where monitoring runs and someone is named (`deploy/monitoring/README.md`).
 * Time comes from the host clock. A clock set backwards does not break the chain but makes `ts` unreliable, and age-
   based rotation and retention follow it.

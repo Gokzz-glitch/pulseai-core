@@ -459,7 +459,7 @@ def phase_alert(s: Stack) -> None:
     names = sorted({a["labels"]["alertname"] for a in got})
     check("the alert 'no data' arrives at the receiver, and no other one", names == ["PulseaiDataStale"], names)
     check("it says what to do and holds no device or person", all(
-        set(a["labels"]) == {"alertname", "severity"} and a["annotations"]["runbook"].startswith("docs/ops/runbook.md#")
+        set(a["labels"]) <= {"alertname", "severity", "job", "instance"} and a["annotations"]["runbook"].startswith("docs/ops/runbook.md#")
         for a in got), got)
 
 

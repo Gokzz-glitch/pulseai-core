@@ -4,19 +4,24 @@ Symptom -> check -> fix for the most likely failures. Commands assume the backen
 (for example `http://127.0.0.1:8000`). In the Docker stack the backend publishes no port and nginx passes on only `/api` and
 `/ws`, so ask from inside the container:
 `docker exec pulseai-backend python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/ready').read().decode())"`
-(the same with `/metrics`; a 503 shows as an `HTTPError`). Commands were written from reading the code and were not executed against a
-deployed system (UNVERIFIED). `/metrics` needs loopback, the admin role or `PULSEAI_METRICS_TOKEN`.
+(the same with `/metrics`; a 503 shows as an `HTTPError`). With `deploy/compose.monitoring.yml` running, the measurements and the state of
+every alert are on `http://localhost:9090`, and the expressions below can be typed in there. The procedures were written from reading
+the code; sections 1, 2 and 11 were tried on the test stack, the others were not (UNVERIFIED). `/metrics` needs loopback, the admin role or `PULSEAI_METRICS_TOKEN`.
 First move for any incident: `curl -s $URL/ready` shows which gating check failed. Use the `request_id` from a
 failing response (`X-Request-ID` header) to find the matching log lines.
 PULSEAI is a spot-check screen with no alarms: none of these incidents is a patient-safety page by itself, but a
 silent failure can leave an operator believing a strip was analysed, so treat audit and data-stale alerts seriously.
 
 ## 1. Backend down or not ready
-Symptom: `PulseaiBackendDown`, `PulseaiNotReady`, dashboard cannot connect.
+Symptom: `PulseaiBackendDown`, `PulseaiNotReady`, `PulseaiRestartLoop`, dashboard cannot connect.
 Check: `curl -s -o /dev/null -w '%{http_code}\n' $URL/health`; then `curl -s $URL/ready`; read the process log for the
 traceback printed at boot.
 Fix: `/health` fails: restart the process and read the last log lines before the crash. `/ready` 503: go to the section
 named by the failing check (`ingestion` -> 2, `analysis` -> 6, `audit` -> 5, `config` -> 9).
+`PulseaiRestartLoop`: Docker starts a crashed backend again within seconds, so the page looks fine and the running strip is lost each time.
+`docker inspect -f '{{.RestartCount}} {{.State.OOMKilled}}' pulseai-backend` tells a crash from a restart by hand; the reason is in the
+last lines before each start: `docker logs pulseai-backend 2>&1 | grep -B 20 'Started server process'`. Killed for memory: raise
+`mem_limit` in `docker-compose.prod.yml` and report the load.
 
 ## 2. No data: broker down or serial lost
 Symptom: `PulseaiDataStale`, `PulseaiBrokerDisconnected`; `seconds_since_last_sample` climbs.
@@ -78,3 +83,19 @@ Check: 403 is the default. Scraper on the same host: connect directly, not throu
 send `Authorization: Bearer <token>`. For a flood, find the noisy logger with `jq -r .logger | sort | uniq -c`.
 Fix: configure the scraper as above; rotate logs at the platform level. Raise `PULSEAI_LOG_LEVEL` to `WARNING` temporarily if needed. Do not set
 `PULSEAI_METRICS_PUBLIC=1` on an open network.
+
+## 11. Alerts do not arrive
+Symptom: `PulseaiAlertDeliveryFailing` on `http://localhost:9090/alerts`, or something broke and nobody was told. This one alert cannot
+arrive over the way that is broken: look at the page now and then, or set up a second receiver.
+Check, in this order:
+1. `docker compose -f docker-compose.prod.yml -f deploy/compose.monitoring.yml ps`: `prometheus` and `alertmanager` healthy.
+2. `http://localhost:9090/targets`: both lines UP. The backend with 403: its token differs from Prometheus's copy; run
+   `deploy/scripts/init-secrets.sh` again and `up -d backend`.
+3. `http://localhost:9093`: the alert is listed. If the receiver is `nobody`, nobody was ever set up (`deploy/monitoring/README.md`).
+4. `docker logs --tail 20 pulseai-alertmanager`: `Notify failed` names the reason (wrong token, unknown chat, no route to the mail server).
+Fix: correct `deploy/secrets/alertmanager/alertmanager.yml`, then check it, load it and send a test:
+`docker exec pulseai-alertmanager amtool check-config /run/pulseai/alertmanager.yml`, `docker kill --signal=HUP pulseai-alertmanager`,
+`docker exec pulseai-alertmanager amtool --alertmanager.url=http://localhost:9093 alert add PulseaiTest severity=page --annotation=summary=Test`.
+A receiver that does not answer is tried again for `group_interval` (5 minutes) before it counts as failed.
+Silence an alert for a while (planned work, no device tonight): `http://localhost:9093`, "Silence", with an end and a reason. Never delete
+the rule for it.

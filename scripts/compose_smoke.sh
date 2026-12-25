@@ -106,7 +106,7 @@ dc exec -T frontend nginx -t
 export SMOKE_WORK="$WORK"
 smoke() { python3 scripts/compose_smoke.py --url "http://127.0.0.1:$UI" --secure-url "$SECURE" --name "$NAME" --work "$WORK" "$1"; }
 
-docker run -d --name "$NAME-hook" --network "${NAME}_monitoring" --network-alias hook --read-only --cap-drop ALL \
+docker run -d --name "$NAME-hook" --network "${NAME}_monitoring" --network-alias hook --read-only --cap-drop ALL --no-healthcheck \
   pulseai-backend:local python -uc "$(python3 scripts/compose_smoke.py --print-hook)" >/dev/null
 
 step "checks on the running stack"
