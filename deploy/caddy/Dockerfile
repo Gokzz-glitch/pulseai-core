@@ -4,9 +4,10 @@ FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f
 WORKDIR /src
 COPY program/go.mod program/go.sum ./
 RUN go mod download
-COPY program/main.go ./
+COPY program/main.go program/licences.sh ./
 # go.sum holds the checksum of every library; readonly stops the build when it would need another one.
-RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags="-s -w" -o /caddy .
+RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags="-s -w" -o /caddy . \
+    && CGO_ENABLED=0 sh licences.sh /licences "" .
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Docker reuses this layer until the date changes; scan_images.sh fails when newer fixes are out.
@@ -16,6 +17,7 @@ RUN echo "Alpine packages as of $PATCHED_ON" \
     && apk add --no-cache ca-certificates \
     && mkdir -p /data /config && chown 10002:10002 /data /config && chmod 0700 /data
 COPY --from=build /caddy /usr/bin/caddy
+COPY --from=build /licences/ /usr/share/licenses/caddy/
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY start.sh /usr/local/bin/pulseai-tls
 # Ports above 1024 need no right that the stack would have to give back to the container.

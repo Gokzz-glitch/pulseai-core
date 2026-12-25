@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# List what is inside each image we ship (SBOM) and check it for known vulnerabilities.
+# List what is inside each image we ship (SBOM), check it for known vulnerabilities and for licences we may not ship.
 #
 #   bash scripts/scan_images.sh                    the five images of the Docker stack, already built
 #   bash scripts/scan_images.sh <image> [...]      other images
 #
-# Writes out/sbom/<image>.cdx.json (CycloneDX) and out/sbom/<image>.grype.json. Fails when a critical
-# or high finding has a fix; see scripts/scan_report.py for the rule. Needs Docker and the network.
+# Writes to out/sbom/: <image>.cdx.json (CycloneDX), <image>.grype.json and <image>.licences.txt. Fails when a
+# critical or high finding has a fix (rule: scripts/scan_report.py), or on a licence that is not on the list of
+# scripts/licence_report.py. Needs Docker and the network.
 #
 # Scanners are a supply-chain target themselves, so neither gets the Docker socket, which is root on
 # the host. syft reads a copy of the image with no network. grype has the network, for its
@@ -44,5 +45,12 @@ for image in "$@"; do
   docker cp "$cid:/tmp/report.json" "$out/$name.grype.json"
   docker rm -f "$cid" >/dev/null; cid=""
   python3 scripts/scan_report.py "$image: $packages packages" "$out/$name.grype.json" || failed=1
+
+  # The licence texts lie in the image itself; the backend has none there, its packages name their licences.
+  rm -rf "$work/licenses"; mkdir "$work/licenses"
+  cid="$(docker create --network none "$image")"
+  docker cp "$cid:/usr/share/licenses" "$work/" 2>/dev/null || true
+  docker rm -f "$cid" >/dev/null; cid=""
+  python3 scripts/licence_report.py "$name" "$work/sbom.json" "$work/licenses" "$out/$name.licences.txt" || failed=1
 done
 exit "$failed"

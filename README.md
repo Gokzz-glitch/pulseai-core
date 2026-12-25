@@ -173,4 +173,5 @@ unchanged.
 
 ## Licence
 
-Proprietary, all rights reserved. See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md).
+Proprietary, all rights reserved. See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md). The parts made by others keep their
+own licences: [docs/LICENCES.md](docs/LICENCES.md).

@@ -66,4 +66,5 @@ unchanged web pages of the releases (`program/web-pages.sha256`). The search for
 
 Prometheus 3.13 is the release with long-term support, until 31 July 2027. `scripts/deps/update_monitoring.sh` moves both programs
 to their newest releases and stays on that line. Do it when `scan_images.sh` fails, and about every
-two weeks. Prometheus and Alertmanager are Apache-2.0; their LICENSE and NOTICE files are in the image under `/usr/share/licenses`.
+two weeks. Prometheus and Alertmanager are Apache-2.0. The licence texts of both and of every library in them are in the image under
+`/usr/share/licenses` ([docs/LICENCES.md](../../docs/LICENCES.md)).

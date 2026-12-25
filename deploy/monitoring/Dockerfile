@@ -6,7 +6,7 @@ WORKDIR /src
 COPY program/prometheus/go.mod program/prometheus/go.sum prometheus/
 COPY program/alertmanager/go.mod program/alertmanager/go.sum alertmanager/
 RUN cd prometheus && go mod download && cd ../alertmanager && go mod download
-COPY program/build.sh program/web-pages.sha256 ./
+COPY program/build.sh program/licences.sh program/web-pages.sha256 ./
 RUN sh build.sh
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf

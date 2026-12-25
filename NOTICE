@@ -1,0 +1,7 @@
+PULSEAI
+Copyright (c) 2026 Gokul Rajasekar. All rights reserved. See LICENSE.
+
+PULSEAI uses software, fonts and ECG recordings by others. Each keeps its own licence:
+
+- what the dashboard sends to a browser: frontend/public/licences.txt
+- everything else that ships, and what those licences ask: docs/LICENCES.md

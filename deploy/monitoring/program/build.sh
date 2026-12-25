@@ -21,8 +21,6 @@ source_with_page() {   # <name> <directory of the page's parent>
   mkdir -p "$2"
   tar -xzf "/tmp/$page" -C "$2"
   go mod edit -replace "github.com/prometheus/$name=/$name"
-  mkdir -p "/out/usr/share/licenses/$name"
-  cp "/$name/LICENSE" "/$name/NOTICE" "/out/usr/share/licenses/$name/"
 }
 
 compile() {   # <command> <build tags>
@@ -30,6 +28,7 @@ compile() {   # <command> <build tags>
   CGO_ENABLED=0 go build -trimpath -mod=readonly -tags "$2" -o /out/usr/local/bin/ -ldflags="-s -w \
     -X github.com/prometheus/common/version.Version=$version \
     -X github.com/prometheus/common/version.BuildUser=pulseai" "github.com/prometheus/$name/cmd/$1"
+  CGO_ENABLED=0 sh "$here/licences.sh" "/out/usr/share/licenses/$name" "$2" "github.com/prometheus/$name/cmd/$1"
 }
 
 mkdir -p /out/usr/local/bin
