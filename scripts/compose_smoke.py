@@ -251,6 +251,9 @@ def phase_main(s: Stack) -> None:
                        "x-frame-options": "DENY", "referrer-policy": "no-referrer"}.items():
         check(f"header {name}", want in h.get(name, ""), h.get(name))
     check("no server version is shown", h.get("server", "nginx") == "nginx", h.get("server"))
+    st, body, h = api.call("GET", "/licences.txt")
+    check("the licence texts of the dashboard's parts", st == 200 and "SIL OPEN FONT LICENSE" in str(body)
+          and h.get("content-type") == "text/plain; charset=utf-8", (st, h.get("content-type"), str(body)[:60]))
     st, body, h = api.call("GET", "/api/health")
     check("health: open, minimal", st == 200 and body["status"] == "ok" and "frames" not in body, body)
     check("API answers carry each security header once", h.get("x-content-type-options") == "nosniff", h)

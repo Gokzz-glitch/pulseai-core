@@ -138,7 +138,8 @@ export default function App({ api: injected }: AppProps) {
           {step === 'dashboard' && <Dashboard client={client} session={signedIn ? session : null} role={role} subject={subject} motion={motion.allowed} endError={endError} />}
         </main>
         <footer className="app-footer">
-          {STATUS_LINE} Single-lead AF spot-check: clinician review required, not for emergencies. Everything runs on the backend you operate; fonts are bundled.
+          {STATUS_LINE} Single-lead AF spot-check: clinician review required, not for emergencies. Everything runs on the backend you operate; fonts are bundled.{' '}
+          <a href="/licences.txt" target="_blank" rel="noopener">Licences of the open-source parts (new tab)</a>
         </footer>
       </div>
     </div>

@@ -157,7 +157,7 @@ KNOWN = {
     "access_log", "set_real_ip_from", "real_ip_header", "real_ip_recursive", "client_max_body_size",
     "client_body_buffer_size", "client_header_buffer_size", "large_client_header_buffers",
     "client_header_timeout", "client_body_timeout", "send_timeout", "keepalive_timeout", "add_header",
-    "location", "return", "default_type", "limit_except", "deny", "try_files", "limit_req",
+    "location", "return", "default_type", "charset", "limit_except", "deny", "try_files", "limit_req",
     "limit_req_status", "limit_conn", "resolver", "set", "proxy_pass", "proxy_http_version",
     "proxy_set_header", "proxy_hide_header", "proxy_connect_timeout", "proxy_send_timeout",
     "proxy_read_timeout", "proxy_buffering",

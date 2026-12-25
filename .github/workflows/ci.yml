@@ -87,6 +87,8 @@ jobs:
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: Licence texts sent with the dashboard
+        run: npm run notices -- --check
       - name: Test
         run: npm test
 

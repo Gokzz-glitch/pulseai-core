@@ -35,7 +35,7 @@ JOB[traceability]=checks; CMD[traceability]='python scripts/regulatory/trace.py'
 JOB[threatmodel]=checks;  CMD[threatmodel]='python scripts/security/check_threat_model.py'
 JOB[manifest]=checks;     CMD[manifest]='python scripts/release_manifest.py --check'
 JOB[pytest]=tests;        CMD[pytest]='python -m pytest -q tests'
-JOB[frontend]=frontend;   CMD[frontend]='cd frontend && npm ci && npm run lint && npm run build && npm test'
+JOB[frontend]=frontend;   CMD[frontend]='cd frontend && npm ci && npm run lint && npm run build && npm run notices -- --check && npm test'
 JOB[audit]=audit;         CMD[audit]='bash scripts/deps/audit_all.sh'
 
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d;s/^# \{0,1\}//'; }
@@ -126,7 +126,7 @@ summarize() { # name rc logfile -> one short line with a count
   fi
   case "$name" in
     compile)  echo "$(find backend scripts tests -name '*.py' -not -path '*/node_modules/*' | wc -l) .py files under backend scripts tests compiled" ;;
-    frontend) echo "npm ci, lint, build, test ok; $(grep -E '^ *Test Files' "$log" | tail -n1 | tr -s ' '); $(grep -E '^ *Tests ' "$log" | tail -n1 | tr -s ' ')" ;;
+    frontend) echo "npm ci, lint, build, licence texts, test ok; $(grep -E '^ *Test Files' "$log" | tail -n1 | tr -s ' '); $(grep -E '^ *Tests ' "$log" | tail -n1 | tr -s ' ')" ;;
     audit)    echo "pip-audit clean in $(grep -c 'No known vulnerabilities found' "$log") run(s); npm audit 0 vulnerabilities in $(grep -c 'found 0 vulnerabilities' "$log") run(s)" ;;
     manifest) head -n1 "$log" ;;
     *)        grep -v '^\s*$' "$log" | tail -n1 ;;

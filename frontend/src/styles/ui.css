@@ -145,6 +145,7 @@ h2:focus-visible, h3:focus-visible { outline: 3px solid var(--focus); }
 .replay-btn:disabled { cursor: not-allowed; color: var(--text-2); }
 .replay-btn { min-height: 44px; }
 .app-footer { font-size: 0.8rem; color: var(--text-2); }
+.app-footer a { color: inherit; }
 .fhir-log { font-size: 0.78rem; }
 .app-header .btn, .app-header .badge { margin-left: 0; }
 

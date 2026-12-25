@@ -389,6 +389,9 @@ describe('App: sign-in, consent gate, session loss', () => {
     expect(screen.getByTestId('safety-banner')).toBeTruthy();
     expect(screen.getByRole('main')).toBeTruthy();
     expect(screen.getByRole('contentinfo').textContent).toMatch(/not a licensed medical device/i);
+    // In a new tab: leaving the page would end the running session with its consent.
+    const licences = screen.getByRole('link', { name: /licences/i });
+    expect([licences.getAttribute('href'), licences.getAttribute('target')]).toEqual(['/licences.txt', '_blank']);
     expect(screen.getByRole('link', { name: 'Skip to main content' }).getAttribute('href')).toBe('#main');
     expect(document.title).toMatch(/Sign in/);
     expect(container.innerHTML).not.toMatch(/X-API-Key|VITE_PULSEAI_API_KEY/);

@@ -8,7 +8,7 @@ React 19 + TypeScript + Vite. Research prototype for a single-lead AF spot-check
 ```
 npm ci
 npm run dev        # needs a backend; VITE_BACKEND_URL (default http://localhost:8000 here; a build uses the address it is served from)
-npm run lint && npm run build && npm test
+npm run lint && npm run build && npm run notices -- --check && npm test
 ```
 
 No secret is built into the bundle. The old `VITE_PULSEAI_API_KEY` build argument is gone: users sign in
@@ -30,6 +30,9 @@ Stale data ("last updated N s ago"), a dropped WebSocket and an unreachable back
 
 `src/api/` typed client, auth session (refresh), WebSocket with backoff. `src/lib/wording.ts` holds every safety
 string. `src/components/`, `src/hooks/`. Tests sit next to the code (`*.test.ts[x]`).
+
+`public/licences.txt` holds the licence texts of everything the build sends to a browser; the footer links to it. After a
+package change run `npm run notices` and commit the file; the check fails otherwise (docs/LICENCES.md).
 
 ## What the tests check, and what they do not
 
