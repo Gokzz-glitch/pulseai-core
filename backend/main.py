@@ -436,9 +436,14 @@ def _publish_live_refusal(elig: "eligibility.Eligibility", pid: str) -> None:
 # --- end A09 ---
 
 
-def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False) -> dict:
+def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False,
+             reject_reason: Optional[str] = None) -> dict:
     res = _finalise(input_guard.safe_analyze_strip(strip, fs, leads_off=leads_off,
                                          mains_hz=float(state.filter_config.get("mains_hz", 50))))
+    if reject_reason and res["category"] == "POOR_RECORDING":
+        # A strip that broke the timing rule arrives without samples. Name the cause here, where the metrics
+        # count it: "shorter than 10 s" would hide lost frames from the alert that watches for them.
+        res["reason"] = reject_reason
     if res["category"] == "POSSIBLE_AF":
         res["fhir_report"] = generate_fhir_diagnostic_report(
             patient_id=pid,
@@ -478,7 +483,8 @@ async def run_inference_cycle(timed=None):
             res = await analysis_gate.run(_analyse, list(state.ecg_buffer), pid, leads_off=state.leads_off,
                                           reserved=True)
         else:  # --- A02 --- device frames v2: the strip and its sample rate come from the frames
-            res = await analysis_gate.run(_analyse, timed.samples, pid, fs=timed.fs, reserved=True)
+            res = await analysis_gate.run(_analyse, timed.samples, pid, fs=timed.fs, reserved=True,
+                                          reject_reason=timed.reason)
     except (AnalysisBusy, AnalysisTimeout) as exc:
         live_counters["live_skipped_busy"] += 1
         logger.warning("Live analysis cycle skipped (%s); the next cycle uses a newer strip.", exc)

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import frames
 import ingestion
 import main
+import observability as obs
 import rhythm
 from ecg_synth import strip
 from frame_sim import DeviceSim, downsample, to_adc
@@ -231,6 +232,14 @@ def test_gap_strip_comes_out_as_poor_recording_with_the_timing_reason(adc250):
     assert res["category"] == "POOR_RECORDING" and res["reason"] == "timing_single_gap_too_long"
     assert res["timing_verified"] is True and res["timing"]["max_gap_ms"] == 120.0
     assert res.get("is_arrhythmia") is False and "fhir_report" not in res
+
+
+def test_a_gap_strip_is_counted_as_a_timing_gap_not_as_a_short_strip(adc250):
+    """The alert PulseaiTimingGapRate reads this counter; a rejected strip reaches the analysis without samples."""
+    before = {r: obs.STRIPS_REJECTED.value(reason=r) for r in ("timing_gap", "too_short")}
+    run_cycle(first_strip(adc250, drops=[(10 * FS, 30)]))
+    assert obs.STRIPS_REJECTED.value(reason="timing_gap") == before["timing_gap"] + 1
+    assert obs.STRIPS_REJECTED.value(reason="too_short") == before["too_short"]
 
 
 def test_restart_event_is_poor_recording_not_a_stale_result(adc250):

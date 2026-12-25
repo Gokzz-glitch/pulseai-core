@@ -1,6 +1,7 @@
 # PULSEAI alert rules (Prometheus). Written against backend/observability.py metric names.
-# UNVERIFIED against a live Prometheus: only YAML syntax and metric names were checked
-# (tests/test_observability_alerts.py). Thresholds are proposals, tune them after real traffic.
+# deploy/compose.monitoring.yml loads this file. Checked: every rule fires and stays silent on made-up measurements
+# (prometheus-rules.test.yml, run by scripts/compose_smoke.sh), and the metric names against the backend
+# (tests/test_observability_alerts.py). The thresholds are proposals from no real traffic: tune them.
 # No alert here is a clinical alarm: PULSEAI is an AF spot-check screen and raises no patient alarms.
 groups:
   - name: pulseai-availability
@@ -18,6 +19,13 @@ groups:
         labels: {severity: page}
         annotations:
           summary: "PULSEAI /ready reports not_ready"
+          runbook: "docs/ops/runbook.md#1-backend-down-or-not-ready"
+      - alert: PulseaiRestartLoop
+        # Docker brings a crashed backend back within seconds, so PulseaiBackendDown never sees it
+        expr: changes(process_start_time_seconds{job="pulseai"}[1h]) >= 3
+        labels: {severity: page}
+        annotations:
+          summary: "The backend started three times or more within an hour; every start loses the running strip"
           runbook: "docs/ops/runbook.md#1-backend-down-or-not-ready"
   - name: pulseai-data
     rules:
@@ -37,10 +45,14 @@ groups:
           summary: "MQTT source selected but not connected"
           runbook: "docs/ops/runbook.md#2-no-data-broker-down-or-serial-lost"
       - alert: PulseaiHighStripRejectRate
-        # share of analysed-or-rejected strips that were rejected for any reason except leads_off
+        # Share of all strips that were rejected for any reason except leads_off. analysis_total already holds the
+        # strips that came out as POOR_RECORDING; only the three reasons the API answers with an error are not in it.
         expr: |
           sum(rate(strips_rejected_total{reason!="leads_off"}[10m]))
-            / clamp_min(sum(rate(analysis_total[10m])) + sum(rate(strips_rejected_total{reason!="leads_off"}[10m])), 0.001) > 0.3
+            / clamp_min(
+                sum(rate(analysis_total[10m]))
+                  + sum(rate(strips_rejected_total{reason=~"invalid_input|too_long|population_not_evaluated"}[10m])),
+                0.001) > 0.3
         for: 15m
         labels: {severity: ticket}
         annotations:
@@ -79,9 +91,10 @@ groups:
   - name: pulseai-performance
     rules:
       - alert: PulseaiHigh5xxRate
+        # without the health checks and Prometheus itself: they come all day and would hide the failures of a quiet hour
         expr: |
-          sum(rate(http_requests_total{status=~"5.."}[5m]))
-            / clamp_min(sum(rate(http_requests_total[5m])), 0.01) > 0.05
+          sum(rate(http_requests_total{status=~"5..",route!~"/metrics|/ready|/health|/api/health"}[5m]))
+            / clamp_min(sum(rate(http_requests_total{route!~"/metrics|/ready|/health|/api/health"}[5m])), 0.01) > 0.05
         for: 10m
         labels: {severity: page}
         annotations:
@@ -102,7 +115,7 @@ groups:
           summary: "p95 strip analysis time above 2 s"
           runbook: "docs/ops/runbook.md#6-high-analysis-latency"
       - alert: PulseaiRequestsSlow
-        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{route!~"/ws|/metrics"}[10m]))) > 1.5
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{route!~"/ws|/metrics|/ready|/health|/api/health"}[10m]))) > 1.5
         for: 15m
         labels: {severity: ticket}
         annotations:
@@ -115,3 +128,13 @@ groups:
         annotations:
           summary: "Many WebSocket clients or a stream of rejected handshakes"
           runbook: "docs/ops/runbook.md#8-websocket-storm"
+  - name: pulseai-monitoring
+    rules:
+      - alert: PulseaiAlertDeliveryFailing
+        # cannot arrive over the way that is broken: look at the Prometheus page, or use a second receiver
+        expr: sum(increase(alertmanager_notifications_failed_total[15m])) > 0 or up{job="alertmanager"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "Alerts do not reach the person they should tell"
+          runbook: "docs/ops/runbook.md#11-alerts-do-not-arrive"

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 import main
 import observability as obs
+import rhythm
 from audit_log import AuditLogger
 from ecg_synth import strip
 from obs_helpers import loopback, parse_prom, value_of
@@ -176,6 +177,17 @@ def test_analysis_errors_are_counted_and_reraised():
     before = obs.ANALYSIS_ERRORS.value()
     with pytest.raises(ValueError):
         obs.instrument_analysis(broken)([1], "p")
+    assert obs.ANALYSIS_ERRORS.value() == before + 1
+
+
+def test_a_crash_that_the_input_guard_catches_is_counted_as_an_analysis_error(monkeypatch):
+    """The user sees "record again"; without the counter nobody learns that the analysis is broken."""
+    def broken(*a, **k):
+        raise RuntimeError("simulated numerical failure")
+    monkeypatch.setattr(rhythm, "analyze_strip", broken)
+    before = obs.ANALYSIS_ERRORS.value()
+    body = predict(strip(hr=72, seconds=30, seed=1)).json()
+    assert body["category"] == "POOR_RECORDING" and body["reason"] == "analysis_error"
     assert obs.ANALYSIS_ERRORS.value() == before + 1
 
 

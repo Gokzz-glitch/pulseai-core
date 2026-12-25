@@ -12,6 +12,9 @@
 #
 # Layout: DIR/api    (0750) users.json, device_keys.json, mqtt-ca.crt      -> backend container
 #         DIR/broker (0750) passwd, ca.crt, server.crt, server.key         -> broker container
+#         DIR/prometheus   (0750) metrics_token                            -> prometheus container
+#         DIR/alertmanager (0750) alertmanager.yml: who is told about an alert, plus the password or
+#                                 bot token you put there                  -> alertmanager container
 #         DIR/ca     (0700) the CA with its private key: mounted nowhere, move it offline
 # The secret files are 0640. Their group is your primary group (make sure no one else is a member:
 # `getent group "$(id -gn)"`), or the otherwise unused id 10001 when you run this as root. The
@@ -51,12 +54,14 @@ seed() {  # seed FILE CONTENT: create FILE (0640) unless it exists
 }
 
 mkdir -p "$DIR"; DIR="$(cd "$DIR" && pwd)"
-mkdir -p "$DIR/api" "$DIR/broker"
-chgrp "$GROUP" "$DIR" "$DIR/api" "$DIR/broker"
-chmod 0750 "$DIR" "$DIR/api" "$DIR/broker"
+for sub in api broker prometheus alertmanager; do
+  mkdir -p "$DIR/$sub"; chgrp "$GROUP" "$DIR/$sub"; chmod 0750 "$DIR/$sub"
+done
+chgrp "$GROUP" "$DIR"; chmod 0750 "$DIR"
 seed "$DIR/api/users.json" $'{}\n'
 seed "$DIR/api/device_keys.json" $'{}\n'
 seed "$DIR/broker/passwd" ""
+seed "$DIR/alertmanager/alertmanager.yml" "$(cat "$repo/deploy/monitoring/alertmanager.example.yml")"$'\n'
 
 if [ -e "$ENV_FILE" ]; then
   say "kept $ENV_FILE"
@@ -71,6 +76,15 @@ else
 fi
 grep -q '^PULSEAI_SECRETS_GID=' "$ENV_FILE" || set_env PULSEAI_SECRETS_GID "$(stat -c %g "$DIR/api")"
 grep -q '^PULSEAI_SECRETS_DIR=' "$ENV_FILE" || set_env PULSEAI_SECRETS_DIR "$DIR"
+
+# The one value that two containers need: the backend reads it from ENV_FILE, Prometheus from its copy.
+if ! grep -q '^PULSEAI_METRICS_TOKEN=.' "$ENV_FILE"; then
+  set_env PULSEAI_METRICS_TOKEN "$(openssl rand -hex 32)"
+  say "created the token with which Prometheus reads /metrics; a backend that runs already needs: up -d backend"
+fi
+tmp="$(mktemp "$DIR/prometheus/metrics_token.XXXXXX")"
+sed -n 's/^PULSEAI_METRICS_TOKEN=//p' "$ENV_FILE" | tail -n 1 | tr -d '\n' > "$tmp"
+chgrp "$GROUP" "$tmp"; chmod 0640 "$tmp"; mv "$tmp" "$DIR/prometheus/metrics_token"
 
 if [ -n "$NAME" ]; then
   # "broker" is the service name: the backend container connects to that name and checks it.
@@ -105,4 +119,6 @@ Next (docs/ops/deployment.md):
   1. In $ENV_FILE set PULSEAI_FIDUCIARY_NAME and PULSEAI_GRIEVANCE_CONTACT.
      Without them the API refuses to record consent (503), so no strip can be analysed.
   2. Build the images, then add at least one user: deploy/scripts/users.sh add <name> --role admin
+  3. For monitoring, name the person to tell in $DIR/alertmanager/alertmanager.yml
+     (deploy/monitoring/README.md). Until then nobody is told about an alert.
 TXT

@@ -1,0 +1,46 @@
+# Who hears about an alert of deploy/alerts/prometheus-rules.yml, and when.
+# deploy/scripts/init-secrets.sh copies this file to deploy/secrets/alertmanager/alertmanager.yml. Edit that copy.
+#
+# As it stands NOBODY IS TOLD: alerts only appear on http://localhost:9093. Pick one receiver below, remove its "# ",
+# put the password or bot token in a file next to the copy (mode 0640, the group of the folder), set
+# `receiver:` in the route to its name, and check and load it (docs/ops/runbook.md, section 11).
+#
+# None of these messages is a clinical alarm. They hold the name of the alert and the text from the rules: no person,
+# no device, no result.
+
+route:
+  receiver: nobody          # <- the name of your receiver
+  group_by: [alertname]
+  group_wait: 30s           # collect what starts together
+  group_interval: 5m
+  repeat_interval: 24h
+  routes:
+    - matchers: ['severity = "page"']
+      repeat_interval: 2h
+    # - matchers: ['alertname = "PulseaiDataStale"']   # no device sends at night: say so only in clinic hours
+    #   active_time_intervals: [clinic-hours]
+
+receivers:
+  - name: nobody
+
+  # - name: telegram        # a free bot from @BotFather; the chat id is a number, negative for a group
+  #   telegram_configs:
+  #     - bot_token_file: /run/pulseai/telegram_token
+  #       chat_id: 123456789
+  #       parse_mode: ''
+
+  # - name: mail
+  #   email_configs:
+  #     - to: person@example.org
+  #       from: pulseai@example.org
+  #       smarthost: smtp.example.org:587
+  #       auth_username: pulseai@example.org
+  #       auth_password_file: /run/pulseai/smtp_password
+  #       send_resolved: true
+
+# time_intervals:
+#   - name: clinic-hours
+#     time_intervals:
+#       - weekdays: ['monday:saturday']
+#         times: [{start_time: '09:00', end_time: '18:00'}]
+#         location: Asia/Kolkata

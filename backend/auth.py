@@ -42,6 +42,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.requests import HTTPConnection  # type: ignore
 from pydantic import BaseModel, Field  # type: ignore
 
+from observability import scrape_token_ok  # type: ignore
 from ratelimit import FailureThrottle, KeyedTokenBucket  # type: ignore
 
 logger = logging.getLogger("pulseai.auth")
@@ -591,6 +592,9 @@ async def enforce_policy(conn: HTTPConnection) -> None:
     level = svc.required_level(method, path)
     if not svc.config.enabled:
         conn.state.principal = OPEN_PRINCIPAL
+        return
+    if path == "/metrics" and scrape_token_ok(conn.headers):
+        conn.state.principal = None   # Prometheus: no user, and not a "token refused" line in the log every 15 seconds
         return
     principal = svc.principal_from_headers(conn.headers)
     if level == PUBLIC:

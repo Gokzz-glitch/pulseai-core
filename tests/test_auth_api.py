@@ -648,7 +648,7 @@ def test_legacy_enforce_api_key_shim_is_inert():
     assert main._enforce_api_key(None) is None and main._enforce_api_key("anything") is None
 
 
-def test_metrics_is_gated_by_its_own_check_not_by_the_role_table(svc, client, monkeypatch):
+def test_metrics_is_gated_by_its_own_check_not_by_the_role_table(svc, client, monkeypatch, caplog):
     monkeypatch.delenv("PULSEAI_METRICS_PUBLIC", raising=False)
     monkeypatch.delenv("PULSEAI_METRICS_TOKEN", raising=False)
     assert client.get("/metrics").status_code == 403                                   # anonymous, not loopback
@@ -656,5 +656,8 @@ def test_metrics_is_gated_by_its_own_check_not_by_the_role_table(svc, client, mo
     assert client.get("/metrics", headers=_headers(svc, "operator")).status_code == 403
     assert client.get("/metrics", headers=_headers(svc, "admin")).status_code == 200
     monkeypatch.setenv("PULSEAI_METRICS_TOKEN", "scrape-token-for-the-test-0123456789")
+    caplog.set_level("INFO", logger="pulseai.auth")
     assert client.get("/metrics", headers={"Authorization": "Bearer scrape-token-for-the-test-0123456789"}).status_code == 200
+    assert "refused" not in caplog.text, "Prometheus comes every 15 s: a line per visit buries the real refusals"
     assert client.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 403
+    assert "bearer token refused" in caplog.text

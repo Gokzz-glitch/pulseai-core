@@ -33,7 +33,7 @@ import time
 import uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -524,7 +524,8 @@ WS_CONNECTIONS = REGISTRY.add(Counter("ws_connections_total", "WebSocket handsha
 ANALYSIS_TOTAL = REGISTRY.add(Counter("analysis_total", "Strip analyses by result category.", ("category",)))
 ANALYSIS_DURATION = REGISTRY.add(Histogram("analysis_duration_seconds", "Time spent in one strip analysis.",
                                            _ANALYSIS_BUCKETS))
-ANALYSIS_ERRORS = REGISTRY.add(Counter("analysis_errors_total", "Strip analyses or analysis cycles that raised."))
+ANALYSIS_ERRORS = REGISTRY.add(Counter("analysis_errors_total", "Strip analyses or analysis cycles that raised, "
+                                       "also when the input guard turned the error into POOR_RECORDING."))
 STRIPS_REJECTED = REGISTRY.add(Counter("strips_rejected_total",
                                        "Strips refused or returned as POOR_RECORDING, by bounded reason.", ("reason",)))
 LEADS_OFF_EVENTS = REGISTRY.add(Counter("leads_off_events_total", "Transitions from leads-on to leads-off."))
@@ -622,6 +623,8 @@ def record_analysis(result: Any, seconds: float) -> None:
     ANALYSIS_TOTAL.inc(category=cat)
     ANALYSIS_DURATION.observe(seconds)
     if cat == "POOR_RECORDING" and isinstance(result, dict):
+        if result.get("reason") == "analysis_error":  # input_guard caught an exception of the algorithm
+            ANALYSIS_ERRORS.inc()
         STRIPS_REJECTED.inc(reason=normalise_reject_reason(result.get("reason")))
 
 
@@ -1043,13 +1046,16 @@ def _truthy(name: str) -> bool:
     return os.getenv(name, "0").strip().lower() in ("1", "true", "yes")
 
 
-def metrics_allowed(request: Request) -> bool:
-    if _truthy("PULSEAI_METRICS_PUBLIC"):
-        return True
+def scrape_token_ok(headers: Mapping[str, str]) -> bool:
+    """The request carries PULSEAI_METRICS_TOKEN: Prometheus, not a user."""
     token = os.getenv("PULSEAI_METRICS_TOKEN", "")
-    supplied = request.headers.get("authorization", "")
-    if token and supplied.lower().startswith("bearer ") and hmac.compare_digest(
-            supplied[7:].strip().encode(), token.encode()):
+    supplied = headers.get("authorization", "")
+    return bool(token) and supplied.lower().startswith("bearer ") and hmac.compare_digest(
+        supplied[7:].strip().encode(), token.encode())
+
+
+def metrics_allowed(request: Request) -> bool:
+    if _truthy("PULSEAI_METRICS_PUBLIC") or scrape_token_ok(request.headers):
         return True
     if getattr(request.state, "role", None) == "admin":
         return True
