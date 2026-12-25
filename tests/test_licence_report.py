@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.append(str(ROOT / "scripts"))  # last: a script there shares its name with a backend module
 import licence_report  # noqa: E402
 
 MIT = "Permission is hereby granted, free of charge, to any person obtaining a copy of this software"
