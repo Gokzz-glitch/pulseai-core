@@ -79,7 +79,7 @@ groups:
         for: 1m
         labels: {severity: page}
         annotations:
-          summary: "Audit hash chain failed verification"
+          summary: "The audit hash chain failed verification, or the log could not be read"
           runbook: "docs/ops/runbook.md#5-audit-log-unwritable-or-chain-broken"
       - alert: PulseaiAuditAppendFailing
         expr: increase(audit_append_failures_total[5m]) > 0 or audit_writable == 0

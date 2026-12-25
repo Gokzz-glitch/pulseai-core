@@ -46,8 +46,11 @@ subject to stay still for `noisy`. Rejected strips are the safe outcome; do not 
 
 ## 5. Audit log unwritable or chain broken
 Symptom: `PulseaiAuditAppendFailing`, `PulseaiAuditChainBroken`; `/ready` check `audit` false.
+Both together: the file can be neither written nor read, so nobody can say yet whether the chain is whole. Fix the
+permissions or the disk first. Only if `PulseaiAuditChainBroken` is still there afterwards, or came alone, the chain is broken.
 Check: path is `PULSEAI_AUDIT_LOG_PATH` (default `audit/pulseai_audit.log`): exists, owned by the service user, volume not full
-(`df -h`), not read-only. Chain: from `backend/`, `python -c "from audit_log import AuditLogger; print(AuditLogger('<path>').verify())"`.
+(`df -h`), not read-only. Chain, reading only (in Docker; elsewhere the same Python line from `backend/` with your path):
+`docker exec pulseai-backend python -c "from audit_log import verify_log; print(verify_log('/app/audit/pulseai_audit.log'))"`.
 Fix: free space or fix permissions; `/ready` recovers on its own. If the chain is broken, do NOT edit or truncate the file:
 copy it aside as evidence, record the incident, and start a new log file only after the owner decides how to handle the gap.
 A broken chain means tampering or corruption and is an owner-level decision.

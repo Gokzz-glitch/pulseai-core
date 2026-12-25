@@ -466,7 +466,8 @@ def phase_alert(s: Stack) -> None:
     end, got = time.time() + 240, []
     while time.time() < end and not any(a["labels"]["alertname"] == "PulseaiDataStale" for a in got):
         time.sleep(2)
-        got = [a for line in sh("docker", "logs", f"{s.name}-hook").stdout.splitlines() for a in json.loads(line)["alerts"]]
+        got = [a for line in sh("docker", "logs", f"{s.name}-hook").stdout.splitlines() if line.strip()
+               for a in json.loads(line)["alerts"]]
     names = sorted({a["labels"]["alertname"] for a in got})
     check("the alert 'no data' arrives at the receiver, and no other one", names == ["PulseaiDataStale"], names)
     check("it says what to do and holds no device or person", all(
