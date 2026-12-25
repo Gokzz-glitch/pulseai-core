@@ -63,6 +63,25 @@ def test_frames_flow_to_strips_and_leave_the_legacy_sample_path_alone(adc250):
     assert ing.frame_health()["stream"]["frames_ok"] == 450
 
 
+def test_accepted_frames_keep_the_no_data_clock_fresh_and_refused_ones_do_not(adc250, monkeypatch):
+    """Only single samples used to reset seconds_since_last_sample. Production accepts signed frames
+    only, so PulseaiDataStale fired there for good while a device was sending."""
+    monkeypatch.setattr(main.ingestor, "active_source", "MQTT")
+    monkeypatch.setattr(main.ingestor, "frames", frames.FrameReceiver(frames.TimingConfig.from_env(30.0, 5.0)))
+    old = obs.time.monotonic() - 500.0
+    monkeypatch.setattr(obs.TELEMETRY, "last_sample_mono", old)
+    good = DeviceSim(fs=FS).stream(adc250[:200])
+
+    main.ingestor.handle_mqtt_message("pulseai/device-09/ecg", frames.encode_frame(good[0]))  # another device's topic
+    assert obs.seconds_since_last_sample() >= 500.0
+    main.ingestor.handle_mqtt_message(TOPIC, frames.encode_frame(good[0]))
+    assert obs.seconds_since_last_sample() < 5.0
+
+    monkeypatch.setattr(obs.TELEMETRY, "last_sample_mono", old)
+    main.ingestor.handle_mqtt_message(TOPIC, frames.encode_frame(good[0]))  # the same frame again is not new ECG
+    assert obs.seconds_since_last_sample() >= 500.0
+
+
 def test_leads_off_batch_reaches_the_status_callback(adc250):
     sink = Sink()
     ing = make_ingestor(sink)

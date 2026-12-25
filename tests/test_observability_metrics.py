@@ -207,6 +207,7 @@ def test_leads_off_transitions_and_sample_clock():
 def test_ws_clients_and_mqtt_gauges(monkeypatch):
     monkeypatch.setattr(main.manager, "active_connections", [object(), object(), object()])
     assert value_of(scrape(), "ws_clients") == 3
+    assert value_of(scrape(), "ws_clients_max") == main.manager.max_clients == 20
 
     class FakeClient:
         def __init__(self, up):

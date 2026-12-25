@@ -520,7 +520,7 @@ HTTP_REQUESTS = REGISTRY.add(Counter("http_requests_total", "HTTP requests by ro
 HTTP_DURATION = REGISTRY.add(Histogram("http_request_duration_seconds", "HTTP request duration by route template.",
                                        _HTTP_BUCKETS, ("route", "method")))
 HTTP_IN_FLIGHT = REGISTRY.add(Gauge("http_requests_in_flight", "HTTP requests currently being served."))
-WS_CONNECTIONS = REGISTRY.add(Counter("ws_connections_total", "WebSocket handshakes by outcome.", ("outcome",)))
+WS_CONNECTIONS = REGISTRY.add(Counter("ws_connections_total", "WebSocket connections by outcome: a signed-in viewer, or refused (sign-in, client cap).", ("outcome",)))
 ANALYSIS_TOTAL = REGISTRY.add(Counter("analysis_total", "Strip analyses by result category.", ("category",)))
 ANALYSIS_DURATION = REGISTRY.add(Histogram("analysis_duration_seconds", "Time spent in one strip analysis.",
                                            _ANALYSIS_BUCKETS))
@@ -583,7 +583,8 @@ class _Telemetry:
     def __init__(self) -> None:
         self.started_mono = time.monotonic()
         self.started_wall = time.time()
-        self.last_sample_mono: Optional[float] = None
+        self.last_sample_mono: Optional[float] = None         # ECG arrived, by any path
+        self.last_single_sample_mono: Optional[float] = None  # through the per-sample callback (fills ecg_buffer)
         self.leads_off: Optional[bool] = None
         self.cycle_inflight = 0
         self.cycle_oldest_start: Dict[int, float] = {}
@@ -598,12 +599,17 @@ TELEMETRY = _Telemetry()
 
 
 def wrap_sample_callback(fn: Callable) -> Callable:
-    """Record 'a sample arrived' for seconds_since_last_sample. One attribute write per sample."""
+    """Record 'a sample arrived' for seconds_since_last_sample. Two attribute writes per sample."""
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        TELEMETRY.last_sample_mono = time.monotonic()
+        TELEMETRY.last_sample_mono = TELEMETRY.last_single_sample_mono = time.monotonic()
         return fn(*args, **kwargs)
     return wrapper
+
+
+def note_frame() -> None:
+    """A device frame (v2) was accepted. Without this, PulseaiDataStale fires for every signed device."""
+    TELEMETRY.last_sample_mono = time.monotonic()
 
 
 def wrap_status_callback(fn: Callable) -> Callable:
@@ -810,7 +816,10 @@ def evaluate_readiness(ctx: Context) -> Tuple[bool, Dict[str, dict]]:
         ok, detail = False, f"an analysis cycle has been running for {now - oldest:.0f} s"
     else:
         st = ctx.get_state()
-        flowing = seconds_since_last_sample() < 5.0
+        # ecg_buffer is filled by single samples only; v2 frames start a cycle with each strip, so a
+        # buffer left full by an earlier replay must not count as "strips are full" when frames arrive
+        single = TELEMETRY.last_single_sample_mono
+        flowing = single is not None and now - single < 5.0
         full = len(getattr(st, "ecg_buffer", ())) >= getattr(getattr(st, "ecg_buffer", None), "maxlen", 1 << 30)
         last = TELEMETRY.last_cycle_end_mono or TELEMETRY.last_cycle_start_mono
         limit = max(60.0, 6.0 * ctx.analyse_every_seconds)
@@ -873,6 +882,8 @@ REGISTRY.add(GaugeFunc("ready", "1 when /ready would answer 200.", _when_ctx(
     lambda c: 1 if evaluate_readiness(c)[0] else 0)))
 REGISTRY.add(GaugeFunc("ws_clients", "Connected WebSocket clients.", _when_ctx(
     lambda c: len(c.get_manager().active_connections))))
+REGISTRY.add(GaugeFunc("ws_clients_max", "Client cap (PULSEAI_MAX_WS_CLIENTS); further clients are refused.",
+                       _when_ctx(lambda c: c.get_manager().max_clients)))
 REGISTRY.add(GaugeFunc("mqtt_connected", "1 when the MQTT client reports a broker connection (0 if MQTT is unused).",
                        _mqtt_connected))
 REGISTRY.add(GaugeFunc("seconds_since_last_sample",
@@ -1007,6 +1018,11 @@ class ObservabilityMiddleware:
                            "duration_ms": round(dur * 1000.0, 2), "bytes": size})
 
     async def _websocket(self, scope: dict, receive: Callable, send: Callable) -> None:
+        """Count the sockets that are refused before they open (unknown path, HTTP answer).
+
+        An opened socket is not yet a viewer: sign-in and the client cap come after the accept, so
+        main.websocket_endpoint counts those outcomes.
+        """
         done = False
 
         async def send_wrapper(message: dict) -> None:
@@ -1014,7 +1030,6 @@ class ObservabilityMiddleware:
             if not done:
                 if message["type"] == "websocket.accept":
                     done = True
-                    WS_CONNECTIONS.inc(outcome="accepted")
                 elif message["type"] in ("websocket.close", "websocket.http.response.start"):
                     done = True
                     WS_CONNECTIONS.inc(outcome="rejected")

@@ -58,8 +58,8 @@ metric folds new label values into `overflow` after 200 series.
 | `http_requests_total` | counter | route, method, status |
 | `http_request_duration_seconds` | histogram | route |
 | `http_requests_in_flight` | gauge | |
-| `ws_clients` | gauge | |
-| `ws_connections_total` | counter | outcome (accepted, rejected) |
+| `ws_clients`, `ws_clients_max` | gauge | (the cap is `PULSEAI_MAX_WS_CLIENTS`) |
+| `ws_connections_total` | counter | outcome: accepted (signed in, got a place), rejected (sign-in refused, cap reached) |
 | `analysis_total` | counter | category (result categories plus `not_analysed`) |
 | `analysis_duration_seconds` | histogram | |
 | `analysis_errors_total` | counter | (also counts a crash that the input guard turned into "poor recording") |
@@ -67,7 +67,7 @@ metric folds new label values into `overflow` after 200 series.
 | `seconds_since_last_analysis` | gauge | |
 | `strips_rejected_total` | counter | reason (closed list in `observability.REJECT_REASONS`) |
 | `leads_off`, `leads_off_events_total` | gauge, counter | |
-| `seconds_since_last_sample` | gauge | |
+| `seconds_since_last_sample` | gauge | (single samples and accepted device frames; a refused frame does not count) |
 | `mqtt_connected` | gauge | |
 | `ingest_source_info` | gauge | source |
 | `audit_chain_ok`, `audit_chain_age_seconds`, `audit_records` | gauge | |

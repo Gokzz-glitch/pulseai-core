@@ -8,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import auth
 import main
+import observability as obs
 from auth_helpers import API_KEY, PASSWORDS, ROLE_OF, Clock, bearer, make_service
 from ecg_synth import strip
 
@@ -555,6 +556,31 @@ def test_ws_bad_first_message_is_4401(svc, client, first):
     with client.websocket_connect("/ws") as ws:
         ws.send_text(first)
         _expect_close(ws)
+
+
+def _ws_counts():
+    return tuple(obs.WS_CONNECTIONS.value(outcome=o) for o in ("accepted", "rejected"))
+
+
+def test_ws_refusals_count_as_refused_and_viewers_as_accepted(svc, client, monkeypatch):
+    """The socket is accepted before the token is read, only so that the client sees the close code.
+    Counting that as `accepted` hid every wrong token from PulseaiWebSocketStorm."""
+    acc, rej = _ws_counts()
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(_auth_msg("garbage"))
+        _expect_close(ws)
+    assert _ws_counts() == (acc, rej + 1)
+
+    tok = svc.issue_token("vera", "viewer")[0]
+    monkeypatch.setattr(main.manager, "max_clients", 1)
+    with client.websocket_connect("/ws") as first:
+        first.send_text(_auth_msg(tok))
+        assert first.receive_json()["type"] == "auth_ok" and first.receive_json()["type"] == "snapshot"
+        with client.websocket_connect("/ws") as second:  # signed in, but every place is taken
+            second.send_text(_auth_msg(tok))
+            assert second.receive_json()["type"] == "auth_ok"
+            _expect_close(second, 1013)
+        assert _ws_counts() == (acc + 1, rej + 2)
 
 
 def test_ws_expired_and_revoked_and_tampered_tokens_are_4401(svc, client):

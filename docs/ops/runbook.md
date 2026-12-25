@@ -67,9 +67,11 @@ Fix: roll back the last deploy if the errors began with it; otherwise fix the fa
 with the request id: an analysis that raised produced no result and must not be retried silently.
 
 ## 8. WebSocket storm
-Symptom: `PulseaiWebSocketStorm`; `ws_clients` high or `ws_connections_total{outcome="rejected"}` rising.
+Symptom: `PulseaiWebSocketStorm`; `ws_clients` equal to `ws_clients_max` (the next viewer is turned away with close code
+1013) or `ws_connections_total{outcome="rejected"}` rising by more than one a second.
 Check: `ws_clients`; source addresses in the reverse proxy log; whether a dashboard tab is reconnecting in a loop (expired token).
-Fix: close the offending tabs or block the client at the proxy; rate limiting belongs at the proxy and in the auth layer (A01), not here.
+Fix: if the viewers are real people, raise `PULSEAI_MAX_WS_CLIENTS` in `.env` and recreate the backend. Otherwise close the
+offending tabs or block the client at the proxy; rate limiting belongs at the proxy and in the auth layer (A01), not here.
 
 ## 9. Bad configuration at boot
 Symptom: process exits at start, or `/ready` check `config` false.
@@ -92,7 +94,7 @@ Check, in this order:
 2. `http://localhost:9090/targets`: both lines UP. The backend with 403: its token differs from Prometheus's copy; run
    `deploy/scripts/init-secrets.sh` again and `up -d backend`.
 3. `http://localhost:9093`: the alert is listed. If the receiver is `nobody`, nobody was ever set up (`deploy/monitoring/README.md`).
-4. `docker logs --tail 20 pulseai-alertmanager`: `Notify failed` names the reason (wrong token, unknown chat, no route to the mail server).
+4. `docker logs --tail 20 pulseai-alertmanager`: `Notify for alerts failed` names the reason (wrong token, unknown chat, no route to the mail server).
 Fix: correct `deploy/secrets/alertmanager/alertmanager.yml`, then check it, load it and send a test:
 `docker exec pulseai-alertmanager amtool check-config /run/pulseai/alertmanager.yml`, `docker kill --signal=HUP pulseai-alertmanager`,
 `docker exec pulseai-alertmanager amtool --alertmanager.url=http://localhost:9093 alert add PulseaiTest severity=page --annotation=summary=Test`.

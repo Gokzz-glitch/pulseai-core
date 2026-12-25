@@ -200,6 +200,7 @@ ingestor = DataIngestor(on_data_callback=on_raw_sample, on_status_callback=on_st
                         on_strip_callback=on_timed_strip, strip_seconds=STRIP_SECONDS,
                         analyse_every_seconds=ANALYSE_EVERY_SECONDS)
 ingestor.on_discontinuity = on_discontinuity
+ingestor.on_frame = obs.note_frame  # A12: v2 frames never pass on_raw_sample, and they are ECG arriving too
 
 # --- A20: analysis runs off the event loop, bounded; live cycles never pile up ---
 analysis_gate = AnalysisGate.from_env()
@@ -546,9 +547,12 @@ async def websocket_endpoint(websocket: WebSocket):
     # --- A01: first message must be {"type":"auth","token":...} (close 4401 otherwise); no secret in the URL ---
     session = await auth.ws_handshake(websocket)
     if session is None:
+        obs.WS_CONNECTIONS.inc(outcome="rejected")  # A12: the socket was accepted first, only to send the close code
         return
     if not await manager.connect(websocket, accept=False):  # A20: over the client cap or evicted while sending the snapshot
+        obs.WS_CONNECTIONS.inc(outcome="rejected")
         return
+    obs.WS_CONNECTIONS.inc(outcome="accepted")
     await manager.serve(websocket, session)
 
 @app.get("/health")

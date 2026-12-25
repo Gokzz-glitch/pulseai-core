@@ -223,6 +223,13 @@ class Stack:
             return {"error": r.stderr.strip()[-400:]}
         return json.loads(r.stdout.strip().splitlines()[-1])
 
+    def measurement(self, series: str) -> float:
+        """One value of the backend's /metrics, read from the Prometheus container with its token."""
+        r = sh("docker", "exec", f"{self.name}-prometheus", "sh", "-euc", "wget -q -O - --header "
+               "\"Authorization: Bearer $(cat /run/pulseai/metrics_token)\" http://backend:8000/metrics")
+        found = [line.rsplit(" ", 1)[1] for line in r.stdout.splitlines() if line.startswith(series + " ")]
+        return float(found[0]) if found else float("nan")
+
     def provision(self, *args: str) -> subprocess.CompletedProcess:
         return sh(sys.executable, "scripts/provision_device.py", "--keys-file", f"{self.work}/secrets/api/device_keys.json",
                   "--passwd-file", f"{self.work}/secrets/broker/passwd", *args)
@@ -293,7 +300,11 @@ def phase_main(s: Stack) -> None:
     st, sess, _ = api.call("POST", "/api/patient", {"consent_id": cid, "age_years": 60, "implanted_device": "none", "label": "smoke"}, operator)
     check("patient session registered with the consent", st == 200 and sess.get("consent_verified") is True, (st, sess))
     out = s.device()
+    age = s.measurement("seconds_since_last_sample")
     check("device publishes over MQTT TLS", out.get("sent", 0) > 290, out)
+    check("the 'no data' clock follows the device", age < 10, age)
+    refused = s.measurement('ws_connections_total{outcome="rejected"}')
+    check("the WebSocket with a bad token is counted as refused", refused == 1, refused)
     m = ws.wait(lambda m: m.get("type") == "prediction" and "replay_record" not in m and m.get("category"), 20)
     check("device strip analysed: POSSIBLE_AF, timing verified",
           (m or {}).get("category") == "POSSIBLE_AF" and (m or {}).get("timing_verified") is True,

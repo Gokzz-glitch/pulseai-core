@@ -153,14 +153,15 @@ def test_series_cap_folds_extra_label_values_into_overflow():
     assert c.value(who=obs.OVERFLOW) == 300 and sum(c._series.values()) == obs.MAX_SERIES_PER_METRIC + 300
 
 
-def test_websocket_outcomes_are_counted(client):
+def test_a_websocket_refused_before_it_opens_is_counted(client):
+    """An open socket is counted by main.websocket_endpoint, after sign-in and the client cap."""
     acc, rej = (obs.WS_CONNECTIONS.value(outcome=o) for o in ("accepted", "rejected"))
     with client.websocket_connect("/ws-ok"):
         pass
     with pytest.raises(Exception):
         with client.websocket_connect("/ws-no"):
             pass
-    assert obs.WS_CONNECTIONS.value(outcome="accepted") == acc + 1
+    assert obs.WS_CONNECTIONS.value(outcome="accepted") == acc
     assert obs.WS_CONNECTIONS.value(outcome="rejected") == rej + 1
 
 

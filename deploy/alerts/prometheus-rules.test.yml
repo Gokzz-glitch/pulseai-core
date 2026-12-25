@@ -36,6 +36,7 @@ tests:
       - {series: 'http_request_duration_seconds_bucket{route="/api/predict",le="0.1"}', values: '0+3x480'}
       - {series: 'http_request_duration_seconds_bucket{route="/api/predict",le="+Inf"}', values: '0+3x480'}
       - {series: 'ws_clients', values: '4x480'}
+      - {series: 'ws_clients_max', values: '20x480'}
       - {series: 'ws_connections_total{outcome="rejected"}', values: '0+1x480'}
       - {series: 'alertmanager_notifications_failed_total{integration="telegram"}', values: '0x480'}
     promql_expr_test:
@@ -224,6 +225,15 @@ tests:
     promql_expr_test:
       - {expr: *firing, eval_time: 4m, exp_samples: []}
       - {expr: *firing, eval_time: 11m, exp_samples: [{labels: '{alertname="PulseaiWebSocketStorm"}', value: 1}]}
+
+  - name: every place for a viewer is taken
+    interval: 15s
+    input_series:
+      - {series: 'ws_clients', values: '19x12 20x48'}
+      - {series: 'ws_clients_max', values: '20x60'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 7m, exp_samples: []}
+      - {expr: *firing, eval_time: 9m, exp_samples: [{labels: '{alertname="PulseaiWebSocketStorm"}', value: 1}]}
 
   - name: the bot token is wrong
     interval: 15s

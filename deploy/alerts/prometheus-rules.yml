@@ -122,11 +122,12 @@ groups:
           summary: "p95 HTTP latency above 1.5 s"
           runbook: "docs/ops/runbook.md#6-high-analysis-latency"
       - alert: PulseaiWebSocketStorm
-        expr: ws_clients > 50 or sum(rate(ws_connections_total{outcome!="accepted"}[5m])) > 1
+        # a full house shuts out the next viewer; the cap is PULSEAI_MAX_WS_CLIENTS (20)
+        expr: ws_clients >= ws_clients_max or sum(rate(ws_connections_total{outcome!="accepted"}[5m])) > 1
         for: 5m
         labels: {severity: ticket}
         annotations:
-          summary: "Many WebSocket clients or a stream of rejected handshakes"
+          summary: "All places for live viewers are taken, or a stream of refused connections"
           runbook: "docs/ops/runbook.md#8-websocket-storm"
   - name: pulseai-monitoring
     rules:
