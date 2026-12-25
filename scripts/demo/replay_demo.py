@@ -76,6 +76,34 @@ def allowed_urls(*bases: str) -> "re.Pattern[str]":
     return re.compile("^(" + "|".join(sorted(hosts)) + ")")
 
 
+def without_typed_text(snapshot: str) -> str:
+    """Playwright's text picture of a page, with "(filled)" in place of what is in its text fields."""
+    key = re.compile(r"""\s*- (?:textbox(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*|'(?:[^']|'')*')(?=:|$)""")
+    out, field = [], None  # field: how far the text field is indented whose inner lines are being read
+    for line in snapshot.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if field is not None and indent > field:
+            out.append(line if line.lstrip().startswith("- /") else " " * indent + "- (filled)")
+            continue
+        field = None
+        if re.match(r"\s*- '?textbox\b", line):
+            field, name = indent, key.match(line)
+            if not name:  # not a form this knows: better to hide too much
+                line = " " * indent + "- textbox (not shown)"
+            elif line[name.end():].strip(": "):
+                line = name.group() + ": (filled)"
+        out.append(line)
+    return "\n".join(out)
+
+
+def on_screen(page) -> str:
+    """What the page showed when a step was not reached: its messages, and which fields are still empty."""
+    try:
+        return without_typed_text(page.locator("main").aria_snapshot(timeout=5000))[:1500]
+    except Exception as exc:  # the page may be gone or stand still, and that says something too
+        return f"no answer from the page ({type(exc).__name__})"
+
+
 def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: bool) -> dict:
     from playwright.sync_api import expect
 
@@ -148,7 +176,7 @@ def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: 
             page.wait_for_timeout(a.pause_ms)
         ok, err = True, None
     except Exception as exc:  # report and keep going: the run count is the result
-        ok, err = False, f"{type(exc).__name__}: {exc}"[:500]
+        ok, err = False, f"{type(exc).__name__}: {exc}"[:500] + f"\non the screen:\n{on_screen(page)}"
     finally:
         ctx.close()
         browser.close()
