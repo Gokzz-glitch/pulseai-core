@@ -1,6 +1,7 @@
 // Synthetic/isolated signal-generator bench only. Never connect to a person.
 // Generate the ignored local header before building; see hardware/README.md.
 #include "local/firmware_profile.h"
+#include "usb_capture.h"
 #if BENCH_MQTT_ENABLED
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -38,6 +39,7 @@ void setup() {
 }
 
 void loop() {
+  readUsbSync();
 #if BENCH_MQTT_ENABLED
   // Optional network work may delay sampling; bench timing must be measured.
   if (WiFi.status() == WL_CONNECTED) {
@@ -68,8 +70,7 @@ void loop() {
     payload = String(analogRead(BENCH_PIN_OUTPUT));
   }
 #endif
-  // Protocol only: one numeric sample or LEADS_OFF per line, no diagnostics.
-  Serial.println(payload);
+  writeUsbSample(payload.c_str());
 #if BENCH_BLUETOOTH_ENABLED
   if (SerialBT.hasClient()) SerialBT.println(payload);
 #endif

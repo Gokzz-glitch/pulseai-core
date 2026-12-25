@@ -5,6 +5,7 @@
 *.key
 *.pem
 !audit_log.py
+!capture_reliability.py
 !device_config.py
 !fhir_generator.py
 !firebase_service.py

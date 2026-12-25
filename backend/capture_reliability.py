@@ -146,3 +146,70 @@ class GapRepair:
             return False
         del self.pending[sequence]
         return True
+
+
+class UsbCapture:
+    """One USB generation. No samples are admitted before matching READY and settling.
+
+    A serial generation identifies a connection, not a device identity. Do not
+    infer a measured radio quiet window or a clock bound from this handshake.
+    """
+
+    def __init__(self):
+        self.admission = CaptureAdmission()
+        self.invalidate()
+
+    def invalidate(self):
+        self.generation = None
+        self.admission.adc_connected_at_ms = None
+        self.last_sequence = None
+        self.gaps = GapRepair()
+
+    def begin(self):
+        from secrets import token_hex
+        self.invalidate()
+        self.generation = token_hex(8).encode("ascii")
+        return b"SYNC " + self.generation + b"\n"
+
+    def receive(self, raw, now_ms):
+        """Return a validated payload and gap flag, or omit an unready/stale frame."""
+        if not _integer(now_ms) or not isinstance(raw, bytes) or len(raw) > 128:
+            self.reject()
+        line = raw.removesuffix(b"\r")
+        if line.startswith(b"DISCONNECT"):
+            self.reject()
+        if self.generation is None:
+            return None, False
+        if line.startswith(b"READY "):
+            if line == b"READY " + self.generation and self.admission.adc_connected_at_ms is None:
+                self.admission.adc_reconnected(now_ms)
+            return None, False
+        start = self.admission.adc_connected_at_ms
+        if start is None:
+            return None, False
+        parts = line.split(b":")
+        if len(parts) != 3:
+            self.reject()
+        generation, number, value = parts
+        if generation != self.generation:
+            return None, False
+        if (not number.isdigit() or len(number) > 10 or int(number) > 0xFFFFFFFF
+                or (value != b"LEADS_OFF" and
+                    (not value.isdigit() or len(value) > 4 or int(value) > 4095))):
+            self.reject()
+        sequence = int(number)
+        previous = self.last_sequence
+        if previous is not None and sequence <= previous:
+            return None, False
+        if previous is None:
+            self.gaps.highest_sequence = sequence
+        else:
+            self.gaps.observe(sequence, now_ms)
+        self.last_sequence = sequence
+        if now_ms < start + self.admission.adc_settling_ms:
+            return None, False
+        return value, previous is not None and sequence != previous + 1
+
+    def reject(self):
+        self.invalidate()
+        raise OSError("Invalid USB capture frame or disconnect")

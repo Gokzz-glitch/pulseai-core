@@ -1,6 +1,7 @@
 import logging
 import asyncio
 from device_config import Bench
+from capture_reliability import UsbCapture
 from signal_processing import FS
 import json
 import time
@@ -117,6 +118,9 @@ class DataIngestor:
         self.on_usb = None
         self.usb_state = "inactive"
         self._usb_epoch = 0
+        self._usb_capture = UsbCapture() if self.production and self.bench.port else None
+        if self._usb_capture and self.bench.baud < 230400:
+            raise ValueError("Production USB framing at 500 Hz requires at least 230400 baud")
         self._recorded_samples: list[float] = []
         self._recorded_index = 0
         self._recorded_loaded = False
@@ -139,12 +143,21 @@ class DataIngestor:
         return sources
 
     def _usb_change(self, status):
+        if self._usb_capture and status in ("disconnected", "inactive", "silent", "waiting"):
+            self._usb_capture.invalidate()
         if self.usb_state != status:
             self.usb_state = status
             if self.on_usb is not None:
                 self.on_usb(status)
 
     def _accept_device_line(self, raw: bytes, *, usb=False):
+        if usb and self._usb_capture:
+            raw, gap = self._usb_capture.receive(raw, int(time.monotonic() * 1000))
+            if raw is None:
+                return
+            if gap:
+                # Clear the existing inference and display window before the new strip.
+                self._usb_change("gap")
         if not raw or len(raw) > 128:
             return
         try:
@@ -261,6 +274,8 @@ class DataIngestor:
 
     async def stop(self):
         self.is_running = False
+        if self._usb_capture:
+            self._usb_change("inactive")
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -448,6 +463,14 @@ class DataIngestor:
         epoch = self._usb_epoch
         last_valid = time.monotonic()
 
+        capture = getattr(self, "_usb_capture", None)
+
+        def sync():
+            if capture:
+                command = capture.begin()
+                if self._serial_conn.write(command) != len(command):
+                    raise OSError("Incomplete USB sync")
+
         def release():
             conn, self._serial_conn = self._serial_conn, None
             if conn is not None:
@@ -474,13 +497,23 @@ class DataIngestor:
                         continue
                     self._serial_conn = serial.Serial(target, self.bench.baud, timeout=0)
                     self._usb_change("waiting")
+                    if capture:
+                        self._serial_conn.write_timeout = 0
+                        sync()
                     last_valid = time.monotonic()
                 conn = self._serial_conn
-                if self.usb_state != "silent" and (time.monotonic() - last_valid) * 1000 >= self.bench.timeout_ms:
+                timeout_ms = self.bench.timeout_ms
+                if capture and self.usb_state in ("waiting", "silent"):
+                    timeout_ms = max(timeout_ms, 1000)  # Handshake and ADC settling.
+                elapsed_ms = (time.monotonic() - last_valid) * 1000
+                if (self.usb_state != "silent" or capture) and elapsed_ms >= timeout_ms:
                     # A partial line spanning the gap is unusable, including its suffix.
                     discard = discard or bool(pending)
                     pending.clear()
                     self._usb_change("silent")
+                    if capture:
+                        sync()
+                        last_valid = time.monotonic()
                 # A partial frame can begin after the first silence notification.
                 # Expire it independently so a later suffix cannot become a sample.
                 if pending and time.monotonic() >= partial_started + self.bench.timeout_ms / 1000:
@@ -498,6 +531,8 @@ class DataIngestor:
                             partial_started = time.monotonic()
                         pending.append(byte)
                     else:
+                        if capture:
+                            raise OSError("Oversized USB frame")
                         discard = True
             except (OSError, serial.SerialException):
                 self._usb_change("disconnected")

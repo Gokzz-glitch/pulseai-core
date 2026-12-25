@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = {'package.json', 'package-lock.json', 'index.html', 'nginx.conf', 'vite.config.ts',
        'tsconfig.json', 'tsconfig.node.json', 'tsconfig.app.json', 'eslint.config.js'}
 FILES = {
-    'backend': {'requirements.txt', 'audit_log.py', 'device_config.py', 'fhir_generator.py',
+    'backend': {'requirements.txt', 'audit_log.py', 'capture_reliability.py', 'device_config.py', 'fhir_generator.py',
                 'firebase_service.py', 'ingestion.py', 'main.py', 'reference_validation.py',
                 'replay.py', 'response_headers.py', 'rhythm.py', 'rhythm_params.json',
                 'signal_processing.py', 'upload_parse.py', 'replay_data/cinc2017-replay-pack.json'},
