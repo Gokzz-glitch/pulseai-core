@@ -6,7 +6,7 @@ Symptom -> check -> fix for the most likely failures. Commands assume the backen
 `docker exec pulseai-backend python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/ready').read().decode())"`
 (the same with `/metrics`; a 503 shows as an `HTTPError`). With `deploy/compose.monitoring.yml` running, the measurements and the state of
 every alert are on `http://localhost:9090`, and the expressions below can be typed in there. The procedures were written from reading
-the code; sections 1, 2 and 11 were tried on the test stack, the others were not (UNVERIFIED). `/metrics` needs loopback, the admin role or `PULSEAI_METRICS_TOKEN`.
+the code; sections 1, 2 and 11 and the chain check of section 5 were tried on the test stack, the rest was not (UNVERIFIED). `/metrics` needs loopback, the admin role or `PULSEAI_METRICS_TOKEN`.
 First move for any incident: `curl -s $URL/ready` shows which gating check failed. Use the `request_id` from a
 failing response (`X-Request-ID` header) to find the matching log lines.
 PULSEAI is a spot-check screen with no alarms: none of these incidents is a patient-safety page by itself, but a

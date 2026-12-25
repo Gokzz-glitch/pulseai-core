@@ -72,11 +72,12 @@ gcloud builds triggers create github --name=pulseai-checks --project=$P --region
 The code of a pushed branch runs with the `ci-checks` identity, so that account must never get more than the log writer role.
 
 Cost: Google's price page on 22 December 2026 lists 2,500 build minutes a month free per billing account on the default
-machine, then USD 0.006 a minute, and calls the free amount promotional. `timeout: 1800s` caps one build at 30 minutes.
+machine, then USD 0.006 a minute, and calls the free amount promotional. `timeout: 2700s` caps one build at 45 minutes.
 
-Status on 23 December 2026: all steps passed on a local Docker daemon with the step images, mounts and order of Google's
-`cloud-build-local`, in about two and a half minutes on 4 CPUs. It has not run on Google Cloud, and the time on Google's 2-CPU machine is not
-measured.
+Status on 25 December 2026: all steps passed on a local Docker daemon with the step images, mounts and order of Google's
+`cloud-build-local`, in about ten minutes on 4 CPUs with part of the image layers already built. Compiling Prometheus and Alertmanager
+took two and a half of them, and the smoke test waits three minutes for a real alert. It has not run on Google Cloud, where nothing is built
+beforehand, and the time on Google's 2-CPU machine is not measured.
 
 ## Workflow notes
 

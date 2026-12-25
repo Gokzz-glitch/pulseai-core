@@ -101,7 +101,7 @@ State lives on named volumes, one per kind of record (retention and restore rule
    the dashboard page and status 200, also when the API is down.
 6. Monitoring: add `-f deploy/compose.monitoring.yml` to the commands above and say who is told about a fault
    (`deploy/monitoring/README.md`). Without it nobody notices that devices stopped sending or that the audit log broke.
-7. Optional, before real use on this host: `scripts/compose_smoke.sh` (about MINUTES after the images
+7. Optional, before real use on this host: `scripts/compose_smoke.sh` (about six minutes after the images
    are built, plus a 1 GB browser image the first time; `BROWSER=0` leaves the browsers out). It does not touch the
    `pulseai` stack or its volumes.
 8. `scripts/scan_images.sh pulseai-{backend,frontend,broker,tls,monitoring}:$PULSEAI_IMAGE_TAG` lists what is in the images and checks it for
