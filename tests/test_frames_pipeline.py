@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import frames
 import ingestion
 import main
+import observability as obs
 import rhythm
 from ecg_synth import strip
 from frame_sim import DeviceSim, downsample, to_adc
@@ -60,6 +61,25 @@ def test_frames_flow_to_strips_and_leave_the_legacy_sample_path_alone(adc250):
     assert sink.status and all(s is True for s in sink.status)
     assert len(sink.strips) == 4 and all(s.analysable for s in sink.strips)
     assert ing.frame_health()["stream"]["frames_ok"] == 450
+
+
+def test_accepted_frames_keep_the_no_data_clock_fresh_and_refused_ones_do_not(adc250, monkeypatch):
+    """Only single samples used to reset seconds_since_last_sample. Production accepts signed frames
+    only, so PulseaiDataStale fired there for good while a device was sending."""
+    monkeypatch.setattr(main.ingestor, "active_source", "MQTT")
+    monkeypatch.setattr(main.ingestor, "frames", frames.FrameReceiver(frames.TimingConfig.from_env(30.0, 5.0)))
+    old = obs.time.monotonic() - 500.0
+    monkeypatch.setattr(obs.TELEMETRY, "last_sample_mono", old)
+    good = DeviceSim(fs=FS).stream(adc250[:200])
+
+    main.ingestor.handle_mqtt_message("pulseai/device-09/ecg", frames.encode_frame(good[0]))  # another device's topic
+    assert obs.seconds_since_last_sample() >= 500.0
+    main.ingestor.handle_mqtt_message(TOPIC, frames.encode_frame(good[0]))
+    assert obs.seconds_since_last_sample() < 5.0
+
+    monkeypatch.setattr(obs.TELEMETRY, "last_sample_mono", old)
+    main.ingestor.handle_mqtt_message(TOPIC, frames.encode_frame(good[0]))  # the same frame again is not new ECG
+    assert obs.seconds_since_last_sample() >= 500.0
 
 
 def test_leads_off_batch_reaches_the_status_callback(adc250):
@@ -231,6 +251,14 @@ def test_gap_strip_comes_out_as_poor_recording_with_the_timing_reason(adc250):
     assert res["category"] == "POOR_RECORDING" and res["reason"] == "timing_single_gap_too_long"
     assert res["timing_verified"] is True and res["timing"]["max_gap_ms"] == 120.0
     assert res.get("is_arrhythmia") is False and "fhir_report" not in res
+
+
+def test_a_gap_strip_is_counted_as_a_timing_gap_not_as_a_short_strip(adc250):
+    """The alert PulseaiTimingGapRate reads this counter; a rejected strip reaches the analysis without samples."""
+    before = {r: obs.STRIPS_REJECTED.value(reason=r) for r in ("timing_gap", "too_short")}
+    run_cycle(first_strip(adc250, drops=[(10 * FS, 30)]))
+    assert obs.STRIPS_REJECTED.value(reason="timing_gap") == before["timing_gap"] + 1
+    assert obs.STRIPS_REJECTED.value(reason="too_short") == before["too_short"]
 
 
 def test_restart_event_is_poor_recording_not_a_stale_result(adc250):

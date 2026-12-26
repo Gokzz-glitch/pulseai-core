@@ -8,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import auth
 import main
+import observability as obs
 from auth_helpers import API_KEY, PASSWORDS, ROLE_OF, Clock, bearer, make_service
 from ecg_synth import strip
 
@@ -557,6 +558,31 @@ def test_ws_bad_first_message_is_4401(svc, client, first):
         _expect_close(ws)
 
 
+def _ws_counts():
+    return tuple(obs.WS_CONNECTIONS.value(outcome=o) for o in ("accepted", "rejected"))
+
+
+def test_ws_refusals_count_as_refused_and_viewers_as_accepted(svc, client, monkeypatch):
+    """The socket is accepted before the token is read, only so that the client sees the close code.
+    Counting that as `accepted` hid every wrong token from PulseaiWebSocketStorm."""
+    acc, rej = _ws_counts()
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(_auth_msg("garbage"))
+        _expect_close(ws)
+    assert _ws_counts() == (acc, rej + 1)
+
+    tok = svc.issue_token("vera", "viewer")[0]
+    monkeypatch.setattr(main.manager, "max_clients", 1)
+    with client.websocket_connect("/ws") as first:
+        first.send_text(_auth_msg(tok))
+        assert first.receive_json()["type"] == "auth_ok" and first.receive_json()["type"] == "snapshot"
+        with client.websocket_connect("/ws") as second:  # signed in, but every place is taken
+            second.send_text(_auth_msg(tok))
+            assert second.receive_json()["type"] == "auth_ok"
+            _expect_close(second, 1013)
+        assert _ws_counts() == (acc + 1, rej + 2)
+
+
 def test_ws_expired_and_revoked_and_tampered_tokens_are_4401(svc, client):
     expired = svc.issue_token("vera", "viewer")[0]
     svc._clock.advance(901)
@@ -648,7 +674,7 @@ def test_legacy_enforce_api_key_shim_is_inert():
     assert main._enforce_api_key(None) is None and main._enforce_api_key("anything") is None
 
 
-def test_metrics_is_gated_by_its_own_check_not_by_the_role_table(svc, client, monkeypatch):
+def test_metrics_is_gated_by_its_own_check_not_by_the_role_table(svc, client, monkeypatch, caplog):
     monkeypatch.delenv("PULSEAI_METRICS_PUBLIC", raising=False)
     monkeypatch.delenv("PULSEAI_METRICS_TOKEN", raising=False)
     assert client.get("/metrics").status_code == 403                                   # anonymous, not loopback
@@ -656,5 +682,8 @@ def test_metrics_is_gated_by_its_own_check_not_by_the_role_table(svc, client, mo
     assert client.get("/metrics", headers=_headers(svc, "operator")).status_code == 403
     assert client.get("/metrics", headers=_headers(svc, "admin")).status_code == 200
     monkeypatch.setenv("PULSEAI_METRICS_TOKEN", "scrape-token-for-the-test-0123456789")
+    caplog.set_level("INFO", logger="pulseai.auth")
     assert client.get("/metrics", headers={"Authorization": "Bearer scrape-token-for-the-test-0123456789"}).status_code == 200
+    assert "refused" not in caplog.text, "Prometheus comes every 15 s: a line per visit buries the real refusals"
     assert client.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 403
+    assert "bearer token refused" in caplog.text

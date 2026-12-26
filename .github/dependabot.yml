@@ -130,3 +130,38 @@ updates:
     groups:
       caddy:
         patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/deploy/monitoring"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies", "docker"]
+    commit-message:
+      prefix: "build(docker)"
+
+  # Prometheus and Alertmanager. A new release also needs a new line in program/web-pages.sha256, or the image does not
+  # build: scripts/deps/update_monitoring.sh writes both.
+  - package-ecosystem: "gomod"
+    directory: "/deploy/monitoring/program/prometheus"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      prometheus:
+        patterns: ["*"]
+
+  - package-ecosystem: "gomod"
+    directory: "/deploy/monitoring/program/alertmanager"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      alertmanager:
+        patterns: ["*"]

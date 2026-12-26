@@ -39,8 +39,8 @@ cited by the traceability file: do not rename them.
 - `release manifest --check` fails whenever tracked files changed after `release/manifest.json` was written. The
   integrator regenerates it last, so a run taken before that sets `CI_LOCAL_MANIFEST_REGEN_LAST=1` and the stage shows as
   WARN with an explanation. A release run must show PASS.
-- `scripts/compose_smoke.sh` is the Docker half: it builds the four images, starts the production stack with the broker and the
-  HTTPS entrance, checks it, and uses the dashboard in Chromium, Firefox and WebKit. `scripts/scan_images.sh` then checks those images for known vulnerabilities. Both need a Docker daemon and are not
+- `scripts/compose_smoke.sh` is the Docker half: it builds the five images, starts the production stack with the broker, the
+  HTTPS entrance and monitoring, checks it, uses the dashboard in Chromium, Firefox and WebKit, and waits for a real alert. `scripts/scan_images.sh` then checks those images for known vulnerabilities. Both need a Docker daemon and are not
   stages of `ci_local.sh`; `docker-ci.yml` runs the same scripts by hand on GitHub.
 - "What was NOT run" lists Docker builds, GitHub Actions, real browsers and hardware. Read it before citing the file.
 
@@ -50,7 +50,7 @@ cited by the traceability file: do not rename them.
 |---|---|---|
 | `checks` | every stage of `ci_local.sh` in a clean Debian container, on the backend's Python image, with g++, nginx, mosquitto, openssl and shellcheck installed | a stage fails or is skipped, or a test is skipped (one exception: it needs Docker Compose, which the next step runs) |
 | `firmware` | `firmware_build.py`: compiles the ESP32 sketch with the tools pinned in `hardware/toolchain.json` and runs its MAC self-test in Espressif's emulator; downloads about 330 MB | a variant does not compile, the compiler warns about the sketch, or the self-test does not pass |
-| `stack` | `compose_smoke.sh`: builds the four images, starts the production stack with the broker and the HTTPS entrance, checks it, uses the dashboard in three browsers, restarts it, then backup, wipe and restore | any check fails |
+| `stack` | `compose_smoke.sh`: builds the five images, starts the production stack with the broker, the HTTPS entrance and monitoring, checks it, runs the alert rules on made-up measurements, uses the dashboard in three browsers, waits for a real alert, restarts it, then backup, wipe and restore | any check fails |
 | `scan` | `scan_images.sh` on the images `stack` just tested: contents (SBOM) and known vulnerabilities | a critical or high finding has a fix |
 
 (`node` only hands Node to `checks`.) The build pushes no image, deploys nothing and reads no secret; the stack uses throwaway
@@ -72,11 +72,12 @@ gcloud builds triggers create github --name=pulseai-checks --project=$P --region
 The code of a pushed branch runs with the `ci-checks` identity, so that account must never get more than the log writer role.
 
 Cost: Google's price page on 22 December 2026 lists 2,500 build minutes a month free per billing account on the default
-machine, then USD 0.006 a minute, and calls the free amount promotional. `timeout: 1800s` caps one build at 30 minutes.
+machine, then USD 0.006 a minute, and calls the free amount promotional. `timeout: 2700s` caps one build at 45 minutes.
 
-Status on 23 December 2026: all steps passed on a local Docker daemon with the step images, mounts and order of Google's
-`cloud-build-local`, in about two and a half minutes on 4 CPUs. It has not run on Google Cloud, and the time on Google's 2-CPU machine is not
-measured.
+Status on 25 December 2026: all steps passed on a local Docker daemon with the step images, mounts and order of Google's
+`cloud-build-local`, in about ten minutes on 4 CPUs with part of the image layers already built. Compiling Prometheus and Alertmanager
+took two and a half of them, and the smoke test waits three minutes for a real alert. It has not run on Google Cloud, where nothing is built
+beforehand, and the time on Google's 2-CPU machine is not measured.
 
 ## Workflow notes
 

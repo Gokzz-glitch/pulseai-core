@@ -1,5 +1,6 @@
 """A12: /ready (readiness) vs /health (liveness), and no PHI/secrets in logs across a full predict flow."""
 import re
+from collections import deque
 
 import pytest
 from fastapi.testclient import TestClient
@@ -65,6 +66,29 @@ def test_a_silent_device_is_not_an_unready_server(ready_env, monkeypatch):
     r = client.get("/ready")
     assert r.status_code == 200
     assert r.json()["checks"]["data_flowing"]["gating"] is False
+
+
+def _full_buffer_and_an_old_cycle(monkeypatch):
+    now = obs.time.monotonic()
+    monkeypatch.setattr(main.state, "ecg_buffer", deque([0.0] * 10, maxlen=10))
+    monkeypatch.setattr(main.state, "leads_off", False)
+    monkeypatch.setattr(obs.TELEMETRY, "last_cycle_end_mono", now - 1000.0)
+    monkeypatch.setattr(obs.TELEMETRY, "last_sample_mono", now)
+    return now
+
+
+def test_a_device_with_frames_after_an_old_replay_is_not_an_analysis_that_stopped(ready_env, monkeypatch):
+    """The replay left the single-sample buffer full; the first strip of a frame device takes 30 s."""
+    now = _full_buffer_and_an_old_cycle(monkeypatch)
+    monkeypatch.setattr(obs.TELEMETRY, "last_single_sample_mono", now - 1000.0)
+    assert client.get("/ready").json()["checks"]["analysis"]["ok"] is True
+
+
+def test_ready_flips_when_single_samples_arrive_and_no_cycle_runs(ready_env, monkeypatch):
+    now = _full_buffer_and_an_old_cycle(monkeypatch)
+    monkeypatch.setattr(obs.TELEMETRY, "last_single_sample_mono", now)
+    r = client.get("/ready")
+    assert r.status_code == 503 and "no analysis cycle" in r.json()["checks"]["analysis"]["detail"]
 
 
 def test_liveness_endpoints_do_not_depend_on_readiness(ready_env):

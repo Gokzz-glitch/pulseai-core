@@ -14,7 +14,8 @@ GAP-11 and does not close it: every deadline below is a **proposal, the owner de
 | `backend/requirements.lock`, `requirements-ci.lock` | Complete resolved set with `sha256` hashes, generated | Never edited by hand. The first lines of each file hold the exact `uv pip compile ... --generate-hashes` command. Target: Python 3.12, linux x86_64 (`x86_64-manylinux_2_28`). |
 | `scripts/demo/requirements-browser.lock` | Playwright for the browser check, with hashes | The version has to be the one in the image named in `scripts/compose_smoke.sh` (tested). |
 | `deploy/caddy/program/go.mod`, `go.sum` | Caddy and its libraries in the HTTPS entrance, with checksums | `scripts/deps/update_caddy.sh` moves them; then `scripts/compose_smoke.sh` and `scripts/scan_images.sh`. |
-| `Dockerfile` (four), `cloudbuild.yaml`, `scripts/scan_images.sh`, `scripts/compose_smoke.sh` | Container images | Every image is pinned to its `sha256` digest; `scripts/image_pins.py` checks it and `--update` moves the pins. |
+| `deploy/monitoring/program/prometheus/go.mod`, `alertmanager/go.mod`, their `go.sum`, `web-pages.sha256` | Prometheus and Alertmanager with their libraries and web pages, with checksums | `scripts/deps/update_monitoring.sh` moves them; then `scripts/compose_smoke.sh` and `scripts/scan_images.sh`. |
+| `Dockerfile` (five), `cloudbuild.yaml`, `scripts/scan_images.sh`, `scripts/compose_smoke.sh` | Container images | Every image is pinned to its `sha256` digest; `scripts/image_pins.py` checks it and `--update` moves the pins. |
 | `frontend/package-lock.json` | npm resolution with integrity hashes | Install with `npm ci --ignore-scripts`, never `npm install`, in CI and in images. |
 
 Install what ships from the lock: `pip install --require-hashes -r backend/requirements.lock`. The backend
@@ -101,7 +102,7 @@ critical advisory in the update itself.
   legacy `frontend_runtime/`, whose build chain had 22 open advisories, was deleted on 2026-12-22 (register 8.3).
 * Container images: `scripts/scan_images.sh` lists what is in each image we ship and fails when a critical or high finding
   has a fix. Run it weekly and before every release. When it fails: `python scripts/image_pins.py --update` (new base builds
-  and new Alpine packages), rebuild, `scripts/compose_smoke.sh`, scan again, one commit. A finding we decide to live with goes
+  and new Alpine packages), `scripts/deps/update_caddy.sh` and `update_monitoring.sh` for the Go programs, rebuild, `scripts/compose_smoke.sh`, scan again, one commit. A finding we decide to live with goes
   into `ACCEPTED` in `scripts/scan_report.py` with the reason; the list is empty. The scanner's data can lag: on 2026-12-23 it
   listed nginx fixes only up to 1.30.7 while nginx's own advisories already required 1.30.9, so also read the nginx and
   Mosquitto security pages before a release.

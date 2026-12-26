@@ -146,6 +146,7 @@ class DataIngestor:
         self._watchdog_interval = 0.5
         self._stalled = False
         self.on_discontinuity: Optional[Callable[[str], None]] = None
+        self.on_frame: Optional[Callable[[], None]] = None  # after each accepted v2 frame (monitoring clock)
         self._links = {"mqtt": LinkState("mqtt"), "serial": LinkState("serial"), "socket": LinkState("socket")}
         self._discontinuity_log = LogEvery(30.0)
 
@@ -183,6 +184,8 @@ class DataIngestor:
             out = self.frames.receive(frame)
             if out.status != "accepted":
                 return
+            if self.on_frame is not None:
+                self.on_frame()
             if out.lo is not None:
                 self._update_status(not out.lo)
             if out.strip is not None and self.on_strip is not None:

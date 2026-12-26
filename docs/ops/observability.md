@@ -6,7 +6,7 @@ patient alarms, and nothing here should be wired to one.
 
 Implementation: `backend/observability.py` (hooks in `backend/main.py` between the `# --- A12 ---`
 markers). Tests: `tests/test_observability_*.py`. Alert rules: `deploy/alerts/prometheus-rules.yml`.
-Response procedures: `docs/ops/runbook.md`.
+Prometheus and Alertmanager for the Docker stack: `deploy/monitoring/README.md`. Response procedures: `docs/ops/runbook.md`.
 
 ## Endpoints
 
@@ -29,8 +29,9 @@ data-stale alert, not an unready server.
 open the endpoint. Default is closed (403).
 
 Docker stack: the backend publishes no port and nginx passes on only `/api` and `/ws`, so `/ready` and `/metrics` cannot be
-reached from the host or by a Prometheus outside the stack. Read them with `docker exec` (`docs/ops/runbook.md`) or attach a
-Prometheus container to the `app` network and set `PULSEAI_METRICS_TOKEN`. The stack ships neither.
+reached from the host. `deploy/compose.monitoring.yml` adds a Prometheus on the `app` network that reads them with the token
+(`deploy/scripts/init-secrets.sh` makes it and gives Prometheus a copy) and an Alertmanager that sends the messages. It is a
+separate file and off until you name it. Without it: `docker exec` (`docs/ops/runbook.md`).
 
 ## Request IDs and logs
 
@@ -57,16 +58,16 @@ metric folds new label values into `overflow` after 200 series.
 | `http_requests_total` | counter | route, method, status |
 | `http_request_duration_seconds` | histogram | route |
 | `http_requests_in_flight` | gauge | |
-| `ws_clients` | gauge | |
-| `ws_connections_total` | counter | outcome (accepted, rejected) |
+| `ws_clients`, `ws_clients_max` | gauge | (the cap is `PULSEAI_MAX_WS_CLIENTS`) |
+| `ws_connections_total` | counter | outcome: accepted (signed in, got a place), rejected (sign-in refused, cap reached) |
 | `analysis_total` | counter | category (result categories plus `not_analysed`) |
 | `analysis_duration_seconds` | histogram | |
-| `analysis_errors_total` | counter | |
+| `analysis_errors_total` | counter | (also counts a crash that the input guard turned into "poor recording") |
 | `analysis_inflight` | gauge | |
 | `seconds_since_last_analysis` | gauge | |
 | `strips_rejected_total` | counter | reason (closed list in `observability.REJECT_REASONS`) |
 | `leads_off`, `leads_off_events_total` | gauge, counter | |
-| `seconds_since_last_sample` | gauge | |
+| `seconds_since_last_sample` | gauge | (single samples and accepted device frames; a refused frame does not count) |
 | `mqtt_connected` | gauge | |
 | `ingest_source_info` | gauge | source |
 | `audit_chain_ok`, `audit_chain_age_seconds`, `audit_records` | gauge | |
@@ -100,13 +101,17 @@ These are starting points for the owner to accept or change. None was derived fr
 - No end-to-end check from electrode to dashboard. Device firmware, the AD8232 front end and the broker's health
   beyond `mqtt_connected` are not observed. Sample clock drift on the device is not measured here.
 - No browser or frontend errors, no WebSocket message latency, no dashboard render time.
+- Nothing notices that the whole machine is off, because Prometheus runs on it, or that the dashboard's web server or the
+  HTTPS entrance is down while the backend runs. Point something outside at `/api/health`.
+- The broker's certificate (397 days) is not watched; its end shows as `PulseaiBrokerDisconnected`.
 - No host metrics (disk, CPU, memory of the machine) except `process_*`; use node_exporter or the platform's own
   monitoring. `/ready` checks only free space on the audit volume.
 - No log shipping, retention or tamper protection for application logs (the audit chain is separate and has its own
   integrity check). No tracing.
-- No alert delivery: `deploy/alerts/prometheus-rules.yml` defines rules only. Alertmanager routing, paging and on-call
-  are not configured. Rules were checked for YAML syntax and metric names by a unit test, NOT against a running
-  Prometheus (UNVERIFIED).
+- Nobody is told about an alert until the owner names a receiver (`deploy/monitoring/README.md`). `scripts/compose_smoke.sh` runs
+  every rule on made-up measurements with promtool, loads them in a running Prometheus and waits for one real alert
+  (`PulseaiDataStale`) to arrive at a test receiver. Delivery to Telegram or a mail server was not tried (UNVERIFIED), and no
+  threshold comes from real traffic.
 - No synthetic probe of `/api/predict` accuracy.
 
 ## Environment variables
@@ -116,5 +121,5 @@ These are starting points for the owner to accept or change. None was derived fr
 | `PULSEAI_LOG_LEVEL` | `INFO` | Root log level. |
 | `PULSEAI_LOG_FORMAT` | `json` | `json` or `text`. |
 | `PULSEAI_METRICS_PUBLIC` | `0` | `1` lets any caller read `/metrics`. Leave at 0 unless the port is network-restricted. |
-| `PULSEAI_METRICS_TOKEN` | unset | If set, `Authorization: Bearer <token>` unlocks `/metrics` for a scraper. |
+| `PULSEAI_METRICS_TOKEN` | unset; `init-secrets.sh` makes one | If set, `Authorization: Bearer <token>` unlocks `/metrics` for a scraper. |
 | `PULSEAI_READY_MIN_FREE_MB` | `20` | Free space on the audit volume below which `/ready` fails. |

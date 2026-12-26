@@ -63,6 +63,17 @@ c.disconnect(); c.loop_stop()
 print(json.dumps({"connected": True, "sent": sent}))
 '''
 
+# The receiver of the alerts: prints each message of Alertmanager on one line.
+HOOK = r'''
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        print(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        self.send_response(200); self.end_headers()
+    def log_message(self, *a): pass
+HTTPServer(("", 8080), H).serve_forever()
+'''
+
 failures = []
 
 
@@ -212,6 +223,13 @@ class Stack:
             return {"error": r.stderr.strip()[-400:]}
         return json.loads(r.stdout.strip().splitlines()[-1])
 
+    def measurement(self, series: str) -> float:
+        """One value of the backend's /metrics, read from the Prometheus container with its token."""
+        r = sh("docker", "exec", f"{self.name}-prometheus", "sh", "-euc", "wget -q -O - --header "
+               "\"Authorization: Bearer $(cat /run/pulseai/metrics_token)\" http://backend:8000/metrics")
+        found = [line.rsplit(" ", 1)[1] for line in r.stdout.splitlines() if line.startswith(series + " ")]
+        return float(found[0]) if found else float("nan")
+
     def provision(self, *args: str) -> subprocess.CompletedProcess:
         return sh(sys.executable, "scripts/provision_device.py", "--keys-file", f"{self.work}/secrets/api/device_keys.json",
                   "--passwd-file", f"{self.work}/secrets/broker/passwd", *args)
@@ -282,7 +300,11 @@ def phase_main(s: Stack) -> None:
     st, sess, _ = api.call("POST", "/api/patient", {"consent_id": cid, "age_years": 60, "implanted_device": "none", "label": "smoke"}, operator)
     check("patient session registered with the consent", st == 200 and sess.get("consent_verified") is True, (st, sess))
     out = s.device()
+    age = s.measurement("seconds_since_last_sample")
     check("device publishes over MQTT TLS", out.get("sent", 0) > 290, out)
+    check("the 'no data' clock follows the device", age < 10, age)
+    refused = s.measurement('ws_connections_total{outcome="rejected"}')
+    check("the WebSocket with a bad token is counted as refused", refused == 1, refused)
     m = ws.wait(lambda m: m.get("type") == "prediction" and "replay_record" not in m and m.get("category"), 20)
     check("device strip analysed: POSSIBLE_AF, timing verified",
           (m or {}).get("category") == "POSSIBLE_AF" and (m or {}).get("timing_verified") is True,
@@ -408,6 +430,51 @@ def phase_tls(s: Stack) -> None:
     check("dashboard back: 200", st == 200, st)
 
 
+def prometheus(path: str) -> dict:
+    st, body, _ = Api(f"http://127.0.0.1:{os.environ['PULSEAI_PROMETHEUS_PORT']}").call("GET", "/api/v1/" + path)
+    return body["data"] if st == 200 else {}
+
+
+def phase_monitoring(s: Stack) -> None:
+    end = time.time() + 60       # two scrapes and two evaluations of the rules
+    while time.time() < end:
+        targets = {t["labels"]["job"]: (t["health"], t["lastError"]) for t in prometheus("targets").get("activeTargets", [])}
+        rules = [r for g in prometheus("rules").get("groups", []) for r in g["rules"]]
+        if set(targets.values()) == {("up", "")} and rules and all(r["health"] == "ok" for r in rules):
+            break
+        time.sleep(1)
+    check("Prometheus reads the backend (with its token) and Alertmanager",
+          targets == {"pulseai": ("up", ""), "alertmanager": ("up", "")}, targets)
+    written = re.findall(r"^ +- alert: (\w+)$", (ROOT / "deploy" / "alerts" / "prometheus-rules.yml").read_text(), re.M)
+    check(f"all {len(written)} alert rules are loaded and work", written != [] and sorted(r["name"] for r in rules) == sorted(written)
+          and all(r["health"] == "ok" for r in rules), [(r["name"], r["health"], r.get("lastError")) for r in rules])
+    check("Prometheus knows its Alertmanager", len(prometheus("alertmanagers").get("activeAlertmanagers", [])) == 1)
+    bad = [r["name"] for r in rules if r["state"] == "firing"]
+    check("no alert on a stack that works", not bad, bad)
+    for port in ("PULSEAI_PROMETHEUS_PORT", "PULSEAI_ALERTMANAGER_PORT"):
+        st, body, _ = Api(f"http://127.0.0.1:{os.environ[port]}").call("GET", "/")
+        check(f"web page on port {os.environ[port]}", st in (200, 302) and (st == 302 or "<html" in str(body).lower()), st)
+    st, _, _ = s.api.call("GET", "/metrics")
+    st2, _, _ = s.api.call("GET", "/api/metrics")
+    log = sh("docker", "logs", f"{s.name}-prometheus").stderr
+    check("the token is in no log of Prometheus", bool(log) and s.env["PULSEAI_METRICS_TOKEN"] not in log)
+    check("the dashboard's address does not show the measurements", st2 in (401, 403, 404), (st, st2))
+
+
+def phase_alert(s: Stack) -> None:
+    """PulseaiDataStale: 30 s without a sample, for 2 minutes. Nothing is made up for it: the smoke device has stopped."""
+    end, got = time.time() + 240, []
+    while time.time() < end and not any(a["labels"]["alertname"] == "PulseaiDataStale" for a in got):
+        time.sleep(2)
+        got = [a for line in sh("docker", "logs", f"{s.name}-hook").stdout.splitlines() if line.strip()
+               for a in json.loads(line)["alerts"]]
+    names = sorted({a["labels"]["alertname"] for a in got})
+    check("the alert 'no data' arrives at the receiver, and no other one", names == ["PulseaiDataStale"], names)
+    check("it says what to do and holds no device or person", all(
+        set(a["labels"]) <= {"alertname", "severity", "job", "instance"} and a["annotations"]["runbook"].startswith("docs/ops/runbook.md#")
+        for a in got), got)
+
+
 def phase_after(s: Stack) -> None:
     api = s.api
     cid = json.loads(s.state_file.read_text())["consent_id"]
@@ -423,15 +490,18 @@ def phase_after(s: Stack) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--print-hook"]:
+        print(HOOK)
+        return 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--url", required=True)
     ap.add_argument("--secure-url", required=True, help="the HTTPS entrance, under the name in its certificate")
     ap.add_argument("--name", required=True, help="compose project and PULSEAI_NAME")
     ap.add_argument("--work", required=True, help="directory made by compose_smoke.sh")
-    ap.add_argument("phase", choices=("main", "tls", "after-restart", "after-restore"))
+    ap.add_argument("phase", choices=("main", "tls", "monitoring", "alert", "after-restart", "after-restore"))
     args = ap.parse_args()
     s = Stack(args)
-    {"main": phase_main, "tls": phase_tls}.get(args.phase, phase_after)(s)
+    {"main": phase_main, "tls": phase_tls, "monitoring": phase_monitoring, "alert": phase_alert}.get(args.phase, phase_after)(s)
     print(f"  {len(failures)} failed" if failures else "  all passed")
     return 1 if failures else 0
 

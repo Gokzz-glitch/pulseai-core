@@ -1,0 +1,252 @@
+# What the alert rules do with made-up measurements: each one fires for the fault it is about, and not before or
+# without it. Every check lists ALL alerts that fire at that moment, so an alert that fires too much fails here too.
+#
+#   docker run --rm -v "$PWD/deploy/alerts:/a:ro" pulseai-monitoring:local promtool test rules /a/prometheus-rules.test.yml
+#
+# One measurement every 15 s, as in deploy/monitoring/prometheus.yml: 'x40' is 10 minutes, 'x240' an hour.
+rule_files: [prometheus-rules.yml]
+evaluation_interval: 15s
+
+tests:
+  - name: a healthy afternoon with some poor recordings and one planned restart
+    interval: 15s
+    input_series:
+      - {series: 'up{job="pulseai"}', values: '1x480'}
+      - {series: 'up{job="alertmanager"}', values: '1x480'}
+      - {series: 'ready{job="pulseai"}', values: '1x240 0 0 1x237'}
+      - {series: 'process_start_time_seconds{job="pulseai"}', values: '1000x240 4600x239'}
+      - {series: 'process_start_time_seconds{job="alertmanager"}', values: '1000+15x480'}   # not the backend
+      - {series: 'seconds_since_last_sample', values: '0x480'}
+      - {series: 'mqtt_connected', values: '1x480'}
+      - {series: 'ingest_source_info{source="MQTT"}', values: '1x480'}
+      - {series: 'analysis_total{category="REGULAR_NO_AF"}', values: '0+3x480'}
+      - {series: 'analysis_total{category="POOR_RECORDING"}', values: '0+1x480'}           # 25 %
+      - {series: 'strips_rejected_total{reason="noisy"}', values: '0+1x480'}
+      - {series: 'strips_rejected_total{reason="too_long"}', values: '0x480'}
+      - {series: 'strips_rejected_total{reason="timing_gap"}', values: '0x480'}
+      - {series: 'leads_off_events_total', values: '0+0.25x480'}                           # 10 in 10 minutes
+      - {series: 'audit_chain_ok', values: '1x480'}
+      - {series: 'audit_writable', values: '1x480'}
+      - {series: 'audit_append_failures_total', values: '0x480'}
+      - {series: 'analysis_errors_total', values: '0x480'}
+      - {series: 'http_requests_total{route="/api/predict",status="200"}', values: '0+3x480'}
+      - {series: 'analysis_duration_seconds_bucket{le="0.1"}', values: '0+3x480'}
+      - {series: 'analysis_duration_seconds_bucket{le="1"}', values: '0+4x480'}
+      - {series: 'analysis_duration_seconds_bucket{le="+Inf"}', values: '0+4x480'}
+      - {series: 'http_request_duration_seconds_bucket{route="/api/predict",le="0.1"}', values: '0+3x480'}
+      - {series: 'http_request_duration_seconds_bucket{route="/api/predict",le="+Inf"}', values: '0+3x480'}
+      - {series: 'ws_clients', values: '4x480'}
+      - {series: 'ws_clients_max', values: '20x480'}
+      - {series: 'ws_connections_total{outcome="rejected"}', values: '0+1x480'}
+      - {series: 'alertmanager_notifications_failed_total{integration="telegram"}', values: '0x480'}
+    promql_expr_test:
+      - {expr: 'sum_over_time((sum by (alertname) (ALERTS{alertstate="firing"}))[2h:15s])', eval_time: 2h, exp_samples: []}
+
+  - name: the backend is gone
+    interval: 15s
+    input_series:
+      - {series: 'up{job="pulseai"}', values: '1x4 0x20'}
+    promql_expr_test:
+      - {expr: &firing 'sum by (alertname) (ALERTS{alertstate="firing"})', eval_time: 3m, exp_samples: []}
+      - {expr: *firing, eval_time: 4m, exp_samples: [{labels: '{alertname="PulseaiBackendDown"}', value: 1}]}
+
+  - name: the backend runs and says that it is not ready
+    interval: 15s
+    input_series:
+      - {series: 'ready', values: '1x4 0x20'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 4m, exp_samples: []}
+      - {expr: *firing, eval_time: 5m, exp_samples: [{labels: '{alertname="PulseaiNotReady"}', value: 1}]}
+
+  - name: the backend crashes every ten minutes and is back before the next measurement but one
+    interval: 15s
+    input_series:
+      - {series: 'up{job="pulseai"}', values: '1x39 0 1x39 0 1x39 0 1x39'}
+      - {series: 'process_start_time_seconds{job="pulseai"}', values: '1000x40 1600x40 2200x40 2800x40'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 25m, exp_samples: []}   # two restarts
+      - {expr: *firing, eval_time: 32m, exp_samples: [{labels: '{alertname="PulseaiRestartLoop"}', value: 1}]}
+
+  - name: no sample arrives
+    interval: 15s
+    input_series:
+      - {series: 'seconds_since_last_sample', values: '0x4 15+15x20'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - {expr: *firing, eval_time: 4m30s, exp_samples: [{labels: '{alertname="PulseaiDataStale"}', value: 1}]}
+
+  - name: the broker is unreachable while devices are the source
+    interval: 15s
+    input_series:
+      - {series: 'mqtt_connected', values: '1x4 0x20'}
+      - {series: 'ingest_source_info{source="MQTT"}', values: '1x24'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - {expr: *firing, eval_time: 4m, exp_samples: [{labels: '{alertname="PulseaiBrokerDisconnected"}', value: 1}]}
+
+  - name: no broker connection, and the source is a replay that needs none
+    interval: 15s
+    input_series:
+      - {series: 'mqtt_connected', values: '0x40'}
+      - {series: 'ingest_source_info{source="REPLAY"}', values: '1x40'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 10m, exp_samples: []}
+
+  - name: 35 % of the strips are noisy
+    interval: 15s
+    input_series:
+      - {series: 'analysis_total{category="REGULAR_NO_AF"}', values: '0+13x160'}
+      - {series: 'analysis_total{category="POOR_RECORDING"}', values: '0+7x160'}
+      - {series: 'strips_rejected_total{reason="noisy"}', values: '0+7x160'}
+      - {series: 'strips_rejected_total{reason="too_long"}', values: '0x160'}   # the backend exports every reason from the start
+    promql_expr_test:
+      - {expr: *firing, eval_time: 14m, exp_samples: []}
+      - {expr: *firing, eval_time: 17m, exp_samples: [{labels: '{alertname="PulseaiHighStripRejectRate"}', value: 1}]}
+
+  - name: 35 % of the strips are refused by the API before the analysis
+    interval: 15s
+    input_series:
+      - {series: 'analysis_total{category="REGULAR_NO_AF"}', values: '0+13x160'}
+      - {series: 'strips_rejected_total{reason="too_long"}', values: '0+7x160'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 17m, exp_samples: [{labels: '{alertname="PulseaiHighStripRejectRate"}', value: 1}]}
+
+  - name: electrodes off for half of the strips, which has its own signs
+    interval: 15s
+    input_series:
+      - {series: 'analysis_total{category="REGULAR_NO_AF"}', values: '0+1x160'}
+      - {series: 'analysis_total{category="POOR_RECORDING"}', values: '0+1x160'}
+      - {series: 'strips_rejected_total{reason="leads_off"}', values: '0+1x160'}
+      - {series: 'strips_rejected_total{reason="too_long"}', values: '0x160'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 40m, exp_samples: []}
+
+  - name: every eighth strip is lost to missing frames
+    interval: 15s
+    input_series:
+      - {series: 'analysis_total{category="REGULAR_NO_AF"}', values: '0+3.5x160'}
+      - {series: 'analysis_total{category="POOR_RECORDING"}', values: '0+0.5x160'}
+      - {series: 'strips_rejected_total{reason="timing_gap"}', values: '0+0.5x160'}
+      - {series: 'strips_rejected_total{reason="too_long"}', values: '0x160'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 14m, exp_samples: []}
+      - {expr: *firing, eval_time: 18m, exp_samples: [{labels: '{alertname="PulseaiTimingGapRate"}', value: 1}]}
+
+  - name: a loose electrode
+    interval: 15s
+    input_series:
+      - {series: 'leads_off_events_total', values: '0x4 0+1x100'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 5m, exp_samples: []}
+      - {expr: *firing, eval_time: 15m, exp_samples: [{labels: '{alertname="PulseaiLeadsOffStorm"}', value: 1}]}
+
+  - name: someone changed the audit log
+    interval: 15s
+    input_series:
+      - {series: 'audit_chain_ok', values: '1x4 0x20'}
+      - {series: 'audit_writable', values: '1x24'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 1m45s, exp_samples: []}
+      - {expr: *firing, eval_time: 3m, exp_samples: [{labels: '{alertname="PulseaiAuditChainBroken"}', value: 1}]}
+
+  - name: the audit log cannot be written
+    interval: 15s
+    input_series:
+      - {series: 'audit_writable', values: '1x4 0x20'}
+      - {series: 'audit_append_failures_total', values: '0x24'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 1m45s, exp_samples: []}
+      - {expr: *firing, eval_time: 3m, exp_samples: [{labels: '{alertname="PulseaiAuditAppendFailing"}', value: 1}]}
+
+  - name: single audit entries are lost although the file is writable
+    interval: 15s
+    input_series:
+      - {series: 'audit_writable', values: '1x40'}
+      - {series: 'audit_append_failures_total', values: '0x4 1x36'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: [{labels: '{alertname="PulseaiAuditAppendFailing"}', value: 1}]}
+
+  - name: a quiet hour in which every request of a user fails while health checks and Prometheus go on
+    interval: 15s
+    input_series:
+      - {series: 'http_requests_total{route="/metrics",status="200"}', values: '0+1x160'}
+      - {series: 'http_requests_total{route="/health",status="200"}', values: '0+0.5x160'}
+      - {series: 'http_requests_total{route="/api/predict",status="500"}', values: '0+0.05x160'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 9m, exp_samples: []}
+      - {expr: *firing, eval_time: 12m, exp_samples: [{labels: '{alertname="PulseaiHigh5xxRate"}', value: 1}]}
+
+  - name: /ready answers 503, which is not a failing request
+    interval: 15s
+    input_series:
+      - {series: 'http_requests_total{route="/ready",status="503"}', values: '0+1x160'}
+      - {series: 'http_requests_total{route="/api/me",status="200"}', values: '0+1x160'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 40m, exp_samples: []}
+
+  - name: one strip made the analysis crash
+    interval: 15s
+    input_series:
+      - {series: 'analysis_errors_total', values: '0x8 1x60'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 1m45s, exp_samples: []}
+      - {expr: *firing, eval_time: 3m, exp_samples: [{labels: '{alertname="PulseaiAnalysisErrors"}', value: 1}]}
+      - {expr: *firing, eval_time: 15m, exp_samples: []}
+
+  - name: one analysis in ten takes over 2 s
+    interval: 15s
+    input_series:
+      - {series: 'analysis_duration_seconds_bucket{le="1"}', values: '0+9x160'}
+      - {series: 'analysis_duration_seconds_bucket{le="2.5"}', values: '0+9x160'}
+      - {series: 'analysis_duration_seconds_bucket{le="5"}', values: '0+10x160'}
+      - {series: 'analysis_duration_seconds_bucket{le="+Inf"}', values: '0+10x160'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 14m, exp_samples: []}
+      - {expr: *firing, eval_time: 17m, exp_samples: [{labels: '{alertname="PulseaiAnalysisSlow"}', value: 1}]}
+
+  - name: the requests of users are slow, the health checks are fast
+    interval: 15s
+    input_series:
+      - {series: 'http_request_duration_seconds_bucket{route="/health",le="1"}', values: '0+20x160'}
+      - {series: 'http_request_duration_seconds_bucket{route="/health",le="2.5"}', values: '0+20x160'}
+      - {series: 'http_request_duration_seconds_bucket{route="/health",le="+Inf"}', values: '0+20x160'}
+      - {series: 'http_request_duration_seconds_bucket{route="/api/predict",le="1"}', values: '0x160'}
+      - {series: 'http_request_duration_seconds_bucket{route="/api/predict",le="2.5"}', values: '0+1x160'}
+      - {series: 'http_request_duration_seconds_bucket{route="/api/predict",le="+Inf"}', values: '0+1x160'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 14m, exp_samples: []}
+      - {expr: *firing, eval_time: 17m, exp_samples: [{labels: '{alertname="PulseaiRequestsSlow"}', value: 1}]}
+
+  - name: something opens connections and is turned away
+    interval: 15s
+    input_series:
+      - {series: 'ws_connections_total{outcome="rejected"}', values: '0x4 0+30x60'}
+      - {series: 'ws_connections_total{outcome="accepted"}', values: '0+30x64'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 4m, exp_samples: []}
+      - {expr: *firing, eval_time: 11m, exp_samples: [{labels: '{alertname="PulseaiWebSocketStorm"}', value: 1}]}
+
+  - name: every place for a viewer is taken
+    interval: 15s
+    input_series:
+      - {series: 'ws_clients', values: '19x12 20x48'}
+      - {series: 'ws_clients_max', values: '20x60'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 7m, exp_samples: []}
+      - {expr: *firing, eval_time: 9m, exp_samples: [{labels: '{alertname="PulseaiWebSocketStorm"}', value: 1}]}
+
+  - name: the bot token is wrong
+    interval: 15s
+    input_series:
+      - {series: 'up{job="alertmanager"}', values: '1x40'}
+      - {series: 'alertmanager_notifications_failed_total{integration="telegram"}', values: '0x8 1x32'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - {expr: *firing, eval_time: 5m, exp_samples: [{labels: '{alertname="PulseaiAlertDeliveryFailing"}', value: 1}]}
+
+  - name: Alertmanager is gone
+    interval: 15s
+    input_series:
+      - {series: 'up{job="alertmanager"}', values: '1x4 0x36'}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 4m, exp_samples: [{labels: '{alertname="PulseaiAlertDeliveryFailing"}', value: 1}]}

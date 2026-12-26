@@ -858,7 +858,7 @@
     },
     {
       "id": "REQ-066",
-      "text": "Stale data, rejected strips (closed reason set), leads-off events and analysis errors are exported as metrics, and the shipped alert rules reference only exported metrics and existing runbook sections.",
+      "text": "Stale data, rejected strips (closed reason set), leads-off events and analysis errors are exported as metrics, and the shipped alert rules reference only exported metrics and existing runbook sections, and each one fires on made-up measurements.",
       "standards": [
         "IEC 62304 (maintenance input; clauses not verified)"
       ],
@@ -867,7 +867,8 @@
         "tests/test_observability_metrics.py::test_analysis_and_rejection_counters_follow_predict_calls",
         "tests/test_observability_metrics.py::test_reject_reason_labels_stay_in_a_closed_set",
         "tests/test_observability_alerts.py::test_expressions_only_use_exported_metrics",
-        "tests/test_observability_alerts.py::test_runbook_links_resolve_and_runbook_has_ten_sections"
+        "tests/test_observability_alerts.py::test_runbook_links_resolve_and_runbook_has_its_sections",
+        "tests/test_observability_alerts.py::test_every_alert_has_a_made_up_case_in_which_it_fires"
       ]
     },
     {
@@ -2141,7 +2142,7 @@
       ],
       "gaps": [],
       "residual": [
-        "Alert delivery (Alertmanager, paging) is not configured in this repository"
+        "Alerts reach nobody until the owner starts the monitoring stack and names a receiver (deploy/monitoring/README.md); nothing outside the machine watches it"
       ]
     },
     {

@@ -495,6 +495,7 @@ fails when a critical or high finding has a fix. "Before" is main at 14bc534.
 | dashboard | 53 / 210 (254) | 0 / 0 (0) | nginx 1.28.2 to 1.30.9, Alpine updates, unused modules removed |
 | broker | 1 / 36 (34) | 0 / 3 (0) | Alpine updates, mostly OpenSSL |
 | HTTPS entrance (data of 2026-12-24; "before" is the official Caddy 2.11.9 image plus Alpine's updates, never shipped) | 0 / 9 (8) | 0 / 1 (0) | compiled here with Go 1.27.5, golang.org/x/net 0.65.0 and klauspost/compress 1.21.0, only the modules in use |
+| monitoring, one image with Prometheus 3.13.7 and Alertmanager 0.35.1 (data of 2026-12-25; "before" is the two official images, never shipped) | 0 / 6 (6) and 0 / 7 (7) | 0 / 0 (0) | compiled here with Go 1.27.5 and current golang.org/x/net, x/crypto and go-openapi yamlutils; it reads `/metrics` and touches no result |
 
 The 31 that remain are in Debian's C library, OpenSSL, SQLite, GCC runtime, ncurses, util-linux and acl packages (backend),
 in cjson (broker) and in go-jose v3 (HTTPS entrance, GHSA-mgcc-cww5-fp2q). Whether PULSEAI reaches the affected code was **not** analysed per finding. A count says how old an image
