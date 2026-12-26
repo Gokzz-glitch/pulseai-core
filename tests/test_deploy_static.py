@@ -341,6 +341,22 @@ def test_backend_runtime_has_no_build_tools_and_keeps_tini():
     assert "--from=builder" in runtime, "dependencies come from the build stage"
 
 
+def test_backend_image_keeps_its_records_where_its_user_can_write():
+    """The image must work without the compose file's settings, for example on Cloud Run.
+
+    The code's own default for the consent ledger is a folder beside /app, which uid 10001 cannot create. Every
+    consent then got a 503 while /health stayed green (seen on Cloud Run, 24 Dec 2026).
+    """
+    runtime = stages(BACKEND_DOCKERFILE)[-1]
+    env = dict(re.findall(r"(\w+)=(\S+)", " ".join(l[4:] for l in runtime if l.upper().startswith("ENV "))))
+    owned = re.search(r"chown 10001:10001 ([^&]+)", "\n".join(runtime))[1].split()
+    in_compose = load(COMPOSE)["services"]["backend"]["environment"]
+    for name in ("PULSEAI_AUDIT_LOG_PATH", "PULSEAI_CONSENT_LEDGER_PATH"):
+        assert name in env, f"the image sets no {name}"
+        assert env[name].rsplit("/", 1)[0] in owned, f"{name}={env[name]} is not in a folder the image's user owns"
+        assert env[name] == in_compose[name], f"{name} differs between the image and the compose file"
+
+
 def test_frontend_runtime_is_unprivileged_nginx_without_baked_secrets():
     text = "\n".join(logical_lines(FRONTEND_DOCKERFILE))
     runtime = "\n".join(stages(FRONTEND_DOCKERFILE)[-1])

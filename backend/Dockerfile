@@ -42,12 +42,15 @@ LABEL org.opencontainers.image.title="pulseai-backend" \
 # PYTHONHASHSEED=random is also the interpreter default; it is stated so nobody pins a fixed
 # seed later (a fixed seed makes hash-flooding of dict keys predictable).
 # HOME points at the /tmp tmpfs so libraries that expect a home directory work on a read-only root.
+# The two record files go to folders this image's user owns (created below). The code's own default for the
+# consent ledger would be /consent, which that user cannot create, and then no consent can be recorded.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONHASHSEED=random \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOME=/tmp \
-    PULSEAI_AUDIT_LOG_PATH=/app/audit/pulseai_audit.log
+    PULSEAI_AUDIT_LOG_PATH=/app/audit/pulseai_audit.log \
+    PULSEAI_CONSENT_LEDGER_PATH=/app/consent/consent_ledger.jsonl
 
 # tini is the only package added: it reaps zombies and forwards SIGTERM to uvicorn.
 # curl is deliberately absent (the healthcheck uses Python's urllib).
