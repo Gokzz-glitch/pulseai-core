@@ -1,8 +1,8 @@
 # CI test environment: the API runtime without Firebase, plus the test runner.
 # Pins of packages that also appear in backend/requirements.txt MUST match it
 # (tests/test_supply_chain_requirements.py enforces this). Hash-pinned set: requirements-ci.lock.
-fastapi==0.162.5
-uvicorn==0.54.0
+fastapi==0.168.4
+uvicorn==0.58.0
 pydantic==2.14.4
 websockets==16.1.1
 numpy==1.26.4
