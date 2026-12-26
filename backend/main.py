@@ -181,6 +181,9 @@ def on_discontinuity(reason: str):
     """A device link dropped or samples were discarded: ECG before and after must never be joined."""
     state.ecg_buffer.clear()
     state._eval_counter = 0
+    state.latest_prediction = None
+    state.latest_diagnostic = None
+    ingestor.frames.restart_strip()
     logger.debug("Sample stream discontinuity (%s): strip restarted.", reason)  # the ingestor logs it, rate-limited
 
 
@@ -188,7 +191,7 @@ def on_discontinuity(reason: str):
 # --- A02 --- frame-v2 strips arrive here already timing-checked (frames.py), on the event loop.
 def on_timed_strip(timed) -> None:
     try:
-        task = asyncio.get_running_loop().create_task(run_inference_cycle(timed))
+        task = asyncio.get_running_loop().create_task(run_inference_cycle(timed, queued_epoch=state.ecg_buffer.epoch))
     except RuntimeError:
         logger.error("timed strip dropped: no running event loop")
         return
@@ -456,13 +459,17 @@ def _analyse(strip: list, pid: str, fs: float = FS, leads_off: bool = False,
     return res
 
 
-async def run_inference_cycle(timed=None):
+async def run_inference_cycle(timed=None, *, queued_epoch=None):
     """Analyse the latest full strip and broadcast the result.
 
     `timed` (--- A02 ---): a frames.TimedStrip from device frames v2. It carries its own sample rate
     and timing verdict; a strip that broke the timing rule has no samples and comes out as
     POOR_RECORDING with the timing reason. Every gate added to this function covers both paths.
     """
+    # A timed strip may have waited in the event loop across a source or session change.
+    if queued_epoch is not None and queued_epoch != state.ecg_buffer.epoch:
+        live_counters["stale_discarded"] += 1
+        return
     if timed is None and len(state.ecg_buffer) < BUFFER_SIZE:
         return
     patient = state.active_patient
@@ -490,7 +497,7 @@ async def run_inference_cycle(timed=None):
         live_counters["live_skipped_busy"] += 1
         logger.warning("Live analysis cycle skipped (%s); the next cycle uses a newer strip.", exc)
         return
-    if timed is None and state.ecg_buffer.epoch != epoch:
+    if state.ecg_buffer.epoch != epoch:
         # the strip was cleared (leads off, mode switch, replay start, link loss) while analysing:
         # this result describes ECG that is no longer the current strip, so it is not published
         live_counters["stale_discarded"] += 1
@@ -592,15 +599,13 @@ async def set_source(source: str, x_api_key: Optional[str] = Header(default=None
     _stop_replay()
     if REALTIME_ONLY and source.upper() == "SIMULATION":
         raise HTTPException(status_code=403, detail="Realtime-only policy is enabled. SIMULATION source is blocked.")
-    was_replay = ingestor.active_source == "REPLAY"
     ingestor.set_source(source)
     # R1: samples (and a replay's result) from the previous source must not join the next source's strip
     state.ecg_buffer.clear()
     state._eval_counter = 0
     ingestor.frames.restart_strip()
-    if was_replay:
-        state.latest_prediction = None
-        state.latest_diagnostic = None
+    state.latest_prediction = None
+    state.latest_diagnostic = None
     return {"status": "success", "new_source": ingestor.active_source}
 
 @app.post("/api/config/wireless")

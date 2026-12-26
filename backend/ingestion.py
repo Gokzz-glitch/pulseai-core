@@ -126,6 +126,7 @@ class DataIngestor:
         self.is_running = False
         self._tasks: List[asyncio.Task] = []
         self._mqtt_client: Optional[Any] = None
+        self._serial_generation = 0
         self._serial_conn: Optional[serial.Serial] = None
         self.simulation_mode = "1"
         self._serial_missing_since: Optional[float] = None
@@ -306,6 +307,11 @@ class DataIngestor:
             logger.warning("⛔ Realtime-only policy is active. Blocking SIMULATION source; forcing SERIAL.")
             normalized = "SERIAL"
         logger.info(f"🔄 Switching data source to: {normalized}")
+        if "SERIAL" in (self.active_source, normalized):
+            # Invalidate pending port discovery/open even on SERIAL -> other -> SERIAL.
+            self._serial_generation += 1
+            self._close_serial()
+            self._serial_missing_since = None
         self.active_source = normalized
 
     async def start(self):
@@ -602,6 +608,8 @@ class DataIngestor:
         packet_val = self._decode_packetized_sample(line)
         try:
             val = packet_val if packet_val is not None else float(line)
+            if not math.isfinite(val):
+                raise ValueError("non-finite serial sample")
         except ValueError:
             self._links["serial"].bad_messages += 1
             return None
@@ -617,16 +625,18 @@ class DataIngestor:
             i = buf.find(b"\n")
             if i < 0:
                 break
-            line = bytes(buf[:i]).decode("utf-8", errors="ignore").strip()
+            raw = bytes(buf[:i])
             del buf[:i + 1]
             handled += 1
+            try:
+                line = raw.decode("ascii").strip()
+            except UnicodeDecodeError:
+                self._links["serial"].bad_messages += 1
+                continue
             if line and self._legacy_allowed("SERIAL"):  # --- A02 ---
                 val = self._handle_serial_line(line)
                 if val is not None:
                     count += 1
-                    if count % 15 == 0:
-                        sys.stdout.write(f"\r🔌 [HW SENSOR LIVE] Telemetry: {val:+.5f} mV   ")
-                        sys.stdout.flush()
         self._serial_count = count
         if len(buf) > 512 and b"\n" not in buf:  # 512 bytes without a newline is not a sample line
             del buf[:]
@@ -660,9 +670,12 @@ class DataIngestor:
                     link.to("idle")
                 await asyncio.sleep(0.1)
                 continue
+            generation = self._serial_generation
             try:
                 if not self._serial_conn:
                     ports = await asyncio.to_thread(self._list_serial_ports)
+                    if generation != self._serial_generation or not self.is_running or self.active_source != "SERIAL":
+                        continue
                     target_port = None
 
                     # Try preferred port first
@@ -687,7 +700,11 @@ class DataIngestor:
                         continue
 
                     link.to("connecting", attempts=failures, retry_in_s=None)
-                    self._serial_conn = await asyncio.to_thread(serial.Serial, target_port, self.serial_baud, timeout=0.1)
+                    opened = await asyncio.to_thread(serial.Serial, target_port, self.serial_baud, timeout=0.1)
+                    if generation != self._serial_generation or not self.is_running or self.active_source != "SERIAL":
+                        opened.close()
+                        continue
+                    self._serial_conn = opened
                     self._serial_missing_since = None
                     opened_at = time.monotonic()
                     rxbuf.clear()
@@ -709,6 +726,8 @@ class DataIngestor:
                 link.error(exc)
                 if failures == 0 or loud():
                     logger.warning("Serial Ingestion Error: %s (%s)", exc, type(exc).__name__)
+                if generation != self._serial_generation:
+                    continue
                 was_streaming = opened_at is not None and self._serial_conn is not None
                 self._close_serial()
                 if was_streaming:

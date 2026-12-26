@@ -289,3 +289,42 @@ def test_results_through_the_worker_are_identical_to_direct_calls_even_when_conc
     names = [n for n, _, _ in strips] * 2
     for n, out in zip(names, outs):
         assert _comparable(out) == _comparable(direct[n]), n
+
+
+def test_disconnect_clears_both_results_and_partial_frames(monkeypatch, clean_live_state):
+    restarted = []
+    monkeypatch.setattr(main.ingestor.frames, "restart_strip", lambda: restarted.append(True))
+    main.state.latest_prediction = {"id": "old"}
+    main.state.latest_diagnostic = {"id": "old"}
+    main.on_discontinuity("port_lost")
+    assert main.state.latest_prediction is None
+    assert main.state.latest_diagnostic is None
+    assert restarted == [True]
+
+
+@pytest.mark.parametrize("queued", [True, False])
+def test_disconnect_drops_timed_work(monkeypatch, clean_live_state, queued):
+    b = Blocker()
+    monkeypatch.setattr(main, "analysis_gate", AnalysisGate(workers=1, queue=1, timeout_s=5))
+    monkeypatch.setattr(main, "_analyse", b)
+    main.state.latest_prediction = None
+    before = main.live_counters["stale_discarded"]
+
+    async def go():
+        main.manager.set_loop(asyncio.get_running_loop())
+        strip = main.frames.TimedStrip("synthetic", 1, 250, True, None, [1.0] * 2500)
+        main.on_timed_strip(strip)
+        pending = list(main._inference_tasks)
+        assert pending
+        try:
+            if not queued:
+                assert await asyncio.to_thread(b.started.wait, 3)
+            main.on_discontinuity("link_lost")
+        finally:
+            b.release.set()
+        await asyncio.gather(*pending)
+
+    run(go())
+    assert b.calls == (0 if queued else 1)
+    assert main.live_counters["stale_discarded"] == before + 1
+    assert main.state.latest_prediction is None

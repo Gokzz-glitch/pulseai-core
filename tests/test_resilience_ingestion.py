@@ -439,3 +439,49 @@ def test_watchdog_ignores_sources_that_are_not_live_devices():
         await asyncio.wait_for(task, 2.0)
         return ing
     assert run(go()).discontinuities == []
+
+
+def test_serial_invalid_input_never_becomes_a_sample(capsys):
+    samples = []
+    ing = make_ingestor(samples, "SERIAL")
+    ing._drain_serial_lines(bytearray(b"1\xff2\nnan\ninf\n-inf\n" + b"1.25\n" * 15))
+    assert samples == [1.25] * 15
+    assert ing._links["serial"].bad_messages == 4
+    assert "1.25000" not in capsys.readouterr().out
+
+
+def test_serial_late_open_after_round_trip_is_closed(monkeypatch):
+    fake = FakeSerialModule({"opens": [{"data": b"11\n"}, {"data": b"22\n"}]})
+    started, release = threading.Event(), threading.Event()
+    original = fake.Serial
+
+    def delayed(*args, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(4)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "Serial", delayed)
+    monkeypatch.setattr(ingestion, "serial", fake)
+    samples = []
+
+    async def go():
+        ing = make_ingestor(samples, "SERIAL")
+        ing.serial_port = "COM9"
+        task = asyncio.create_task(ing._run_serial())
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            ing.set_source("MQTT")
+            ing.set_source("SERIAL")
+            release.set()
+            assert await until(lambda: bool(samples))
+            assert samples == [22.0]
+            assert fake.instances[0].closed
+            ing.set_source("MQTT")
+            assert fake.instances[1].closed
+        finally:
+            release.set()
+            ing.is_running = False
+            await asyncio.wait_for(task, 3)
+
+    run(go())
