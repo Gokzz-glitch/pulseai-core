@@ -156,6 +156,46 @@ def test_read_credentials_file_and_env(tmp_path, monkeypatch):
     assert replay_demo.read_credentials(None) == {"username": "eve", "password": "pw"}
 
 
+def test_a_failed_demo_run_says_which_fields_are_empty_but_not_what_was_typed():
+    """The five ways in which Playwright writes a text field, and one that it does not use."""
+    shown = replay_demo.without_typed_text("\n".join([
+        '- alert: Enter your username and password.',
+        '- textbox "Username" [active]',
+        '- textbox "Password" [invalid]: "typed: 1"',
+        '''- 'textbox "Age: in \\"years\\""': typed 2''',
+        '- textbox "Label":',
+        '  - /placeholder: A code, not a name',
+        '  - text: typed 3',
+        '- textbox: typed 4',
+        '- textbox unknown "typed 5',
+        '- button "Sign in"',
+    ]))
+    assert "typed" not in shown
+    assert shown.splitlines() == [
+        '- alert: Enter your username and password.',
+        '- textbox "Username" [active]',
+        '- textbox "Password" [invalid]: (filled)',
+        '''- 'textbox "Age: in \\"years\\""': (filled)''',
+        '- textbox "Label":',
+        '  - /placeholder: A code, not a name',
+        '  - (filled)',
+        '- textbox: (filled)',
+        '- textbox (not shown)',
+        '- button "Sign in"',
+    ]
+
+
+def test_a_failed_demo_run_puts_the_messages_of_the_page_first():
+    shown = replay_demo.messages_first("\n".join([
+        '- heading "Privacy notice" [level=2]', '- paragraph: a long notice',
+        '- form:', '  - alert:', '    - paragraph: Please fix the following', '    - list:', '      - listitem: Choose one option.',
+        '  - textbox "Age"', '- alert: Consent was not recorded (HTTP 503).', '- status: Connecting']))
+    assert shown.splitlines() == [
+        '  - alert:', '    - paragraph: Please fix the following', '    - list:', '      - listitem: Choose one option.',
+        '- alert: Consent was not recorded (HTTP 503).', '- status: Connecting',
+        '- heading "Privacy notice" [level=2]', '- paragraph: a long notice', '- form:', '  - textbox "Age"']
+
+
 def test_replay_demo_selectors_exist_in_the_dashboard_source():
     """The demo drives the real dashboard by ids, test ids and button names: fail here when the UI renames one."""
     src = "\n".join(p.read_text() for p in (REPO / "frontend" / "src").rglob("*.tsx") if ".test." not in p.name)
@@ -169,4 +209,6 @@ def test_replay_demo_selectors_exist_in_the_dashboard_source():
         assert f'data-testid="{tid}"' in src, tid
     for name in ("Sign in", "Accept and continue", "Start spot-check", "Use public recordings only", "Live: receiving", "Speed"):
         assert name in every, name
+    # What a new recording shows until its own result arrives. Without this wait the script read the result before it.
+    assert "`Replaying ${replay.record} (" in src and 'f"Replaying {name} "' in demo
     assert "data-record={r.name}" in src and 'className="fhir-log"' in src.replace("'", '"')

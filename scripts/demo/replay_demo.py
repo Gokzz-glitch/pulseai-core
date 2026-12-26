@@ -76,6 +76,47 @@ def allowed_urls(*bases: str) -> "re.Pattern[str]":
     return re.compile("^(" + "|".join(sorted(hosts)) + ")")
 
 
+def without_typed_text(snapshot: str) -> str:
+    """Playwright's text picture of a page, with "(filled)" in place of what is in its text fields."""
+    key = re.compile(r"""\s*- (?:textbox(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*|'(?:[^']|'')*')(?=:|$)""")
+    out, field = [], None  # field: how far the text field is indented whose inner lines are being read
+    for line in snapshot.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if field is not None and indent > field:
+            out.append(line if line.lstrip().startswith("- /") else " " * indent + "- (filled)")
+            continue
+        field = None
+        if re.match(r"\s*- '?textbox\b", line):
+            field, name = indent, key.match(line)
+            if not name:  # not a form this knows: better to hide too much
+                line = " " * indent + "- textbox (not shown)"
+            elif line[name.end():].strip(": "):
+                line = name.group() + ": (filled)"
+        out.append(line)
+    return "\n".join(out)
+
+
+def messages_first(snapshot: str) -> str:
+    """The same picture with the page's own messages on top: below the long privacy notice they would be cut off."""
+    messages, rest, block = [], [], None
+    for line in snapshot.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if block is not None and indent <= block:
+            block = None
+        if block is None and re.match(r"\s*- '?(?:alert|status)\b", line):
+            block = indent
+        (rest if block is None else messages).append(line)
+    return "\n".join(messages + rest)
+
+
+def on_screen(page) -> str:
+    """What the page showed when a step was not reached: its messages, and which fields are still empty."""
+    try:
+        return messages_first(without_typed_text(page.locator("main").aria_snapshot(timeout=5000)))[:1500]
+    except Exception as exc:  # the page may be gone or stand still, and that says something too
+        return f"no answer from the page ({type(exc).__name__})"
+
+
 def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: bool) -> dict:
     from playwright.sync_api import expect
 
@@ -131,6 +172,9 @@ def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: 
         for name in a.cases:
             want = expected[name]["expected"]["category"]
             panel.locator(f"button[data-record='{name}']").click()
+            # Until the server has answered, the page still shows the recording before this one, or the one that an
+            # earlier browser played. "Replaying <name>" appears only once this recording has started.
+            expect(page.get_by_test_id("replay-status")).to_contain_text(f"Replaying {name} ", timeout=15000)
             expect(page.get_by_test_id("replay-verdict")).to_be_visible(timeout=40000)
             expect(page.get_by_test_id("replay-status")).to_contain_text("Dataset label", timeout=5000)
             chip = page.get_by_test_id("result-chip").inner_text().strip()
@@ -145,7 +189,7 @@ def one_run(pw, a, expected: dict, run: int, creds: Dict[str, str], need_login: 
             page.wait_for_timeout(a.pause_ms)
         ok, err = True, None
     except Exception as exc:  # report and keep going: the run count is the result
-        ok, err = False, f"{type(exc).__name__}: {exc}"[:500]
+        ok, err = False, f"{type(exc).__name__}: {exc}"[:500] + f"\non the screen:\n{on_screen(page)}"
     finally:
         ctx.close()
         browser.close()
