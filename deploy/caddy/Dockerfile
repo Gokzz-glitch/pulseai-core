@@ -8,7 +8,7 @@ COPY program/main.go ./
 # go.sum holds the checksum of every library; readonly stops the build when it would need another one.
 RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags="-s -w" -o /caddy .
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Docker reuses this layer until the date changes; scan_images.sh fails when newer fixes are out.
 ARG PATCHED_ON=2026-12-24
 RUN echo "Alpine packages as of $PATCHED_ON" \
